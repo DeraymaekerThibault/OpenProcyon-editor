@@ -1,0 +1,2 @@
+# Fixtures are compared byte for byte with what the writer produces (LF); keep them LF on every platform.
+tests/fixtures/** text eol=lf

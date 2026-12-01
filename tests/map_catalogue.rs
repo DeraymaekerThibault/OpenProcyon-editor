@@ -74,7 +74,7 @@ fn scene_files_skies_and_problems() {
     assert_eq!(c.scene_files, ["Isle_A_Model", "Rock_B_Model"], "only .glb under a scenery folder, extension case ignored");
     assert_eq!(c.skies, ["mine", "own", "skybox_05", "skybox_07"], "layers merged, cube PNGs and skies.json keys included, other PNGs not");
     assert_eq!(c.problems.len(), 1);
-    assert!(c.problems[0].starts_with("maps/gamma/map.json"), "{:?}", c.problems);
+    assert!(c.problems[0].replace('\\', "/").starts_with("maps/gamma/map.json"), "{:?}", c.problems); // native separators
     let _ = std::fs::remove_dir_all(&root);
 }
 

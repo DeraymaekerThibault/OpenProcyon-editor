@@ -521,29 +521,57 @@ mod tests {
         Shot { file: file.into(), frames: frames.to_vec(), dist: None, yaw: None, pitch: None }
     }
 
+    /// An absolute path on this platform (`/m/gates` is not absolute on Windows, where `args` would prefix the drive).
+    fn abs(rel: &str) -> PathBuf {
+        rel.split('/').fold(PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }), |p, c| p.join(c))
+    }
+
+    fn abs_str(rel: &str) -> String {
+        abs(rel).to_string_lossy().into_owned()
+    }
+
     #[test]
     fn arguments_are_mod_then_map() {
-        let l = plain(Path::new("/m/gates"), "gate_ambush");
-        assert_eq!(l.args(), ["--mod", "/m/gates", "--map", "gate_ambush"].map(OsString::from));
+        let m_gates = abs_str("m/gates");
+        let l = plain(&abs("m/gates"), "gate_ambush");
+        assert_eq!(l.args(), ["--mod", m_gates.as_str(), "--map", "gate_ambush"].map(OsString::from));
     }
 
     #[test]
     fn ship_and_shot_flags_follow_in_the_engines_order() {
-        let mut l = plain(Path::new("/m/gates"), "gate_ambush");
+        let (m_gates, s_a) = (abs_str("m/gates"), abs_str("s/a.png"));
+        let mut l = plain(&abs("m/gates"), "gate_ambush");
         l.ship = Some("Ship_X".into());
-        assert_eq!(l.args(), ["--mod", "/m/gates", "--map", "gate_ambush", "--ship", "Ship_X"].map(OsString::from));
+        assert_eq!(l.args(), ["--mod", m_gates.as_str(), "--map", "gate_ambush", "--ship", "Ship_X"].map(OsString::from));
         l.ship = None;
-        l.shot = Some(shot("/s/a.png", &[300]));
-        assert_eq!(l.args(), ["--mod", "/m/gates", "--map", "gate_ambush", "--shot", "/s/a.png", "--shot-frame", "300"].map(OsString::from));
+        l.shot = Some(shot(&abs_str("s/a.png"), &[300]));
+        assert_eq!(l.args(), ["--mod", m_gates.as_str(), "--map", "gate_ambush", "--shot", s_a.as_str(), "--shot-frame", "300"].map(OsString::from));
         l.ship = Some("Ship_X".into());
-        l.shot = Some(Shot { dist: Some(120.0), yaw: Some(30.5), pitch: Some(-10.0), ..shot("/s/a.png", &[100, 300]) });
+        l.shot = Some(Shot { dist: Some(120.0), yaw: Some(30.5), pitch: Some(-10.0), ..shot(&abs_str("s/a.png"), &[100, 300]) });
         assert_eq!(
             l.args(),
-            ["--mod", "/m/gates", "--map", "gate_ambush", "--ship", "Ship_X", "--shot", "/s/a.png", "--shot-frame", "100,300", "--dist", "120", "--yaw", "30.5", "--pitch", "-10"]
-                .map(OsString::from)
+            [
+                "--mod",
+                m_gates.as_str(),
+                "--map",
+                "gate_ambush",
+                "--ship",
+                "Ship_X",
+                "--shot",
+                s_a.as_str(),
+                "--shot-frame",
+                "100,300",
+                "--dist",
+                "120",
+                "--yaw",
+                "30.5",
+                "--pitch",
+                "-10"
+            ]
+            .map(OsString::from)
         );
         // only some camera flags
-        l.shot = Some(Shot { yaw: Some(5.0), ..shot("/s/a.png", &[1]) });
+        l.shot = Some(Shot { yaw: Some(5.0), ..shot(&abs_str("s/a.png"), &[1]) });
         let a = l.args();
         assert!(a.ends_with(&["--yaw", "5"].map(OsString::from)) && !a.contains(&"--dist".into()));
     }
@@ -560,8 +588,9 @@ mod tests {
 
     #[test]
     fn shot_outputs_name_one_frame_and_a_list() {
-        assert_eq!(shot_outputs(&shot("/s/a.png", &[300])), [PathBuf::from("/s/a.png")]);
-        assert_eq!(shot_outputs(&shot("/s/a.png", &[100, 300])), [PathBuf::from("/s/a_100.png"), PathBuf::from("/s/a_300.png")]);
+        let s_a = abs_str("s/a.png");
+        assert_eq!(shot_outputs(&shot(&s_a, &[300])), [abs("s/a.png")]);
+        assert_eq!(shot_outputs(&shot(&s_a, &[100, 300])), [abs("s/a_100.png"), abs("s/a_300.png")]);
     }
 
     #[test]
