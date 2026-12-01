@@ -115,6 +115,22 @@ fn the_backdrop_path_and_message_of_one_map_are_not_shown_on_another() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Round-4 backlog: the "Place scenery" list's filter has the focus when the list opens, so typing filters at once.
+#[test]
+fn the_place_scenery_filter_takes_the_focus_when_the_list_opens() {
+    let (mut rig, root) = maps_tab("place-filter", 1000.0);
+    show_map(&mut rig, "red");
+    rig.click_text("Place scenery...");
+    assert!(rig.focused(), "a widget has the focus once the list is open");
+    rig.type_text("Isle");
+    assert!(rig.texts().iter().any(|d| d.text == "Isle"), "the typed text went into the filter box");
+    // closed and opened again: the filter takes the focus again
+    rig.key(egui::Key::Escape);
+    rig.click_text("Place scenery...");
+    assert!(rig.focused(), "the filter has the focus again after reopening");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---- step 7: the Missions tab at narrow and wide sizes ----
 
 /// The Missions tab of a small mission (`m`: two players, two ships, a volume, a point, two rules) in a window `w` wide.
@@ -163,6 +179,41 @@ fn the_missions_tab_fits_a_narrow_and_a_wide_window_and_puts_the_plan_under_or_b
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// Round-4 backlog: a point gets x and y boxes like a volume's vertex, and the Names list selects it even when a ship stands on it
+/// (the ship wins a click on the plan).
+#[test]
+fn a_point_picked_in_the_names_list_is_moved_by_its_x_and_y_boxes() {
+    let (mut rig, root) = missions_tab("point-xy", 1200.0);
+    let position = |rig: &Rig<project_panel::State>| {
+        let p = rig.state().project.as_ref().unwrap();
+        openprocyon_editor::mission::project::merged_mission(p, "m").unwrap()["points"][0]["Position"].clone()
+    };
+    rig.click_text("Names");
+    rig.click_text("The Gate");
+    // a box draws its prefix and its number apart: the number right after "x " and "y "
+    let texts = rig.texts();
+    let after = |prefix: &str| texts.windows(2).find(|w| w[0].text == prefix).map(|w| (w[1].text.clone(), w[1].rect.center()));
+    let (x, y) = (after("x ").expect("an x box"), after("y ").expect("a y box"));
+    assert_eq!((x.0.as_str(), y.0.as_str()), ("400", "600"), "the point's boxes show its position");
+    rig.click_at(x.1);
+    rig.type_text("450");
+    rig.key(egui::Key::Enter);
+    assert_eq!(position(&rig), json!([450.0, 600.0, 0]), "x moved, y and z kept");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Round-4 step 7 backlog: arming "Add point" shows a hint, and the plan below it stays where it was.
+#[test]
+fn the_placing_hint_does_not_push_the_plan_down() {
+    let (mut rig, root) = missions_tab("hint", 1200.0);
+    let names_y = |rig: &Rig<project_panel::State>| rig.texts().into_iter().find(|d| d.text == "Names").expect("the Names header").rect.min.y;
+    let before = names_y(&rig);
+    rig.click_text("Add point");
+    assert!(rig.texts().iter().any(|d| d.text.starts_with("Click the plan to place the point")), "the hint shows");
+    assert_eq!(names_y(&rig), before, "the hint takes the line kept for it");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // ---- step 15: the problems panel shows what `--check-mod --json` says ----
