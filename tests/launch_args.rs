@@ -2,15 +2,22 @@
 
 use openprocyon_editor::launch::{Launch, Lobby, ModFinding, check_mod_args, parse_mod_check};
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+/// An absolute path on this platform for `/`-separated `rel` (`/m/gates` is not absolute on Windows, where the launch would
+/// prefix the drive).
+fn abs(rel: &str) -> PathBuf {
+    rel.split('/').fold(PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }), |p, c| p.join(c))
+}
+
+/// The expected arguments; one that starts with `/` is a path, made absolute on this platform with [`abs`].
 fn os(a: &[&str]) -> Vec<OsString> {
-    a.iter().map(OsString::from).collect()
+    a.iter().map(|s| s.strip_prefix('/').map_or_else(|| OsString::from(s), |rel| abs(rel).into())).collect()
 }
 
 #[test]
 fn a_lobby_launch_has_the_spec_and_no_map_flag() {
-    let mut l = Launch { only_mod: false, ..Launch::new(Path::new("/m/gates"), "red_rover") };
+    let mut l = Launch { only_mod: false, ..Launch::new(&abs("m/gates"), "red_rover") };
     l.lobby = Some(Lobby { computers: 3, ..Lobby::default() });
     assert_eq!(l.args(), os(&["--mod", "/m/gates", "--lobby", "map=red_rover;points=1000;limit=10;slots=human,3*computer"]));
     // the ship shortcut does not apply to a lobby: Auto Assign picks the fleet
@@ -22,7 +29,7 @@ fn a_lobby_launch_has_the_spec_and_no_map_flag() {
 
 #[test]
 fn only_mod_follows_the_mod_and_is_on_by_default() {
-    let mut l = Launch::new(Path::new("/m/gates"), "gate_ambush");
+    let mut l = Launch::new(&abs("m/gates"), "gate_ambush");
     assert_eq!(openprocyon::modding::ONLY_MOD, "--only-mod", "the engine's flag string");
     assert_eq!(l.args(), os(&["--mod", "/m/gates", "--only-mod", "--map", "gate_ambush"]));
     l.only_mod = false;
@@ -35,7 +42,7 @@ fn only_mod_follows_the_mod_and_is_on_by_default() {
 
 #[test]
 fn the_mod_check_runs_on_the_absolute_folder_with_json() {
-    assert_eq!(check_mod_args(Path::new("/m/gates")), os(&["--check-mod", "/m/gates", "--json"]));
+    assert_eq!(check_mod_args(&abs("m/gates")), os(&["--check-mod", "/m/gates", "--json"]));
     assert!(Path::new(&check_mod_args(Path::new("mods/gates"))[1]).is_absolute());
 }
 
@@ -57,14 +64,14 @@ fn the_mod_check_output_is_read() {
 
 #[test]
 fn a_mission_launch_uses_the_mission_flag() {
-    let mut l = Launch { only_mod: false, ..Launch::new(Path::new("/m/gates"), "mission03") };
+    let mut l = Launch { only_mod: false, ..Launch::new(&abs("m/gates"), "mission03") };
     l.mission = Some(3);
     assert_eq!(l.args(), os(&["--mod", "/m/gates", "--mission", "3"]));
 }
 
 #[test]
 fn debug_flags_follow_in_order_and_autoplay_adds_script_and_environment() {
-    let mut l = Launch { only_mod: false, ..Launch::new(Path::new("/m/gates"), "red_rover") };
+    let mut l = Launch { only_mod: false, ..Launch::new(&abs("m/gates"), "red_rover") };
     assert_eq!(l.envs(), vec![("NO_COLOR", "1".to_string())]);
     l.fire_rules = vec!["Open the gate".into(), "Say hi".into()];
     l.start_at = Some((100.0, -25.5));
@@ -83,10 +90,10 @@ fn debug_flags_follow_in_order_and_autoplay_adds_script_and_environment() {
 
 #[test]
 fn the_rule_report_flag_comes_after_the_trace_and_before_the_script() {
-    let mut l = Launch { only_mod: false, ..Launch::new(Path::new("/m/gates"), "mission03") };
+    let mut l = Launch { only_mod: false, ..Launch::new(&abs("m/gates"), "mission03") };
     assert!(!l.args().iter().any(|a| a == "--rule-report"));
     l.rule_trace = true;
-    l.rule_report = Some("/tmp/r.json".into());
+    l.rule_report = Some(abs("tmp/r.json"));
     l.autoplay = Some(60);
     assert_eq!(l.args(), os(&["--mod", "/m/gates", "--map", "mission03", "--rule-trace", "--rule-report", "/tmp/r.json", "--script", "mission"]));
 }

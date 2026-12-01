@@ -400,12 +400,14 @@ fn the_section_draws_for_a_map_with_and_without_script_and_changes_nothing() {
 
 #[test]
 fn play_in_lobby_uses_the_lobby_launch_of_the_play_test() {
-    let l = sk::lobby_launch(Path::new("/abs/mod"), "duel", &openprocyon_editor::launch::Lobby { points: 1200, limit: 6, computers: 3, seed: None });
+    // absolute on every platform (`/abs/mod` is not on Windows)
+    let dir = std::env::temp_dir().join("abs").join("mod");
+    let l = sk::lobby_launch(&dir, "duel", &openprocyon_editor::launch::Lobby { points: 1200, limit: 6, computers: 3, seed: None });
     let args: Vec<String> = l.args().iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let at = args.iter().position(|a| a == "--lobby").expect("--lobby is passed");
     assert_eq!(args[at + 1], "map=duel;points=1200;limit=6;slots=human,3*computer");
     assert!(!args.iter().any(|a| a == "--map" || a == "--ship"), "{args:?}");
-    assert_eq!(args[..2], ["--mod", "/abs/mod"]);
+    assert_eq!(args[..2], ["--mod".to_string(), dir.to_string_lossy().into_owned()]);
 }
 
 #[test]
