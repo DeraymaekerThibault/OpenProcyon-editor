@@ -135,9 +135,8 @@ fn build(dir: &Path, through_the_tab: bool) -> Project {
     // 4. Missions tab, players: Hero, Raiders; the human's start.
     step("Add player Hero", ships::add_player(&mut p, ID, "Hero"));
     step("Add player Raiders", ships::add_player(&mut p, ID, "Raiders"));
+    // the start and forward come with the player (their defaults, as the hand-written file has them)
     step("Human is Hero", ships::set_start_player(&mut p, ID, "Hero"));
-    step("Start position", ships::set_start_vec(&mut p, ID, false, [0.0, 0.0, 0.0], false));
-    step("Start forward", ships::set_start_vec(&mut p, ID, true, [0.0, 1.0, 0.0], false));
 
     // 5. Three ships; Dauntless primary; the raiders turned to face the gate.
     let dauntless = step("Add ship Dauntless", ships::add_ship(&mut p, ID, "Ship_Navy_Cutter", "Hero"));
@@ -175,7 +174,8 @@ fn build(dir: &Path, through_the_tab: bool) -> Project {
     step("Task text", tasks::set_text(&mut p, ID, reach, "Sail to the gate."));
     step("Task inactive", tasks::set_active(&mut p, ID, reach, false));
     step("Task required", tasks::set_required(&mut p, ID, reach, true));
-    let cond = forms.item(true, "Is Group In Volume", &[("Group Name", json!("Hero")), ("Volume Name", json!("Gate Area")), ("Entire Group", json!(false))]);
+    // Entire Group is not set: the new condition carries its default, "FALSE", as the hand-written file has it
+    let cond = forms.item(true, "Is Group In Volume", &[("Group Name", json!("Hero")), ("Volume Name", json!("Gate Area"))]);
     step("Task condition", tasks::add_condition(&mut p, ID, reach, mdoc::TASK_COMPLETE_WHEN, cond));
     if !through_the_tab {
         let clear = step("Add task", tasks::add_task(&mut p, ID, "Clear the gate"));

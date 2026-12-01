@@ -254,13 +254,25 @@ pub fn set_allied(project: &mut Project, id: &str, a: &str, b: &str, on: bool) -
 
 // ---- player_start ----
 
-/// Sets the human's player (`player_start.name`) as one undo step.
+/// The `start` and `forward` the game uses when `player_start` has none (the origin, facing +y), written with the player.
+pub const DEFAULT_START: [f64; 3] = [0.0, 0.0, 0.0];
+pub const DEFAULT_FORWARD: [f64; 3] = [0.0, 1.0, 0.0];
+
+/// Sets the human's player (`player_start.name`) as one undo step; a `start` or `forward` the file lacks is written with its default
+/// in the same step, so the file says where the stand-in ship starts.
 pub fn set_start_player(project: &mut Project, id: &str, name: &str) -> Result<(), String> {
     let (m, rel) = open(project, id)?;
     if !mdoc::players(m).contains(&name) {
         return Err(format!("'{name}' is not a player of the mission"));
     }
-    project.do_step(&rel, &format!("Human is {name}"), vec![Edit::set(mdoc::player_start_pointer(Some(mdoc::START_NAME)), json!(name))])
+    let mut edits = vec![Edit::set(mdoc::player_start_pointer(Some(mdoc::START_NAME)), json!(name))];
+    if mdoc::player_start_pos(m).is_none() {
+        edits.push(Edit::set(mdoc::player_start_pointer(Some(mdoc::START_POS)), json!(DEFAULT_START)));
+    }
+    if mdoc::player_start_forward(m).is_none() {
+        edits.push(Edit::set(mdoc::player_start_pointer(Some(mdoc::START_FORWARD)), json!(DEFAULT_FORWARD)));
+    }
+    project.do_step(&rel, &format!("Human is {name}"), edits)
 }
 
 /// Sets `player_start.start` (`forward == false`) or `player_start.forward` (`true`), merging with the edits of the same drag when
@@ -563,7 +575,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         });
     });
     // `start` and `forward` are written only when typed: until then the boxes show the defaults, greyed.
-    for (forward, label, value, default) in [(false, "start", mdoc::player_start_pos(m), [0.0; 3]), (true, "forward", mdoc::player_start_forward(m), [0.0, 1.0, 0.0])] {
+    for (forward, label, value, default) in [(false, "start", mdoc::player_start_pos(m), DEFAULT_START), (true, "forward", mdoc::player_start_forward(m), DEFAULT_FORWARD)] {
         ui.horizontal(|ui| {
             ui.label(label);
             let set = value.is_some();

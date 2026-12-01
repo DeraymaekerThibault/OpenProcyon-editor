@@ -64,7 +64,7 @@ A snapshot for whoever picks the work up next. The plan above stays the plan; th
 - Done: **a point under a ship cannot be clicked on the plan** (ships win the tie, by design): the "Names" list now selects a point or map text, so its boxes show.
 - **The point's chip says "1 of 3 rules"** while the list still shows the selected rule 2. PROVISIONAL: probably intended.
 - Done: **the "Place scenery" filter is focused** when the list opens.
-- **Defaults the editor leaves out of a new mission file** (`player_start.start` and `forward`, `Entire Group: "FALSE"`): decide whether the editor writes them or the example drops them.
+- Done (maintainer decision: the editor writes them): **defaults in a new mission file.** Choosing the human's player writes a missing `player_start.start` (`[0, 0, 0]`) and `forward` (`[0, 1, 0]`) in the same step, and a new condition or action writes every optional field that has a default (`Entire Group: "FALSE"`); an optional field with no default means "not set" and stays out. `tests/mission_gate.rs` now builds the gate without setting them and still matches the hand-written file.
 
 **Next work.**
 1. **Round 5 of the local test, after the round-4 fixes:** re-check steps 2, 9, 10 and 14 and the ship id box with the editor built from the fixes' PR; steps 11 and 12 still need a way to credit a hit to the player (engine side; the engine's run tooling is OpenProcyon#675, and automating the rounds is editor issue #5).

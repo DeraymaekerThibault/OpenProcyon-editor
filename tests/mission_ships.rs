@@ -181,6 +181,9 @@ fn player_start_is_set_in_steps() {
     assert!(ships::set_start_player(&mut p, ID, "Nobody").is_err());
     one_step(&mut p, |p| ships::set_start_vec(p, ID, false, [10.0, 20.0, 0.0], false).unwrap());
     assert_eq!(doc::player_start_pos(&view(&p)), Some([10.0, 20.0, 0.0]));
+    // another player keeps the start that is there
+    one_step(&mut p, |p| ships::set_start_player(p, ID, "Hero").unwrap());
+    assert_eq!(doc::player_start_pos(&view(&p)), Some([10.0, 20.0, 0.0]));
     one_step(&mut p, |p| ships::set_start_vec(p, ID, true, [1.0, 0.0, 0.0], false).unwrap());
     assert!(ships::set_start_vec(&mut p, ID, true, [0.0; 3], false).is_err());
 }
