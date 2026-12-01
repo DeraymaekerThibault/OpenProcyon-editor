@@ -46,12 +46,11 @@ const IN_FLIGHT: usize = 4;
 // ---- placement ----
 
 /// The world transform of a scenery object: the engine's own rule (`authoring::scenery_transform` with `authoring::game_rotation`): the
-/// translation is `pos` in Bevy axes minus the rotated origin, the origin being the object's `scene_origin` or else the height of the
-/// type's first dock point in `docks`; the rotation is the game's 3x3 `rot` matrix changed to Bevy axes. The editor calls them instead
-/// of restating them; a test pins the behaviour. PROVISIONAL: `docks` is `data/docks.json` as the overlay holds it (the engine also
-/// merges each ship's `docks.json`, which no scenery uses).
-pub fn placement(object: &Value, docks: &Value) -> Transform {
-    openprocyon::authoring::scenery_transform(object, openprocyon::authoring::game_rotation(&object["rot"]), docks)
+/// translation is `pos` in Bevy axes minus the rotated origin, the origin being the object's `scene_origin`, else its type's in
+/// `scenery` (`data/scenery.json` as the overlay holds it: the scene's root node offset), else zero; the rotation is the game's 3x3
+/// `rot` matrix changed to Bevy axes. The editor calls them instead of restating them; a test pins the behaviour.
+pub fn placement(object: &Value, scenery: &Value) -> Transform {
+    openprocyon::authoring::scenery_transform(object, openprocyon::authoring::game_rotation(&object["rot"]), scenery)
 }
 
 /// What an entry of the plan is, for how it is drawn.
@@ -80,7 +79,7 @@ pub struct Item {
 }
 
 /// The 3D view's items for the plan `scene` of `map`: every entry the plan shows.
-pub fn items(map: &Value, scene: &Scene, docks: &Value) -> Vec<Item> {
+pub fn items(map: &Value, scene: &Scene, scenery: &Value) -> Vec<Item> {
     let mut out = vec![];
     for (marker, r) in scene.refs.iter().enumerate() {
         let which = r.array();
@@ -89,7 +88,7 @@ pub fn items(map: &Value, scene: &Scene, docks: &Value) -> Vec<Item> {
         let at = Transform::from_translation(to_bevy(pos));
         let label = scene.markers.get(marker).map(|m| m.label.clone()).unwrap_or_default();
         let (kind, tf, facing, model) = match which {
-            Array::Objects => (ItemKind::Scenery, placement(e, docks), Vec3::ZERO, doc::scene(e).filter(|s| !s.is_empty()).map(str::to_string)),
+            Array::Objects => (ItemKind::Scenery, placement(e, scenery), Vec3::ZERO, doc::scene(e).filter(|s| !s.is_empty()).map(str::to_string)),
             Array::Ships => (ItemKind::Ship, at, (openprocyon::authoring::game_rotation(&e["rot"]) * Vec3::NEG_Z).normalize_or_zero(), None),
             Array::Mines => (ItemKind::Mine, at, Vec3::ZERO, None),
             _ => {
@@ -238,8 +237,8 @@ pub struct Models {
     inbox: Inbox,
     /// Bumped when a model arrives or the set is reset.
     pub rev: u64,
-    /// `data/docks.json` of the root (an empty object when there is none).
-    pub docks: Value,
+    /// `data/scenery.json` of the root, the scene origins that place scenery (an empty object when there is none).
+    pub scenery: Value,
 }
 
 fn walk_glb(dir: &Path, depth: usize, out: &mut HashMap<String, PathBuf>) {
@@ -270,7 +269,7 @@ impl Models {
         }
     }
 
-    /// Looks for models and docks under `root`; another root forgets what was read.
+    /// Looks for models and scene origins under `root`; another root forgets what was read.
     pub fn set_root(&mut self, root: &Path) {
         if self.root.as_deref() == Some(root) {
             return;
@@ -281,7 +280,7 @@ impl Models {
             inbox_clear(&self.inbox);
         }
         self.root = Some(root.to_path_buf());
-        self.docks = std::fs::read_to_string(root.join("data/docks.json"))
+        self.scenery = std::fs::read_to_string(root.join("data/scenery.json"))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .filter(Value::is_object)
@@ -458,7 +457,7 @@ impl View3d {
             self.fit_for = Some(map_id.to_string());
             self.orbit = Orbit::fit(half);
         }
-        let now = items(map, scene, &self.models.docks);
+        let now = items(map, scene, &self.models.scenery);
         if now != self.items {
             self.items = now;
             self.items_rev += 1;
@@ -552,7 +551,7 @@ pub fn toolbar(ui: &mut egui::Ui, v3: &mut View3d) {
     if ui.add_enabled(!v3.selected.is_empty(), egui::Button::new("Frame selection")).clicked() {
         v3.frame_selection();
     }
-    if ui.button("Reload models").on_hover_text("Read the GLBs and data/docks.json again (a mod added or changed one)").clicked() {
+    if ui.button("Reload models").on_hover_text("Read the GLBs and data/scenery.json again (a mod added or changed one)").clicked() {
         v3.models.reset();
     }
     let (ready, loading, missing) = v3.models.counts();
@@ -861,17 +860,17 @@ mod tests {
 
     #[test]
     fn the_engine_rule_places_scenery_and_the_editor_calls_it() {
-        let docks = json!({"Base": {"points": [{"pos": [0.0, 0.0, 3.0]}]}});
-        // no rot: identity; a dock 3 up puts the model 3 below `pos` (game z 5 is Bevy y 5)
-        let plain = placement(&json!({"type": "Base", "pos": [10.0, 20.0, 5.0]}), &docks);
+        let scenery = json!({"Base": {"scene_origin": [0.0, 0.0, 3.0]}});
+        // no rot: identity; a type origin 3 up puts the model 3 below `pos` (game z 5 is Bevy y 5)
+        let plain = placement(&json!({"type": "Base", "pos": [10.0, 20.0, 5.0]}), &scenery);
         assert!(near(plain.translation, Vec3::new(10.0, 2.0, -20.0)), "{:?}", plain.translation);
         assert!(plain.rotation.angle_between(Quat::IDENTITY) < 1e-5);
-        // a type without a dock is not shifted
-        assert!(near(placement(&json!({"type": "Isle", "pos": [10.0, 20.0, 5.0]}), &docks).translation, Vec3::new(10.0, 5.0, -20.0)));
+        // a type without an origin is not shifted
+        assert!(near(placement(&json!({"type": "Isle", "pos": [10.0, 20.0, 5.0]}), &scenery).translation, Vec3::new(10.0, 5.0, -20.0)));
         // a two-number pos has z 0
-        assert!(near(placement(&json!({"type": "Isle", "pos": [10.0, 20.0]}), &docks).translation, Vec3::new(10.0, 0.0, -20.0)));
-        // a quarter turn about the game's z (up), `scene_origin` given: the origin is rotated and subtracted, the dock is ignored
-        let turned = placement(&json!({"type": "Base", "pos": [10.0, 20.0, 5.0], "rot": [0, 1, 0, -1, 0, 0, 0, 0, 1], "scene_origin": [1.0, 3.0, -2.0]}), &docks);
+        assert!(near(placement(&json!({"type": "Isle", "pos": [10.0, 20.0]}), &scenery).translation, Vec3::new(10.0, 0.0, -20.0)));
+        // a quarter turn about the game's z (up), the object's own `scene_origin` given: it is rotated and subtracted, the type's is ignored
+        let turned = placement(&json!({"type": "Base", "pos": [10.0, 20.0, 5.0], "rot": [0, 1, 0, -1, 0, 0, 0, 0, 1], "scene_origin": [1.0, 3.0, -2.0]}), &scenery);
         assert!(near(turned.translation, Vec3::new(13.0, 7.0, -19.0)), "{:?}", turned.translation);
         // game +y (the nose) goes to game -x here: Bevy -z turns to Bevy -x
         assert!(near(turned.rotation * Vec3::NEG_Z, Vec3::NEG_X), "{:?}", turned.rotation * Vec3::NEG_Z);
@@ -1080,10 +1079,10 @@ mod tests {
         put_glb(&root, "models/scenery/islands/Isle.glb", &cube([0.0; 3], [1.0; 4]));
         put_glb(&root, "models/other/Broken.glb", b"not a glb");
         std::fs::create_dir_all(root.join("data")).unwrap();
-        std::fs::write(root.join("data/docks.json"), r#"{"Isle": {"points": [{"pos": [0, 0, 1]}]}}"#).unwrap();
+        std::fs::write(root.join("data/scenery.json"), r#"{"Isle": {"scene_origin": [0, 0, 1]}}"#).unwrap();
         let mut m = Models::default();
         m.set_root(&root);
-        assert_eq!(m.docks["Isle"]["points"][0]["pos"][2], 1);
+        assert_eq!(m.scenery["Isle"]["scene_origin"][2], 1);
         for s in ["Isle", "Broken", "Absent"] {
             m.want(s);
         }
@@ -1103,7 +1102,7 @@ mod tests {
         let other = root.join("elsewhere");
         std::fs::create_dir_all(&other).unwrap();
         m.set_root(&other);
-        assert!(m.slots.is_empty() && m.docks == json!({}));
+        assert!(m.slots.is_empty() && m.scenery == json!({}));
         let _ = std::fs::remove_dir_all(&root);
     }
 
