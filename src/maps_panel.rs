@@ -38,6 +38,8 @@ pub struct State {
     select_next: Vec<Ref>,
     new_id: String,
     filter: String,
+    /// Whether the "Place" list was open last frame (its filter takes the focus when it opens).
+    placer_open: bool,
     /// The scenery type being placed: the next click on empty space adds one.
     place: Option<String>,
     cat: Option<(PathBuf, Catalogue)>,
@@ -80,6 +82,7 @@ impl Default for State {
             select_next: vec![],
             new_id: String::new(),
             filter: String::new(),
+            placer_open: false,
             place: None,
             cat: None,
             turn_deg: 15.0,
@@ -549,32 +552,38 @@ fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) {
     let mut chosen = None;
     let mut rescan = false;
     let filter = &mut st.filter;
+    let opening = !st.placer_open;
     // The catalogue is scanned when the list is first opened; the closure cannot borrow `st` twice, so it is taken out for it.
     let cat_now = st.cat.take();
     let mut cat = cat_now.filter(|(root, _)| *root == project.root);
     // The filter box and "Rescan" are inside the popup: the default `CloseOnClick` would close it on a click in the box. A pick closes
     // it by `ui.close()` below; a click outside or Esc closes it too.
-    egui::ComboBox::from_id_salt("place-picker").selected_text(text).width(220.0).close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
-        let (_, c) = cat.get_or_insert_with(|| (project.root.clone(), catalogue::scan(&project.root)));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(filter).hint_text("filter").desired_width(120.0));
-            if ui.small_button("Rescan").on_hover_text("Read the types of the maps again").clicked() {
-                rescan = true;
-            }
-        });
-        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-            for t in view2d::filtered_types(c, filter) {
-                let note = if t.scene().is_none() { " (no scene known)" } else { "" };
-                if ui.selectable_label(false, format!("{}{note}", t.name)).clicked() {
-                    chosen = Some(t.name.clone());
-                    ui.close();
+    let shown =
+        egui::ComboBox::from_id_salt("place-picker").selected_text(text).width(220.0).close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+            let (_, c) = cat.get_or_insert_with(|| (project.root.clone(), catalogue::scan(&project.root)));
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(filter).hint_text("filter").desired_width(120.0));
+                if opening {
+                    r.request_focus();
                 }
-            }
-            if c.scenery.is_empty() {
-                ui.label("No scenery found: the maps of the import hold the types.");
-            }
+                if ui.small_button("Rescan").on_hover_text("Read the types of the maps again").clicked() {
+                    rescan = true;
+                }
+            });
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for t in view2d::filtered_types(c, filter) {
+                    let note = if t.scene().is_none() { " (no scene known)" } else { "" };
+                    if ui.selectable_label(false, format!("{}{note}", t.name)).clicked() {
+                        chosen = Some(t.name.clone());
+                        ui.close();
+                    }
+                }
+                if c.scenery.is_empty() {
+                    ui.label("No scenery found: the maps of the import hold the types.");
+                }
+            });
         });
-    });
+    st.placer_open = shown.inner.is_some();
     st.cat = if rescan { None } else { cat };
     if let Some(t) = chosen {
         st.info = format!("Click on the plan to place {t}.");

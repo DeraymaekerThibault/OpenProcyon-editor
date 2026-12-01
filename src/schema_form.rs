@@ -97,11 +97,12 @@ fn number_value(x: f64) -> Value {
     if x.fract() == 0.0 && x.abs() < 1e15 { json!(x as i64) } else { json!(x) }
 }
 
-/// A fresh object for a Type: its name and the default of every required field.
+/// A fresh object for a Type: its name, the default of every required field, and every optional field that has a default (such as
+/// `Entire Group: "FALSE"`), so the file says what the engine will do. An optional field with no default means "not set" and is left out.
 pub fn new_item(def: &TypeDef) -> Value {
     let mut m = Map::new();
     m.insert("Type".into(), def.name.clone().into());
-    for f in def.fields.iter().filter(|f| f.required) {
+    for f in def.fields.iter().filter(|f| f.required || !f.default.is_empty()) {
         m.insert(f.name.clone(), default_value(f));
     }
     Value::Object(m)
@@ -613,6 +614,12 @@ mod tests {
         for f in def.fields.iter().filter(|f| f.required) {
             assert!(v.get(&f.name).is_some(), "{}", f.name);
         }
+        // an optional field with a default is written; one without (it means "not set") is not
+        let in_volume = new_item(s.find(true, "Is Group In Volume").unwrap());
+        assert_eq!(in_volume["Entire Group"], "FALSE");
+        let teleport = s.find(false, "OP Teleport").unwrap();
+        assert!(teleport.fields.iter().any(|f| f.name == "Heading" && !f.required && f.default.is_empty()), "the schema still has the case");
+        assert!(new_item(teleport).get("Heading").is_none());
     }
 
     #[test]

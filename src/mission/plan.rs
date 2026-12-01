@@ -275,6 +275,8 @@ struct State {
     buf_for: Option<(Kind, String)>,
     fit: bool,
     message: Option<String>,
+    /// The tallest the selected thing's panel has been: its space is kept while nothing is selected, so the plan does not jump.
+    details_h: f32,
 }
 
 impl Default for State {
@@ -293,6 +295,7 @@ impl Default for State {
             buf_for: None,
             fit: true,
             message: None,
+            details_h: 0.0,
         }
     }
 }
@@ -352,13 +355,13 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     }
     st.view.world_half = world_half;
 
-    toolbar(ui, st, project, &id, dirty);
+    toolbar(ui, st, &id, dirty);
     let selected = scene.selected(&st.sel);
     selection_row(ui, st, project, &id, &selected);
-    details(ui, st, project, &id);
-    if let Some(m) = &st.message {
-        ui.colored_label(Color32::from_rgb(230, 120, 100), m.clone());
-    }
+    let mut h = st.details_h;
+    crate::layout::reserved(ui, &mut h, st.active.is_some(), |ui| details(ui, st, project, &id));
+    st.details_h = h;
+    status(ui, st, project, &id);
     lists(ui, st, project, &id);
 
     // The plan.
@@ -417,7 +420,7 @@ fn pick_uses(ctx: &egui::Context, project: &Project, id: &str, items: &[Item]) {
     }
 }
 
-fn toolbar(ui: &mut egui::Ui, st: &mut State, project: &Project, id: &str, dirty: bool) {
+fn toolbar(ui: &mut egui::Ui, st: &mut State, id: &str, dirty: bool) {
     ui.horizontal_wrapped(|ui| {
         crate::layout::title_with_unsaved(ui, id, dirty);
         ui.separator();
@@ -439,10 +442,18 @@ fn toolbar(ui: &mut egui::Ui, st: &mut State, project: &Project, id: &str, dirty
             }
         }
     });
-    if let Some(k) = st.place {
+}
+
+/// One line always, so nothing below jumps: the last refusal, else the placing hint, else empty.
+fn status(ui: &mut egui::Ui, st: &State, project: &Project, id: &str) {
+    if let Some(m) = &st.message {
+        crate::layout::status_line(ui, m, Some(Color32::from_rgb(230, 120, 100)));
+    } else if let Some(k) = st.place {
         let m = merged_mission(project, id);
         let shown = if st.new_name.trim().is_empty() { m.map_or_else(String::new, |m| geo::free_name(m, k)) } else { st.new_name.clone() };
-        ui.weak(format!("Click the plan to place the {} '{shown}'.", k.noun()));
+        crate::layout::status_line(ui, &format!("Click the plan to place the {} '{shown}'.", k.noun()), None);
+    } else {
+        crate::layout::status_line(ui, "", None);
     }
 }
 
@@ -504,21 +515,7 @@ fn selection_row(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &
                 let r = geo::remove_vertex(project, id, kind, name, *i);
                 note(st, r);
             }
-            // x and y of the vertex: typed or dragged, one move each (the same step as dragging it on the plan)
-            if let Some(at) = merged_mission(project, id).and_then(|m| geo::item_xyz(m, &selected[0])) {
-                let (mut x, mut y) = (at[0] as f32, at[1] as f32);
-                let mut delta = [0.0, 0.0];
-                if ui.add(egui::DragValue::new(&mut x).update_while_editing(false).speed(1.0).prefix("x ")).changed() {
-                    delta[0] = f64::from(x) - at[0];
-                }
-                if ui.add(egui::DragValue::new(&mut y).update_while_editing(false).speed(1.0).prefix("y ")).changed() {
-                    delta[1] = f64::from(y) - at[1];
-                }
-                if delta != [0.0, 0.0] {
-                    let r = geo::move_items(project, id, &selected[..1], delta);
-                    note(st, r);
-                }
-            }
+            xy_boxes(ui, st, project, id, &selected[0]);
             if *t != GeoTable::Volumes
                 && let Some(z) = merged_mission(project, id).and_then(|m| geo::item_xyz(m, &selected[0])).map(|p| p[2])
             {
@@ -529,7 +526,27 @@ fn selection_row(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &
                 }
             }
         }
+        if let [point @ Item::Point(_)] = selected {
+            xy_boxes(ui, st, project, id, point);
+        }
     });
+}
+
+/// The x and y of one point or vertex: typed or dragged, one move each (the same step as dragging it on the plan).
+fn xy_boxes(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str, item: &Item) {
+    let Some(at) = merged_mission(project, id).and_then(|m| geo::item_xyz(m, item)) else { return };
+    let (mut x, mut y) = (at[0] as f32, at[1] as f32);
+    let mut delta = [0.0, 0.0];
+    if ui.add(egui::DragValue::new(&mut x).update_while_editing(false).speed(1.0).prefix("x ")).changed() {
+        delta[0] = f64::from(x) - at[0];
+    }
+    if ui.add(egui::DragValue::new(&mut y).update_while_editing(false).speed(1.0).prefix("y ")).changed() {
+        delta[1] = f64::from(y) - at[1];
+    }
+    if delta != [0.0, 0.0] {
+        let r = geo::move_items(project, id, std::slice::from_ref(item), delta);
+        note(st, r);
+    }
 }
 
 /// What the selection row says about one selected thing: a ship by its name (else its type) and id, a point by its name; the list
@@ -643,6 +660,13 @@ fn lists(ui: &mut egui::Ui, st: &mut State, project: &Project, id: &str) {
                             Kind::MapText => geo::index_of(m, kind, &n).map(Item::Text),
                             _ => kind.table().map(|t| Item::Vertex(t, n.clone(), 0)),
                         };
+                        // A point or label is selected too, so its boxes show (a point under a ship cannot be clicked on the plan:
+                        // the ship wins); a volume, path or point set only becomes the active one.
+                        if let Some(it @ (Item::Point(_) | Item::Text(_))) = &item
+                            && let Some(i) = st.items.iter().position(|x| x == it)
+                        {
+                            st.sel.set_single(i);
+                        }
                         if let Some(u) = item.and_then(|it| uses_of_items(m, &[it])) {
                             picked = Some(u);
                         }

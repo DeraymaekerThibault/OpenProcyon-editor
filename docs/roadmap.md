@@ -58,13 +58,13 @@ A snapshot for whoever picks the work up next. The plan above stays the plan; th
 - Engine findings of the round: OpenProcyon#677 and OpenProcyon#678. The editor does not work around them. (Also seen, step 15: a stray " , " in the engine's outside-`world_half` message.)
 - Driving caveats (PROVISIONAL): `xdotool key ctrl+...` never arrived as Ctrl, but separate keydown and keyup events made Ctrl+S save four files; the note "the Maps tab ignores Ctrl+S" is unconfirmed (it rests on the code and the unsaved count). A click with no hover before it was sometimes dropped.
 
-**Backlog from round 4** (editor, not started):
-- **Step 7, layout jumps.** Things that come and go still push their neighbours: the "Copied to maps/..." line moves the Skirmish header down a line; the volume and point placing hint and the selected-name panel push the mission plan down 18 px or more; the template form pushes the rule editor down about 430 px. At narrow widths the mission plan sits below the selected rule's details, far down the tab. (Nothing is cut off when narrow.)
-- **Points have no x and y boxes** on the mission plan; volume vertices do.
-- **A point under a ship cannot be clicked on the plan** (ships win the tie, by design since the small fixes); the "Names" list works.
+**Backlog from round 4** (editor; Dec 1, 2026: items marked done are on branch `editor/round4-backlog`, with tests in `tests/tabs.rs`):
+- **Step 7, layout jumps.** Done for the "Copied to" line (one status line), the mission plan's placing hint and refusal (one status line) and the selected-name panel (its height is kept). Left: the template form still pushes the rule editor down while it is open (it is content, not a passing message). As found in round 4: the "Copied to maps/..." line moves the Skirmish header down a line; the volume and point placing hint and the selected-name panel push the mission plan down 18 px or more; the template form pushes the rule editor down about 430 px. At narrow widths the mission plan sits below the selected rule's details, far down the tab. (Nothing is cut off when narrow.)
+- Done: **points have x and y boxes** on the mission plan, as volume vertices do.
+- Done: **a point under a ship cannot be clicked on the plan** (ships win the tie, by design): the "Names" list now selects a point or map text, so its boxes show.
 - **The point's chip says "1 of 3 rules"** while the list still shows the selected rule 2. PROVISIONAL: probably intended.
-- **The "Place scenery" filter is not focused** when the list opens.
-- **Defaults the editor leaves out of a new mission file** (`player_start.start` and `forward`, `Entire Group: "FALSE"`): decide whether the editor writes them or the example drops them.
+- Done: **the "Place scenery" filter is focused** when the list opens.
+- Done (maintainer decision: the editor writes them): **defaults in a new mission file.** Choosing the human's player writes a missing `player_start.start` (`[0, 0, 0]`) and `forward` (`[0, 1, 0]`) in the same step, and a new condition or action writes every optional field that has a default (`Entire Group: "FALSE"`); an optional field with no default means "not set" and stays out. `tests/mission_gate.rs` now builds the gate without setting them and still matches the hand-written file.
 
 **Next work.**
 1. **Round 5 of the local test, after the round-4 fixes:** re-check steps 2, 9, 10 and 14 and the ship id box with the editor built from the fixes' PR; steps 11 and 12 still need a way to credit a hit to the player (engine side; the engine's run tooling is OpenProcyon#675, and automating the rounds is editor issue #5).
