@@ -10,9 +10,8 @@
 //!   frame, `yaw` (radians, default 0) turns the node's forward `-z` about Bevy y, `label` ends in the number that picks the base's
 //!   crane clip (`DockPoint3` is 3), `layer` is optional and not edited here. A non-`Ship_` type is always dockable; `tender` only
 //!   counts for ships. The spawn takes each object's `type` as the key (game/src/scenario/spawn.rs:109 and :122).
-//! - placement: `authoring::scenery_transform` puts the model so the FIRST dock point's height (game z) lies at the
-//!   object's `pos` z unless the object has a `scene_origin`: moving that point's z moves the object. [`super::view3d::placement`]
-//!   is that call, fed the edited docks, so the view shows what the engine will do.
+//! - placement: `authoring::scenery_transform` places the model by its type's `scene_origin` (`data/scenery.json`, OpenProcyon#794),
+//!   not by its docks: moving a point never moves the object. [`super::view3d::placement`] is that call.
 //! - crew: `data::crew_nodes::load_scenery` reads `data/crew_nodes.json` by scenery type (game/src/data/crew_nodes.rs:69-91);
 //!   `render/deckhands.rs:742-790` (`gather`) combines an entry with the model's own `Crew_*` nodes, a JSON node replacing a model node
 //!   of its name. A node is `name` (`Crew_<Walk|Gun|Post|Work|Climb|Count>_...`, checked by `crew_nodes::crew_kind`), `pos` (game axes,
@@ -333,7 +332,7 @@ impl State {
 }
 
 /// Called each frame the 3D view is shown, after [`View3d::feed`]: finds the one selected scenery object, reads its points from the
-/// project's `data/docks.json` and `data/crew_nodes.json` (so an edit shows at once) and gives the placement the edited docks.
+/// project's `data/docks.json` and `data/crew_nodes.json` (so an edit shows at once).
 pub fn feed(t: &mut State, project: &Project, map: &Value, scene: &super::view2d::Scene, v3: &mut View3d) {
     t.ty = None;
     t.marker = None;
@@ -366,10 +365,6 @@ pub fn feed(t: &mut State, project: &Project, map: &Value, scene: &super::view2d
     t.has_collision = collision.edited.get(&ty).is_some();
     if t.sel.is_some_and(|(k, i)| !t.points.iter().any(|p| p.kind == k && p.index == i)) {
         t.sel = None;
-    }
-    // The placement of the object follows the edited docks (the first point's height decides it).
-    if v3.models.docks != *docks && docks.is_object() {
-        v3.models.docks = docks.clone();
     }
     t.frame = item.tf;
     t.model = item.scene.as_deref().and_then(|s| v3.models.model(s)).cloned();
@@ -471,9 +466,6 @@ pub fn show(ui: &mut egui::Ui, t: &mut State) {
                 t.action = Some(Action::Delete { kind: p.kind, index: p.index });
             }
         });
-        if own && p.kind == Kind::Dock && p.index == 0 {
-            ui.label("The first dock point's height places the object: the engine sets it at the object's z (unless it has a scene_origin).");
-        }
     }
     if !t.note.is_empty() {
         ui.label(&t.note);

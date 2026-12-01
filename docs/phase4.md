@@ -69,8 +69,9 @@ New: the plan becomes a view over a project doc (no own `Value`): pan and zoom, 
 asteroid, base, other), ships, players' starts with facing arrows, mines, nebula polygons, labels; hover and selection; a drag is one
 undo step; box select; the view follows undo and redo. A pure `plan` module (no egui) holds the transforms and hit tests so tests run
 headless, as `ship_view::coords` and `pick` do.
-Engine needs: none. Placement of dockable scenery is not where `pos` says: the engine subtracts the first dock's height, or
-`scene_origin` (`scenario::spawn::scenery_transform`, public but not in `authoring`). In 2D only x and y matter, so no issue; in 3D it does (P7).
+Engine needs: none. Placement of scenery is not where `pos` says: the engine subtracts the object's `scene_origin`, else its
+type's in `data/scenery.json` (the scene's root node offset; until OpenProcyon#794 it was the first dock's height)
+(`authoring::scenery_transform`). In 2D only x and y matter, so no issue; in 3D it does (P7).
 Before freeze: all of it, except the kind of each key (read `pos`, `rot`, `type`, `id` through one accessor module `map_doc`).
 Built (T5): the "Maps" tab, `src/maps_panel.rs` (drawing and buttons) over `src/map/view2d.rs` (what the plan shows and what a drag,
 turn, placement, duplicate or delete writes; unit-tested) and `map::project::change_entries` (a group move or turn is one undo step).
@@ -196,8 +197,8 @@ Engine needs: 12 (`--only-mod`: the game loads the player's other enabled mods, 
 that type's dock points (cyan, with the yaw arrow) and crew places (magenta) from the project's `data/docks.json` and `data/crew_nodes.json`. For a type of the
 mod's own: "Add dock point" / "Add crew place" then a click on the model, drag the selected point's axis arrows (grid snap), set a dock's yaw, delete; each is one undo
 step of the file it changes. A retail type (a retail map uses it, or the import's docks, crew or collision file has it) is shown read-only. Collision is not edited:
-the panel says so (requirement 6). The engine's rules are quoted with file and line in the module's header; the first dock point's height places the object
-(`scenery_transform`), so moving that point's z moves the object. PROVISIONAL: "own" is a scan of the import (requirement 3); a new dock has no `tender` and no `layer`; a
+the panel says so (requirement 6). The engine's rules are quoted with file and line in the module's header; since OpenProcyon#794 the type's scene origin
+places the object (`scenery_transform`), so moving a point never moves the object. PROVISIONAL: "own" is a scan of the import (requirement 3); a new dock has no `tender` and no `layer`; a
 new crew place has no `rot`. `--points` starts the view in this mode (screenshots).
 
 **T11 as built: the flags the editor passes** (`src/launch.rs`, `tests/launch_args.rs`; the engine owns their meaning).

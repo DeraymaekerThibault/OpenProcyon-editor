@@ -117,11 +117,13 @@ fn read_edited(p: &Project, rel: &str) -> Value {
 }
 
 #[test]
-fn the_placement_follows_the_first_dock_height() {
-    // the engine's own rule: the first dock point's height is where the object's z lands (view3d::placement calls it)
+fn the_placement_follows_the_scene_origin_not_the_docks() {
+    // the engine's own rule (OpenProcyon#794): the type's scene origin is placed at `pos`; its docks do not move it
     use openprocyon_editor::map::view3d::placement;
     let object = json!({"type": "My_Fort", "pos": [5.0, 5.0, 10.0]});
     let none = placement(&object, &json!({}));
-    let docked = placement(&object, &json!({"My_Fort": {"points": [{"label": "DockPoint1", "pos": [0, 0, 4], "yaw": 0}]}}));
-    assert!((none.translation.y - 10.0).abs() < 1e-5 && (docked.translation.y - 6.0).abs() < 1e-5, "{none:?} {docked:?}");
+    let origin = placement(&object, &json!({"My_Fort": {"scene_origin": [0, 0, 4]}}));
+    let docks_only = placement(&object, &json!({"My_Fort": {"points": [{"label": "DockPoint1", "pos": [0, 0, 4], "yaw": 0}]}}));
+    assert!((none.translation.y - 10.0).abs() < 1e-5 && (origin.translation.y - 6.0).abs() < 1e-5, "{none:?} {origin:?}");
+    assert_eq!(docks_only.translation, none.translation, "a dock table is not a scene origin");
 }
