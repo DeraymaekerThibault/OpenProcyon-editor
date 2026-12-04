@@ -6,7 +6,13 @@ use serde_json::Value;
 pub use openprocyon::authoring::{Finding, Level};
 
 pub fn run(mission: &Value, map: &Value, media: &Value) -> Vec<Finding> {
-    mod_own(openprocyon::authoring::check_mission(mission, map, media, false))
+    run_rules(mission, map, media, false)
+}
+
+/// [`run`] for a rules file that is a mission (`skirmish` false) or a skirmish map's `script.json` (`skirmish` true: the engine then
+/// reports a campaign-only Type as an error, as `--check-mission` does for a script).
+pub fn run_rules(rules: &Value, map: &Value, media: &Value, skirmish: bool) -> Vec<Finding> {
+    mod_own(openprocyon::authoring::check_mission(rules, map, media, skirmish))
 }
 
 /// `found` without the warnings the base game's own files have too (`Finding::inherited`; `check_mission` sets none, `check_mod` does):

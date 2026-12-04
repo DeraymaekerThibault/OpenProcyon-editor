@@ -344,7 +344,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         let map = merged_map(project, &id);
         let grey: Vec<[f32; 2]> = map.map_or_else(Vec::new, |mp| view2d::build_scene(mp).markers.iter().map(|k| k.pos).collect());
         let wh = map.and_then(mapdoc::world_half).unwrap_or(mapdoc::DEFAULT_WORLD_HALF) as f32;
-        let dirty = super::project::mission_rel(&id).ok().and_then(|r| project.doc(&r).map(|d| d.dirty)).unwrap_or(false);
+        let dirty = super::project::rules_rel(project, &id).ok().and_then(|r| project.doc(&r).map(|d| d.dirty)).unwrap_or(false);
         let (scene, things) = (build_scene(m), rule_things(m, rule_sel));
         let ruled: Vec<usize> = scene.items.iter().enumerate().filter(|(_, it)| ruled_by(m, it, &things)).map(|(i, _)| i).collect();
         (scene, shapes(m), grey, wh, dirty, things, ruled)

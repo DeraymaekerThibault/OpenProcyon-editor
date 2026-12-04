@@ -17,7 +17,7 @@ use bevy_egui::egui;
 use serde_json::{Value, json};
 
 use super::doc as mdoc;
-use super::project::{check_remove_key, mission_rel};
+use super::project::{check_remove_key, rules_rel};
 use super::refs;
 use crate::edit::Edit;
 use crate::form::model::{map_remove, rename_key};
@@ -42,11 +42,23 @@ pub struct Candidate {
 }
 
 /// Every id a group can list, in the order ships, objects, animals. `map` is the mission's `map.json` when it has one.
-pub fn candidates(mission: &Value, map: Option<&Value>) -> Vec<Candidate> {
+///
+/// `script`: the document is a skirmish map's `script.json`. Its ships are the map's (`map.json` `ships`, the ones a historical map
+/// places; the engine reads only `id` and `name` of a script's own `ships`, `rules/skirmish.rs` `ship_names`), so those are offered
+/// instead of the document's.
+pub fn candidates(mission: &Value, map: Option<&Value>, script: bool) -> Vec<Candidate> {
     let mut out = vec![];
-    for s in mdoc::ships(mission) {
-        if let Some(id) = mdoc::ship_id(s) {
-            out.push(Candidate { id, kind: MemberKind::Ship, label: mdoc::ship_name(s).unwrap_or("(unnamed ship)").to_string() });
+    if script {
+        for s in map.map_or(&[][..], mapdoc::ships) {
+            if let Some(id) = mapdoc::id(s) {
+                out.push(Candidate { id, kind: MemberKind::Ship, label: s.get("type").and_then(Value::as_str).unwrap_or("ship").to_string() });
+            }
+        }
+    } else {
+        for s in mdoc::ships(mission) {
+            if let Some(id) = mdoc::ship_id(s) {
+                out.push(Candidate { id, kind: MemberKind::Ship, label: mdoc::ship_name(s).unwrap_or("(unnamed ship)").to_string() });
+            }
         }
     }
     for o in map.map_or(&[][..], mapdoc::objects) {
@@ -117,7 +129,7 @@ pub fn unique_group_name(mission: &Value) -> String {
 }
 
 fn mission<'a>(project: &'a Project, id: &str) -> Result<(&'a Value, String), String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let v = project.doc(&rel).map(|d| &d.edited).filter(|v| !v.is_null()).ok_or_else(|| format!("mission '{id}' is not open"))?;
     Ok((v, rel))
 }
@@ -182,7 +194,7 @@ pub fn add_member(project: &mut Project, id: &str, name: &str, member: i64) -> R
     if !names(m).contains(&name) {
         return Err(format!("no group '{name}'"));
     }
-    if !candidates(m, map_view(project, id)).iter().any(|c| c.id == member) {
+    if !candidates(m, map_view(project, id), super::project::is_script(project, id)).iter().any(|c| c.id == member) {
         return Err(format!("{member} is not the id of a ship, object or animal of this mission"));
     }
     if mdoc::group_members(m, name).contains(&member) {
@@ -247,7 +259,7 @@ pub fn header_salt(index: usize) -> (&'static str, usize) {
 pub fn show(ui: &mut egui::Ui, project: &mut Project, id: &str, error: &mut Option<String>) {
     let Ok((m, _)) = mission(project, id) else { return };
     let map = map_view(project, id);
-    let cands = candidates(m, map);
+    let cands = candidates(m, map, super::project::is_script(project, id));
     let dup = duplicate_ids(m, map);
     let members: Vec<(String, Vec<i64>)> = names(m).into_iter().map(|n| (n.to_string(), mdoc::group_members(m, n))).collect();
     let unique = unique_group_name(m);

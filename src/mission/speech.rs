@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::doc::{self as mdoc, MediaTable};
 use super::media;
-use super::project::{self as mproject, media_rel, mission_rel};
+use super::project::{self as mproject, media_rel, rules_rel};
 use super::refs::rename_edits;
 use crate::edit::Edit;
 use crate::project::{Project, guard};
@@ -109,7 +109,7 @@ pub fn set_duration(project: &mut Project, id: &str, event: &str, seconds: Optio
 /// and for a `media.json` that extends another (it cannot remove the old key).
 pub fn rename_entry(project: &mut Project, id: &str, table: MediaTable, old: &str, new: &str) -> Result<usize, String> {
     let new = new.trim();
-    let (md, ms) = (media_rel(id)?, mission_rel(id)?);
+    let (md, ms) = (media_rel(id)?, rules_rel(project, id)?);
     project.open_doc(&md)?;
     if new.is_empty() {
         return Err("name the entry first".into());

@@ -219,6 +219,10 @@ fn panel(
             *tab = Tab::Weapons;
         }
     }
+    // The Maps tab's "Edit in the Missions tab" (a skirmish script) asked for the Missions tab.
+    if openprocyon_editor::mission::rules_view::take_tab_request(root.ctx()) {
+        *tab = Tab::Missions;
+    }
     egui::Panel::top("tabs").show(&mut root, |ui| {
         ui.horizontal(|ui| {
             for (t, label) in Tab::ALL {

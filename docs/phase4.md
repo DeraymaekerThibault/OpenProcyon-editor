@@ -233,9 +233,16 @@ This closes engine requirement 12.
   orders, border zones and `OP Follow Group` carry the "stored, not carried out" warning (PROVISIONAL, engine doc). `media.json`
   has `speech`, `messages` and `ship_names` tables as text rows.
 - **Play in lobby** runs the T11 lobby launch on a copy of the mod that holds the unsaved edits (`Project::check_dir`).
-- Not done: `groups`, `ships`, `paths` and the other top-level keys of a script have no form (a rule's group names come from the
-  engine's `defined_names`); a `script.json` that `extends` another is edited as given, and a rule add or delete on it is not guarded
-  by the keyed-merge check that maps get.
+- **The rest of a script is edited in the Missions tab** (Dec 4, 2026; `tests/mission_script.rs`, `tests/tabs.rs`). A script has the
+  `mission.json` layout (`script.schema.json`), so "Edit in the Missions tab" makes the script when there is none and opens the map
+  there: the tab edits the map's rules file as the engine picks it (`mission::project::rules_rel`, held to `rules::cli::rules_file`:
+  `mission.json`, else `script.json`). Groups, paths, volumes, points, point sets, map text, tasks, speech, templates and the rule
+  list with its plan work as for a mission. For a script the tab checks it as a skirmish script, its Add menus start without the
+  campaign-only Types, the players, the human's start and ship placement are hidden (the map's and the lobby's), and group members
+  are the map's `ships` and `objects`. A mission cannot be made over a map with a script (the engine would read the mission instead).
+  A rule add or delete on a script that `extends` another goes through the same keyed-merge check as a mission's, in both tabs.
+- Not done: a script's own `ships` list (the names `Setup Ship` rules use for map-placed ships, `rules/skirmish.rs` `ship_names`) has
+  no form.
 
 ## Engine requirements for Phase 4
 

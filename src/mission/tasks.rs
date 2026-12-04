@@ -15,14 +15,14 @@ use bevy_egui::egui;
 use serde_json::Value;
 
 use super::doc::{self as mdoc, MissionList};
-use super::project::{self as mproject, mission_rel};
+use super::project::{self as mproject, rules_rel};
 use super::refs::rename_edits;
 use crate::edit::Edit;
 use crate::project::Project;
 use crate::schema_form::{self, Names, Schema};
 
 fn mission_doc<'a>(project: &'a Project, id: &str) -> Result<&'a Value, String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     project.doc(&rel).map(|d| &d.edited).filter(|v| !v.is_null()).ok_or_else(|| format!("mission '{id}' is not open"))
 }
 
@@ -55,7 +55,7 @@ pub fn delete_task(project: &mut Project, id: &str, index: usize) -> Result<(), 
 /// fields that followed. Refused for an empty name or one another task has.
 pub fn rename_task(project: &mut Project, id: &str, index: usize, new: &str) -> Result<usize, String> {
     let new = new.trim();
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let mission = mission_doc(project, id)?;
     let old = mdoc::task_name(task_at(mission, index)?).unwrap_or("").to_string();
     if new.is_empty() {
@@ -74,7 +74,7 @@ pub fn rename_task(project: &mut Project, id: &str, index: usize, new: &str) -> 
 
 /// Sets the text of task `index` (typing joins one step).
 pub fn set_text(project: &mut Project, id: &str, index: usize, text: &str) -> Result<(), String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     task_at(mission_doc(project, id)?, index)?;
     project.apply_form(&rel, "Edit task text", vec![Edit::set(mdoc::task_pointer(index, Some(mdoc::TASK_TEXT)), Value::String(text.to_string()))], true)
 }
@@ -90,7 +90,7 @@ pub fn set_required(project: &mut Project, id: &str, index: usize, on: bool) -> 
 }
 
 fn set_flag(project: &mut Project, id: &str, index: usize, key: &str, on: bool, label: &str) -> Result<(), String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     task_at(mission_doc(project, id)?, index)?;
     project.do_step(&rel, label, vec![Edit::set(mdoc::task_pointer(index, Some(key)), Value::Bool(on))])
 }
@@ -98,7 +98,7 @@ fn set_flag(project: &mut Project, id: &str, index: usize, key: &str, on: bool, 
 /// Appends `condition` to `complete_when` or `fail_when` of task `index` as one undo step; returns its position.
 pub fn add_condition(project: &mut Project, id: &str, index: usize, key: &str, condition: Value) -> Result<usize, String> {
     check_key(key)?;
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let list = mdoc::task_conditions(task_at(mission_doc(project, id)?, index)?, key);
     let at = list.len();
     let edit =
@@ -110,7 +110,7 @@ pub fn add_condition(project: &mut Project, id: &str, index: usize, key: &str, c
 /// Removes condition `item` of a task's `complete_when` or `fail_when` as one undo step.
 pub fn remove_condition(project: &mut Project, id: &str, index: usize, key: &str, item: usize) -> Result<(), String> {
     check_key(key)?;
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     if mdoc::task_conditions(task_at(mission_doc(project, id)?, index)?, key).len() <= item {
         return Err(format!("no condition {item}"));
     }
@@ -124,7 +124,7 @@ pub fn apply_condition_edits(project: &mut Project, id: &str, index: usize, key:
     if edits.is_empty() {
         return Ok(());
     }
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let base = mdoc::task_condition_pointer(index, key, item);
     let typing = edits.iter().all(|e| e.pointer != base);
     project.apply_form(&rel, "Edit task condition", edits, typing)
@@ -149,7 +149,7 @@ pub fn set_end_message(project: &mut Project, id: &str, key: &str, message: Opti
 }
 
 fn set_top(project: &mut Project, id: &str, key: &str, value: Option<String>, label: &str) -> Result<(), String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let mission = mission_doc(project, id)?;
     if mission.get(key).is_none() && value.is_none() {
         return Ok(());
