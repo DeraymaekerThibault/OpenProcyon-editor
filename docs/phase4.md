@@ -241,8 +241,9 @@ This closes engine requirement 12.
   campaign-only Types, the players, the human's start and ship placement are hidden (the map's and the lobby's), and group members
   are the map's `ships` and `objects`. A mission cannot be made over a map with a script (the engine would read the mission instead).
   A rule add or delete on a script that `extends` another goes through the same keyed-merge check as a mission's, in both tabs.
-- Not done: a script's own `ships` list (the names `Setup Ship` rules use for map-placed ships, `rules/skirmish.rs` `ship_names`) has
-  no form.
+- **Ship names of a script** (`mission::ships::set_script_ship_name`): the script's own `ships` list only names the map's ships
+  (`{"id", "name"}`, all the engine reads, `rules/skirmish.rs` `ship_names`). The Missions tab shows one name box per ship the map
+  places; a rename follows into the rule fields that name the ship (`Group,Unit`), an empty name drops the entry.
 
 ## Engine requirements for Phase 4
 

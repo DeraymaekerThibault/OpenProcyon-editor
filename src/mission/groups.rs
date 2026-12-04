@@ -51,7 +51,7 @@ pub fn candidates(mission: &Value, map: Option<&Value>, script: bool) -> Vec<Can
     if script {
         for s in map.map_or(&[][..], mapdoc::ships) {
             if let Some(id) = mapdoc::id(s) {
-                out.push(Candidate { id, kind: MemberKind::Ship, label: s.get("type").and_then(Value::as_str).unwrap_or("ship").to_string() });
+                out.push(Candidate { id, kind: MemberKind::Ship, label: mapdoc::kind(s).unwrap_or("ship").to_string() });
             }
         }
     } else {
