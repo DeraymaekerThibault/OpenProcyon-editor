@@ -117,7 +117,7 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     });
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("crew_kind").selected_text(format!("crew {}", view.crew_kind.word())).show_ui(ui, |ui| {
-            for k in CrewKind::ALL {
+            for k in CrewKind::ALL.into_iter().filter(|k| k.on_ships()) {
                 ui.selectable_value(&mut view.crew_kind, k, k.word());
             }
         });
