@@ -11,7 +11,7 @@ use openprocyon::authoring::{self, Template};
 use serde_json::{Map, Value};
 
 use super::doc::{self as mdoc, MissionList};
-use super::project::{self as mproject, mission_rel};
+use super::project::{self as mproject, rules_rel};
 use crate::edit::Edit;
 use crate::project::Project;
 use crate::schema_form::{self as sf, Field, Names};
@@ -35,7 +35,7 @@ pub struct Added {
 /// the mission has already (or the template repeats), and a mission that extends another where the list cannot take new entries
 /// ([`mproject::check_add_delete`]).
 pub fn expand(project: &mut Project, id: &str, template: &Template, params: &BTreeMap<String, String>) -> Result<Added, String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     project.open_doc(&rel)?;
     let x = authoring::expand_template(template, params)?;
     mproject::check_add_delete(project, id, MissionList::Rules)?;

@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::doc::{self as mdoc, GeoTable, MissionList};
-use super::project::{add_entry, check_add_delete, check_remove_key, delete_entry, mission_rel};
+use super::project::{add_entry, check_add_delete, check_remove_key, delete_entry, rules_rel};
 use super::refs;
 use crate::edit::{self, Edit};
 use crate::map::doc as mapdoc;
@@ -355,7 +355,7 @@ pub fn commit(project: &mut Project, id: &str, label: &str, edits: Vec<Edit>) ->
     if edits.is_empty() {
         return Ok(());
     }
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     project.open_doc(&rel)?;
     let mut after = project.doc(&rel).ok_or_else(|| format!("{rel} is not open"))?.edited.clone();
     let mut touched = BTreeSet::new();
@@ -403,7 +403,7 @@ fn nebula_sync(project: &mut Project, id: &str, after: &Value, touched: &BTreeSe
 }
 
 fn mission_value(project: &mut Project, id: &str) -> Result<(String, Value), String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     project.open_doc(&rel)?;
     let v = project.doc(&rel).map(|d| d.edited.clone()).ok_or_else(|| format!("{rel} is not open"))?;
     Ok((rel, v))

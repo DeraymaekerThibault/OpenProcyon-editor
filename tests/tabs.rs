@@ -269,3 +269,28 @@ fn the_problems_panel_shows_the_findings_check_mod_json_prints() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- a skirmish script in the Missions tab (docs/phase4.md P8) ----
+
+#[test]
+fn the_skirmish_sections_button_opens_the_script_in_the_missions_tab_without_the_mission_only_parts() {
+    let (root, assets, m) = world("script");
+    let mut rig = Rig::new((1200.0, 3000.0), open(&m, &assets), missions_panel::tab);
+    rig.settle();
+    // what "Edit in the Missions tab" does: make the script, select the map in the Missions tab, ask for the tab
+    let ctx = rig.ctx().clone();
+    sk::edit_in_missions_tab(&ctx, rig.state_mut().project.as_mut().unwrap(), "red").unwrap();
+    assert!(rv::take_tab_request(&ctx), "the editor is asked for the Missions tab");
+    assert!(!rv::take_tab_request(&ctx), "once");
+    assert_eq!(rv::selected_mission(&ctx).as_deref(), Some("red"));
+    rig.settle();
+    let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
+    let has = |needle: &str| texts.iter().any(|t| t.contains(needle));
+    assert!(has("(skirmish script)"), "the picker says it is a script: {texts:?}");
+    assert!(has("A skirmish script: its players, teams and ships are the map's"));
+    for gone in ["The human's start", "Add player", "Add ship"] {
+        assert!(!has(gone), "{gone:?} is a mission's, not a script's");
+    }
+    assert!(has("Add volume"), "the plan is there");
+    let _ = std::fs::remove_dir_all(&root);
+}

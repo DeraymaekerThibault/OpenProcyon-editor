@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use super::doc::{self as mdoc, MissionList};
 use super::groups;
-use super::project::{check_add_delete, merged_map, mission_rel};
+use super::project::{check_add_delete, merged_map, rules_rel};
 use super::refs;
 use crate::edit::Edit;
 use crate::project::Project;
@@ -129,7 +129,7 @@ pub fn allied(mission: &Value, a: &str, b: &str) -> bool {
 }
 
 fn open<'a>(project: &'a Project, id: &str) -> Result<(&'a Value, String), String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let v = project.doc(&rel).map(|d| &d.edited).filter(|v| !v.is_null()).ok_or_else(|| format!("mission '{id}' is not open"))?;
     Ok((v, rel))
 }
@@ -529,6 +529,14 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let error_id = egui::Id::new("missions_ships_error");
     let mut error: Option<String> = ctx.data_mut(|d| d.get_temp::<String>(error_id));
     let Some(id) = super::rules_view::current_mission(ui, project) else { return };
+    if super::project::is_script(project, &id) {
+        // A skirmish script: the players, teams and ships are the map's, and the lobby picks the human; only the groups are the script's.
+        ui.weak("A skirmish script: its players, teams and ships are the map's (Maps tab), and the lobby picks the human. Its groups name the map's objects and ships.");
+        ui.strong("Groups");
+        groups::show(ui, project, &id, &mut error);
+        show_error(ui, &ctx, error_id, error);
+        return;
+    }
     let Ok((m, _)) = open(project, &id) else { return };
     let types = ship_types(project);
     let picker_types = picker_order(&types);
@@ -678,6 +686,11 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         }
     }
     groups::show(ui, project, &id, &mut error);
+    show_error(ui, &ctx, error_id, error);
+}
+
+/// Shows the section's last refusal and keeps it for the next frame (cleared by the next operation that works).
+fn show_error(ui: &mut egui::Ui, ctx: &egui::Context, error_id: egui::Id, error: Option<String>) {
     if let Some(e) = &error {
         ui.colored_label(egui::Color32::LIGHT_RED, e);
     }

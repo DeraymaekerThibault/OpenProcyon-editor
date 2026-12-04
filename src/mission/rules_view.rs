@@ -56,6 +56,8 @@ struct Cache {
     media: Value,
     findings: Vec<Finding>,
     names: Names,
+    /// The document is a skirmish `script.json` (checked as one; campaign-only Types left out of the Add menus).
+    script: bool,
 }
 
 /// The "uses this" filter of the rule list (docs/phase5.md P6): what a click on the plan picked, as the (field kind, name) pairs a rule
@@ -245,6 +247,7 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
                 Origin::Retail => " (retail)",
                 Origin::RetailChanged => " (retail, changed)",
             };
+            let badge = if m.script { format!(" (skirmish script){badge}") } else { badge.to_string() };
             let title = m.name.as_deref().filter(|n| *n != m.id).map_or(String::new(), |n| format!(" {n}"));
             let on = st.mission.as_deref() == Some(m.id.as_str());
             if chip(ui, wid(("mission", &m.id)), &format!("{}{title}{badge}", m.id), on, None).clicked() {
@@ -296,6 +299,28 @@ impl State {
     }
 }
 
+/// Opens map `id`'s rules file in the Missions tab from another tab (the Maps tab's Skirmish section) and asks the editor to show the
+/// Missions tab ([`take_tab_request`]). The error when it cannot be opened.
+pub fn open_from_elsewhere(ctx: &egui::Context, project: &mut Project, id: &str) -> Result<(), String> {
+    let st = state(ctx);
+    let mut st = st.lock().map_err(|_| "the Missions tab's state is not available".to_string())?;
+    open(&mut st, project, id);
+    if st.mission.as_deref() != Some(id) {
+        return Err(std::mem::take(&mut st.status));
+    }
+    ctx.data_mut(|d| d.insert_temp(tab_request_id(), true));
+    Ok(())
+}
+
+fn tab_request_id() -> egui::Id {
+    egui::Id::new("missions-tab-request")
+}
+
+/// `true` once after [`open_from_elsewhere`]: the editor then shows the Missions tab.
+pub fn take_tab_request(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(tab_request_id())).unwrap_or(false)
+}
+
 fn open(st: &mut State, project: &mut Project, id: &str) {
     st.status.clear();
     st.show_all();
@@ -322,7 +347,7 @@ pub fn show_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
         ui.label("Pick or make a mission above to edit its rules.");
         return;
     };
-    let Ok(rel) = mproject::mission_rel(&id) else { return };
+    let Ok(rel) = mproject::rules_rel(project, &id) else { return };
     if project.open_doc(&rel).is_err() || mproject::merged_mission(project, &id).is_none() {
         ui.colored_label(RED, format!("{rel} cannot be read"));
         return;
@@ -330,7 +355,7 @@ pub fn show_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     refresh(st, project, &id);
     // what the document says about adding, deleting and ordering rules (an extending mission may refuse)
     let refusal = mproject::check_add_delete(project, &id, MissionList::Rules).err();
-    let all: Vec<Value> = rules::rules(project, &Target::mission(&rel)).to_vec();
+    let all: Vec<Value> = rules::rules(project, &Target::of(&rel)).to_vec();
     st.rule = st.rule.min(all.len().saturating_sub(1));
     let mut acts = vec![];
     let using = st.uses.as_ref().and_then(|u| {
@@ -361,10 +386,12 @@ fn refresh(st: &mut State, project: &Project, id: &str) {
     let m = mproject::merged_mission(project, id).unwrap_or(&null);
     let mp = mproject::merged_map(project, id).unwrap_or(&null);
     let md = mproject::merged_media(project, id).unwrap_or(&null);
-    if st.cache.as_ref().is_some_and(|c| c.id == id && c.mission == *m && c.map == *mp && c.media == *md) {
+    let script = mproject::is_script(project, id);
+    if st.cache.as_ref().is_some_and(|c| c.id == id && c.script == script && c.mission == *m && c.map == *mp && c.media == *md) {
         return;
     }
-    st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings: checks::run(m, mp, md), names: Names::collect(m, mp, md) });
+    let findings = checks::run_rules(m, mp, md, script);
+    st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings, names: Names::collect(m, mp, md), script });
 }
 
 /// Rule `i` as the filter sees it: its name, the Types of its items, and every text its fields hold.
@@ -507,7 +534,9 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
         }
         let open = st.menu.as_ref().is_some_and(|(c, _)| *c == is_condition);
         if chip(ui, wid(("add-menu", is_condition)), &format!("+ Add {noun}"), open, None).clicked() {
-            st.menu = if open { None } else { Some((is_condition, MenuState::new(if is_condition { Role::Condition } else { Role::Action }))) };
+            // a skirmish script cannot use campaign-only Types: the menu starts without them (its checkbox brings them back)
+            let script = st.cache.as_ref().is_some_and(|c| c.script);
+            st.menu = if open { None } else { Some((is_condition, MenuState::new(if is_condition { Role::Condition } else { Role::Action }).without_campaign_only(script))) };
         }
     });
     if let Some((c, menu)) = st.menu.as_mut()
@@ -567,7 +596,7 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
 // ---- applying ----
 
 fn apply(st: &mut State, project: &mut Project, id: &str, rel: &str, acts: Vec<Act>) {
-    let t = Target::mission(rel);
+    let t = Target::of(rel);
     let mut changed = false;
     for a in acts {
         let r: Result<(), String> = match a {
@@ -628,7 +657,7 @@ fn apply(st: &mut State, project: &mut Project, id: &str, rel: &str, acts: Vec<A
 
 fn add_rule(project: &mut Project, id: &str, rel: &str) -> Result<usize, String> {
     mproject::check_add_delete(project, id, MissionList::Rules)?;
-    let names: Vec<String> = rules::rules(project, &Target::mission(rel)).iter().filter_map(|r| mdoc::rule_name(r).map(str::to_string)).collect();
+    let names: Vec<String> = rules::rules(project, &Target::of(rel)).iter().filter_map(|r| mdoc::rule_name(r).map(str::to_string)).collect();
     let taken: Vec<&str> = names.iter().map(String::as_str).collect();
     mproject::add_entry(project, id, MissionList::Rules, mdoc::new_rule(&rules::unique_name(&taken, "Rule")))
 }

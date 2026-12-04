@@ -31,6 +31,11 @@ impl<'a> Target<'a> {
         Target { rel, noun: "script rule" }
     }
 
+    /// The rules of `rel`, worded by its file: a `script.json` is a skirmish script, anything else a mission.
+    pub fn of(rel: &'a str) -> Target<'a> {
+        if rel.ends_with(mdoc::SCRIPT_FILE) { Target::script(rel) } else { Target::mission(rel) }
+    }
+
     fn label(&self, verb: &str) -> String {
         format!("{verb} {}", self.noun)
     }

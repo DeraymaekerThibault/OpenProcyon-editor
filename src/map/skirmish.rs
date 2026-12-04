@@ -485,13 +485,23 @@ pub fn campaign_only_types() -> BTreeSet<String> {
 /// has nothing in it.
 pub fn add_rule(project: &mut Project, id: &str) -> Result<usize, String> {
     let rel = ensure_script(project, id)?;
+    crate::mission::project::check_add_delete_in(project, &rel, mdoc::MissionList::Rules)?;
     rules::add_rule(project, &Target::script(&rel))
 }
 
-/// Deletes script rule `index`.
+/// Deletes script rule `index`. Refused, as a rule add is, on a script that extends another when the engine cannot merge its rules by
+/// `name` (a repeated or missing name below): the same check as the Missions tab's ([`crate::mission::project::check_add_delete`]).
 pub fn delete_rule(project: &mut Project, id: &str, index: usize) -> Result<(), String> {
     let rel = script_rel(id)?;
+    crate::mission::project::check_add_delete_in(project, &rel, mdoc::MissionList::Rules)?;
     rules::delete_rule(project, &Target::script(&rel), index)
+}
+
+/// Makes the map's `script.json` when it has none (one undo step, written by the next save) and opens it in the Missions tab, whose
+/// sections edit a script's groups, paths, volumes, points, tasks and rules as they do a mission's.
+pub fn edit_in_missions_tab(ctx: &bevy_egui::egui::Context, project: &mut Project, id: &str) -> Result<(), String> {
+    ensure_script(project, id)?;
+    crate::mission::rules_view::open_from_elsewhere(ctx, project, id)
 }
 
 /// Renames script rule `index` (typing joins one step).
@@ -950,7 +960,16 @@ fn victory_field(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
 }
 
 fn script_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value, script: &Value, media: &Value) {
-    ui.strong("Script rules (script.json)");
+    ui.horizontal(|ui| {
+        ui.strong("Script rules (script.json)");
+        let r = ui
+            .button("Edit in the Missions tab")
+            .on_hover_text("Groups, paths, volumes, points, tasks and the rule list with the plan: the Missions tab edits a script as it does a mission");
+        if r.clicked() {
+            let done = edit_in_missions_tab(ui.ctx(), project, id);
+            st.run(done);
+        }
+    });
     if script.is_null() {
         ui.label("This map has no script. Adding a rule creates maps/<id>/script.json in the mod.");
     }

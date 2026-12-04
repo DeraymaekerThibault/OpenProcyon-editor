@@ -264,7 +264,7 @@ fn primary_is_exclusive_per_owner_in_one_step() {
 fn groups_members_span_ships_objects_animals() {
     let (mut p, _) = opened("groups");
     let map = p.doc("maps/gates/map.json").map(|d| d.edited.clone());
-    let c = groups::candidates(&view(&p), map.as_ref());
+    let c = groups::candidates(&view(&p), map.as_ref(), false);
     let kinds = |k| c.iter().filter(|c| c.kind == k).map(|c| c.id).collect::<Vec<_>>();
     assert_eq!((kinds(MemberKind::Ship), kinds(MemberKind::Object), kinds(MemberKind::Animal)), (vec![1, 2, 3], vec![10], vec![20]));
     assert!(groups::duplicate_ids(&view(&p), map.as_ref()).is_empty());

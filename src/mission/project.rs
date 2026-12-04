@@ -43,6 +43,26 @@ pub fn media_rel(id: &str) -> Result<String, String> {
     check_id(id).map(|_| format!("maps/{id}/{}", doc::MEDIA_FILE))
 }
 
+/// The path of a skirmish map's `script.json` inside the mod.
+pub fn script_rel(id: &str) -> Result<String, String> {
+    check_id(id).map(|_| format!("maps/{id}/{}", doc::SCRIPT_FILE))
+}
+
+/// The rules file of map folder `id`, as the engine picks it (`rules::cli::rules_file`): `mission.json` when there is one, else a
+/// skirmish map's `script.json` when there is one, else `mission.json` (a mission not made yet). "There is" counts the mod, the import
+/// and an open document that holds something, so a script made in the editor and not saved yet is found. The engine's order is held to
+/// this function by `tests/mission_script.rs`. Every section of the Missions tab edits this file: a mission, or a skirmish script,
+/// which has the same layout (`authoring::schemas()` `script.schema.json`).
+pub fn rules_rel(project: &Project, id: &str) -> Result<String, String> {
+    let (m, s) = (mission_rel(id)?, script_rel(id)?);
+    Ok(if !exists(project, &m) && exists(project, &s) { s } else { m })
+}
+
+/// Whether the Missions tab edits `id`'s skirmish `script.json` (not a `mission.json`): see [`rules_rel`].
+pub fn is_script(project: &Project, id: &str) -> bool {
+    rules_rel(project, id).is_ok_and(|r| r.ends_with(doc::SCRIPT_FILE))
+}
+
 /// Where a mission comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -67,6 +87,8 @@ pub struct MissionEntry {
     pub name: Option<String>,
     /// The id is in `mod.json` `missions` (the campaign order).
     pub listed: bool,
+    /// A skirmish map's `script.json`, not a mission ([`rules_rel`]).
+    pub script: bool,
 }
 
 /// The three documents of one mission, as indices in `project.docs`. `media` and `map` are `None` when the mission has no such file
@@ -84,9 +106,10 @@ fn exists(project: &Project, rel: &str) -> bool {
     project.doc(rel).is_some_and(|d| !d.edited.is_null()) || project.dir.join(rel).is_file() || project.import.as_ref().is_some_and(|i| i.join(rel).is_file())
 }
 
+/// The map folders under `root` with a rules file (`mission.json` or `script.json`).
 fn scan(root: &std::path::Path) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(root.join("maps")) else { return vec![] };
-    rd.flatten().filter(|e| e.path().join(doc::MISSION_FILE).is_file()).filter_map(|e| e.file_name().into_string().ok()).collect()
+    rd.flatten().filter(|e| [doc::MISSION_FILE, doc::SCRIPT_FILE].iter().any(|f| e.path().join(f).is_file())).filter_map(|e| e.file_name().into_string().ok()).collect()
 }
 
 fn listed_in_mod_json(project: &Project) -> Vec<String> {
@@ -107,7 +130,8 @@ pub fn list_missions(project: &Project) -> Vec<MissionEntry> {
         }
     }
     for d in &project.docs {
-        let id = d.rel.strip_prefix("maps/").and_then(|r| r.strip_suffix(&format!("/{}", doc::MISSION_FILE)));
+        let rest = d.rel.strip_prefix("maps/");
+        let id = [doc::MISSION_FILE, doc::SCRIPT_FILE].iter().find_map(|f| rest.and_then(|r| r.strip_suffix(&format!("/{f}"))));
         // An open document is the mod's only when the mod has the file, the document has unsaved edits, or nothing lies below it (a new
         // one): merely opening a retail mission is no change.
         if let Some(id) = id.filter(|id| !id.contains('/') && !d.edited.is_null() && (!d.own.is_null() || d.dirty || d.base.is_null())) {
@@ -125,7 +149,8 @@ pub fn list_missions(project: &Project) -> Vec<MissionEntry> {
             };
             let name = map_name(project, &id);
             let listed = listed.contains(&id);
-            MissionEntry { id, in_mod, in_import, origin, name, listed }
+            let script = is_script(project, &id);
+            MissionEntry { id, in_mod, in_import, origin, name, listed, script }
         })
         .collect()
 }
@@ -138,10 +163,11 @@ fn map_name(project: &Project, id: &str) -> Option<String> {
     crate::map::doc::name(&v).map(str::to_string)
 }
 
-/// Opens the mission `id`: `mission.json`, `media.json` and `map.json`, each the mod's file laid over the import's, as the game sees
-/// them. Errors when neither the mod nor the import has a `mission.json` for it.
+/// Opens the mission `id`: its rules file ([`rules_rel`]: `mission.json`, or a skirmish map's `script.json`), `media.json` and
+/// `map.json`, each the mod's file laid over the import's, as the game sees them. Errors when neither the mod nor the import has a
+/// rules file for it.
 pub fn open_mission(project: &mut Project, id: &str) -> Result<MissionDocs, String> {
-    let (m, md, mp) = (mission_rel(id)?, media_rel(id)?, map_rel(id)?);
+    let (m, md, mp) = (rules_rel(project, id)?, media_rel(id)?, map_rel(id)?);
     if !exists(project, &m) {
         return Err(format!("no mission '{id}' in the mod or the import"));
     }
@@ -155,9 +181,9 @@ fn view(project: &Project, rel: Result<String, String>) -> Option<&Value> {
     project.doc(&rel.ok()?).map(|d| &d.edited).filter(|v| !v.is_null())
 }
 
-/// The mission as the game would see it (the merged view), when it is open.
+/// The mission (its rules file, [`rules_rel`]) as the game would see it (the merged view), when it is open.
 pub fn merged_mission<'a>(project: &'a Project, id: &str) -> Option<&'a Value> {
-    view(project, mission_rel(id))
+    view(project, rules_rel(project, id))
 }
 
 /// The mission's `media.json` as the game would see it, when it is open.
@@ -193,6 +219,10 @@ pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result
     }
     if exists(project, &m) || exists(project, &md) {
         return Err(format!("the mod or the import has a mission '{id}' already: open it"));
+    }
+    // The engine reads `mission.json` before `script.json` (`rules_rel`): a mission here would silently replace the map's script.
+    if exists(project, &script_rel(id)?) {
+        return Err(format!("the map '{id}' has a skirmish script: open it to edit its rules, or pick another id"));
     }
     if project.import.as_ref().is_some_and(|i| i.join(&mp).is_file()) {
         return Err(format!("'{id}' is a retail map: pick another id (a mission of its own can extend it)"));
@@ -268,7 +298,7 @@ pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result
 /// each; empty for a mission of the mod's own and for one that is not open. The editor only SAYS these: it changes nothing about how
 /// the engine merges (`modding.rs:154-199` of the engine, PROVISIONAL until the maintainer decides on engine requirement 2).
 pub fn retail_limits(project: &Project, id: &str) -> Vec<String> {
-    let Ok(rel) = mission_rel(id) else { return vec![] };
+    let Ok(rel) = rules_rel(project, id) else { return vec![] };
     let Some(d) = project.doc(&rel).filter(|d| !d.edited.is_null() && !whole(project, &rel)) else { return vec![] };
     let mut out = vec![
         "A rule you add runs after all retail rules (the engine appends; there is no \"insert after\" yet).".to_string(),
@@ -301,7 +331,14 @@ fn whole(project: &Project, rel: &str) -> bool {
 /// `map_text`, `players`, `alliances` are not keyed by the engine: a change restates the whole list, which the form says,
 /// docs/phase5.md requirement 2).
 pub fn check_add_delete(project: &mut Project, id: &str, list: MissionList) -> Result<Option<String>, String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
+    check_add_delete_in(project, &rel, list)
+}
+
+/// [`check_add_delete`] for the rules document `rel` (a `mission.json` or a `script.json`), named directly: the Maps tab's Skirmish
+/// section edits a map's `script.json` whatever else the folder has.
+pub fn check_add_delete_in(project: &mut Project, rel: &str, list: MissionList) -> Result<Option<String>, String> {
+    let rel = rel.to_string();
     project.open_doc(&rel)?;
     if whole(project, &rel) {
         return Ok(None);
@@ -331,7 +368,7 @@ fn entry_label(prefix: &str, list: MissionList, entry: &Value, index: usize) -> 
 /// Adds `entry` to the end of `list` of mission `id` as one undo step and returns its index. Refused on an extending mission unless
 /// the list merges by key ([`check_add_delete`]), and for a keyed list when the entry has no key or the list has it already.
 pub fn add_entry(project: &mut Project, id: &str, list: MissionList, entry: Value) -> Result<usize, String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     let field = check_add_delete(project, id, list)?;
     let mission = &project.doc(&rel).expect("opened").edited;
     let entries = doc::list_entries(mission, list);
@@ -353,7 +390,7 @@ pub fn add_entry(project: &mut Project, id: &str, list: MissionList, entry: Valu
 /// Deletes entry `index` of `list` of mission `id` as one undo step and returns it. Refused on an extending mission unless the list
 /// merges by key ([`check_add_delete`]).
 pub fn delete_entry(project: &mut Project, id: &str, list: MissionList, index: usize) -> Result<Value, String> {
-    let rel = mission_rel(id)?;
+    let rel = rules_rel(project, id)?;
     check_add_delete(project, id, list)?;
     let mission = &project.doc(&rel).expect("opened").edited;
     let entry = doc::list_entries(mission, list).get(index).cloned().ok_or_else(|| format!("{rel}: no entry {index} in {}", doc::list_path(list).join("/")))?;

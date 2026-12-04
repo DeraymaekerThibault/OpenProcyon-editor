@@ -377,6 +377,12 @@ impl MenuState {
     pub fn new(role: Role) -> MenuState {
         MenuState { query: Query::new(role), fresh: true }
     }
+
+    /// The menu for a skirmish `script.json` (`script` true): campaign-only Types are not listed until the filter's checkbox is ticked.
+    pub fn without_campaign_only(mut self, script: bool) -> MenuState {
+        self.query.campaign_only = !script;
+        self
+    }
 }
 
 /// The searchable add menu: a search box, origin and campaign filters, then the matching Types grouped by area (collapsible; all
