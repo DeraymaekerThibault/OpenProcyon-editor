@@ -196,8 +196,8 @@ Engine needs: 12 (`--only-mod`: the game loads the player's other enabled mods, 
 **T12 as built: scenery points** (`src/map/docks.rs`, `tests/map_docks.rs`). In the Maps tab's 3D view, "Scenery points" on and one scenery object selected shows
 that type's dock points (cyan, with the yaw arrow) and crew places (magenta) from the project's `data/docks.json` and `data/crew_nodes.json`. For a type of the
 mod's own: "Add dock point" / "Add crew place" then a click on the model, drag the selected point's axis arrows (grid snap), set a dock's yaw, delete; each is one undo
-step of the file it changes. A retail type (a retail map uses it, or the import's docks, crew or collision file has it) is shown read-only. Collision is not edited:
-the panel says so (requirement 6). The engine's rules are quoted with file and line in the module's header; since OpenProcyon#794 the type's scene origin
+step of the file it changes. A retail type (a retail map uses it, or the import's docks, crew or collision file has it) is shown read-only. Collision is generated, not edited:
+"Generate collision" writes the engine's entry for the type's model into the mod's `data/collision.json` (requirement 6). The engine's rules are quoted with file and line in the module's header; since OpenProcyon#794 the type's scene origin
 places the object (`scenery_transform`), so moving a point never moves the object. PROVISIONAL: "own" is a scan of the import (requirement 3); a new dock has no `tender` and no `layer`; a
 new crew place has no `rot`. `--points` starts the view in this mode (screenshots).
 
@@ -262,7 +262,8 @@ Checked against engine main `42083e4` (see Status). "Missing" means not found in
    skirmish slot checks (start inside `world_half`, `forward` not zero, team ids in `teams`, duplicate ids across objects and ships).
 5. **Nebula agreement check: DONE at `e2f096c`** (OpenProcyon#647: `--check-mod` warns when a nebula's map entry, mission record and volume disagree; the editor shows it as any finding, `tests/mod_check.rs`). The request: the map entry, the mission environment record and the volume have the same name. Missing: the
    roadmap lists it under Phase 1; `rules/check.rs` has only name collection for nebulae.
-6. **Collision derived from a model.** Missing: no function builds a `data/collision.json` entry from a GLB; `tools/export_collision.py`
+6. **Collision derived from a model: DONE at `8a2b0ff`** (OpenProcyon#825: `authoring::scenery_collision` and `--scenery-collision`; the
+   editor's "Generate collision", `tests/map_docks.rs`). The request was: no function builds a `data/collision.json` entry from a GLB; `tools/export_collision.py`
    is the importer for retail files. Docks the same (`tools/export_docks.py`). Needed as a library call plus a CLI.
 7. **Schemas for `data/collision.json` and `data/docks.json`.** Missing (only `crew_nodes.schema.json` exists).
 8. **Sky and sun:** the list of skies (retail and `data/render/skies.json`), and where a baked sky's sun direction is read. Missing in
