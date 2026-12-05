@@ -375,7 +375,10 @@ Checked items are settled (November 2026); the rest remain open.
 - [x] Approve the new `ship.json` keys for tow and homing points, and the `mod.json` keys `format`, `game_version`, `requires`.
 - [x] Approve crew nodes from JSON and retail texture override by name.
 - [ ] Editor repository: `openprocyon-editor` exists, GPL-3.0; owner of its reviews still to name.
-- [ ] Which formats v0.3 freezes: `map.json`, `mission.json`, `media.json`, `script.json`.
+- [x] Which formats v0.3 freezes (decided Dec 5, 2026, editor#28; engine side OpenProcyon#852): `map.json`, `mission.json`,
+  `media.json`, `script.json`, `data/collision.json`, `data/docks.json`, `data/crew_nodes.json` with the Phase 2 files; one version per
+  mod (`mod.json` `format`); `--check-mod --json` and `--rule-report` carry a `version` the editor checks. `data/lights.json`, render
+  and HUD files stay out.
 - [ ] Whether the editor ships inside the game download or as its own download.
 - [x] A mod may ship a diff over a retail mission or skirmish map, exactly as over a retail ship (backlog B5).
 - [ ] Materials and decals (B7): which kind of decal the requester wants (scars, painted markings, both), the engine asks E1 to E5 in

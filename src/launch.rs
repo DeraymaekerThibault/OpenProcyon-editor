@@ -348,9 +348,21 @@ impl Game {
     }
 }
 
-/// Parses the `--rule-report` JSON.
+/// Parses the `--rule-report` JSON. A report of a layout version this editor does not know (`version`, missing = 1; format 1) is
+/// refused rather than read as if it were the known one.
 pub fn parse_rule_report(text: &str) -> Result<RuleReport, String> {
-    serde_json::from_str(text).map_err(|e| format!("the rule report is not what this editor expects (engine version?): {e}"))
+    let r: RuleReport = serde_json::from_str(text).map_err(|e| format!("the rule report is not what this editor expects (engine version?): {e}"))?;
+    known_version("the rule report", u64::from(r.version), openprocyon::authoring::RULE_REPORT_VERSION)?;
+    Ok(r)
+}
+
+/// `Err` naming what was refused when a game output's layout `version` is not the one this editor was built against.
+fn known_version(what: &str, version: u64, known: u32) -> Result<(), String> {
+    if version == u64::from(known) {
+        Ok(())
+    } else {
+        Err(format!("{what} has layout version {version}, and this editor reads version {known}: the game is newer (or older) than the editor; use matching versions"))
+    }
 }
 
 /// Reads a `--rule-report` file: `Ok(None)` when there is none, an error when it cannot be read or parsed.
@@ -412,6 +424,12 @@ pub fn check_mod_args(mod_dir: &Path) -> Vec<OsString> {
 /// Reads the output of `--check-mod --json` (`{"errors", "warnings", "findings": [{"level", "file", "path", "message", ..}]}`).
 pub fn parse_mod_check(output: &str) -> Result<ModCheck, String> {
     let v: serde_json::Value = serde_json::from_str(output.trim()).map_err(|e| format!("unexpected output of --check-mod: {e}"))?;
+    // `version` (format 1): missing means 1, the layout before the field existed.
+    let version = match &v["version"] {
+        serde_json::Value::Null => 1,
+        n => n.as_u64().ok_or("unexpected output of --check-mod: \"version\" is not a whole number")?,
+    };
+    known_version("the output of --check-mod", version, openprocyon::authoring::CHECK_MOD_VERSION)?;
     let list = v["findings"].as_array().ok_or("unexpected output of --check-mod: no \"findings\" list")?;
     let text = |f: &serde_json::Value, k: &str| f[k].as_str().unwrap_or_default().to_string();
     let findings = list
@@ -696,6 +714,22 @@ mod tests {
     const REPORT: &str = r#"{"mission":"gates","outcome":"victory","play_time":412.5,"rules":[
         {"name":"Open the gate","fired":true,"runs":2,"first_run":10.0,"last_run":300.5,"active":true},
         {"name":"Never happens","fired":false,"runs":0,"active":false}]}"#;
+
+    #[test]
+    fn a_game_output_of_an_unknown_layout_version_is_refused() {
+        // no `version`: the layout of 1
+        assert!(parse_rule_report(REPORT).is_ok());
+        assert!(parse_mod_check(r#"{"errors":0,"warnings":0,"findings":[]}"#).is_ok());
+        let v1 = REPORT.replacen('{', r#"{"version":1,"#, 1);
+        assert!(parse_rule_report(&v1).is_ok());
+        assert!(parse_mod_check(r#"{"version":1,"findings":[]}"#).is_ok());
+        let v2 = REPORT.replacen('{', r#"{"version":2,"#, 1);
+        let e = parse_rule_report(&v2).unwrap_err();
+        assert!(e.contains("rule report") && e.contains("version 2"), "{e}");
+        let e = parse_mod_check(r#"{"version":2,"findings":[]}"#).unwrap_err();
+        assert!(e.contains("--check-mod") && e.contains("version 2"), "{e}");
+        assert!(parse_mod_check(r#"{"version":"one","findings":[]}"#).is_err());
+    }
 
     #[test]
     fn a_rule_report_is_read_and_a_missing_or_broken_one_is_told_apart() {

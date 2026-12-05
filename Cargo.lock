@@ -4254,7 +4254,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "openprocyon"
 version = "0.2.0"
-source = "git+https://github.com/DeraymaekerThibault/OpenProcyon?rev=8a2b0ff#8a2b0fff20853f2be2feaa97c3e186f7ccef3e30"
+source = "git+https://github.com/DeraymaekerThibault/OpenProcyon?rev=ce2f710#ce2f710d8f14c80d10e92af3892bcc244c0a07ae"
 dependencies = [
  "ab_glyph",
  "bevy",

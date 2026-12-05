@@ -3,8 +3,8 @@
 //! [`crate::edit::Edit`] with the JSON pointers built here. When the format changes, this file changes and nothing else does.
 //!
 //! The keys were read from the engine (`docs/missions.md` sections 3 to 8, `game/src/campaign.rs`, `scenario/spawn.rs`,
-//! `environment.rs`, `rules/`) and are PROVISIONAL as a format: neither file has a `format` key or a schema yet (docs/phase5.md,
-//! Status). A rule's own fields (`Type` and what follows) are not named here: they come from `authoring::rule_schema()`. The names
+//! `environment.rs`, `rules/`). Both files are format 1 (the v0.3 freeze, editor#28): their keys are the engine's
+//! `mission.schema.json` and `media.schema.json`; neither has a `format` key of its own (a mod has one version, `mod.json` `format`). A rule's own fields (`Type` and what follows) are not named here: they come from `authoring::rule_schema()`. The names
 //! in `rules[]` that the editor must read without the schema (`name`) are below.
 //!
 //! The nebula, volume and `script.json` / `media.json` names that Phase 4 kept in `map::doc` live here and are re-exported there.
