@@ -7,7 +7,8 @@
 //! - scenery `type` with its `scene`: the pairs used by `objects` of every `maps/<id>/map.json`; the pairing exists nowhere else;
 //! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
 //!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
-//!   after its model (PROVISIONAL: the engine asks no more of a type name than that `collision.json` and `docks.json` key on it);
+//!   after its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that
+//!   type's collision, docks and other per-type entries, which a model of the mod's own name does not);
 //! - `has_collision` / `has_docks`: the type is a top-level key of `data/collision.json` / `data/docks.json`;
 //! - skies: `models/sky/*.glb` and `models/sky/<sky>_cube.png` names and the keys of `data/render/skies.json`, with a `_LayerN`
 //!   suffix dropped (the engine drops it too).

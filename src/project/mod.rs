@@ -123,7 +123,10 @@ impl Doc {
     /// The file this document is saved as (see [`diff`]), and the changes a mod file cannot express. A file that holds nothing but what
     /// is below it is deleted: a retail ship's `extends`-itself file with no key left, a merged table with no entry left.
     pub fn plan(&self) -> (Plan, Vec<String>) {
-        let d = diff::compute_with(&keyed::EngineRule, &self.rel, self.kind, &self.base, &self.edited, &self.own, self.parent.as_deref());
+        let mut d = diff::compute_with(&keyed::EngineRule, &self.rel, self.kind, &self.base, &self.edited, &self.own, self.parent.as_deref());
+        if let Some(f) = d.file.as_mut() {
+            drop_unread_keys(&self.rel, f);
+        }
         let in_place = self.parent.as_deref() == Some(own_id(&self.rel).as_str());
         let empty = |f: &Value, keep: &[&str]| f.as_object().is_some_and(|m| m.keys().all(|k| keep.contains(&k.as_str())));
         let plan = match d.file {
@@ -159,6 +162,21 @@ impl Doc {
     /// Whether the retail file of the same id is what is below this document (a retail ship edited as `extends` itself).
     pub fn is_retail_layer(&self) -> bool {
         self.kind == DocKind::Merged || self.parent.as_deref() == Some(own_id(&self.rel).as_str())
+    }
+}
+
+/// Top-level keys of a map's `mission.json`, `script.json` and `media.json` that format 1 does not read (editor#28, OpenProcyon#852): the
+/// per-file `format` (a mod has one version, `mod.json` `format`) and the retail exporter's `source`, `unresolved_scenery` and
+/// `unresolved_ships`. A mod's file never keeps them: saving leaves them out.
+pub const UNREAD_MAP_FILE_KEYS: [&str; 4] = ["format", "source", "unresolved_scenery", "unresolved_ships"];
+
+/// Removes [`UNREAD_MAP_FILE_KEYS`] from `file` when `rel` is a map's mission, script or media file.
+fn drop_unread_keys(rel: &str, file: &mut Value) {
+    let map_file = rel.starts_with("maps/") && ["/mission.json", "/script.json", "/media.json"].iter().any(|n| rel.ends_with(n));
+    if let (true, Some(m)) = (map_file, file.as_object_mut()) {
+        for k in UNREAD_MAP_FILE_KEYS {
+            m.remove(k);
+        }
     }
 }
 
@@ -840,6 +858,32 @@ mod tests {
         assert!(!m.join("ships/Ship_X/ship.json").exists(), "nothing written to the mod folder");
         let found = openprocyon::authoring::check_mod(&dir, p.import.as_deref());
         assert!(found.iter().any(|f| f.path.contains("sigth")), "{found:#?}");
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saving_a_map_file_leaves_out_the_keys_format_1_does_not_read() {
+        let (root, assets, m) = setup("unread-keys");
+        write(&m, "mod.json", r#"{"id": "t", "name": "T", "format": 1}"#);
+        let dead = r#""format": 1, "source": "x", "unresolved_scenery": [], "unresolved_ships": []"#;
+        write(&m, "maps/own/mission.json", &format!(r#"{{{dead}, "players": [], "ships": [], "rules": []}}"#));
+        write(&m, "maps/own/media.json", &format!(r#"{{{dead}, "speech": {{}}, "messages": {{}}, "ship_names": {{}}}}"#));
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        for rel in ["maps/own/mission.json", "maps/own/media.json", "mod.json"] {
+            p.do_edits(rel, "Edit", vec![Edit::set("/note", json!("n"))]).unwrap();
+        }
+        let report = p.save();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        for rel in ["maps/own/mission.json", "maps/own/media.json"] {
+            let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(rel)).unwrap()).unwrap();
+            for k in UNREAD_MAP_FILE_KEYS {
+                assert!(saved.get(k).is_none(), "{rel} keeps {k}: {saved}");
+            }
+            assert_eq!(saved["note"], "n", "the rest of {rel} is written");
+        }
+        let meta: Value = serde_json::from_str(&std::fs::read_to_string(m.join("mod.json")).unwrap()).unwrap();
+        assert_eq!(meta["format"], 1, "mod.json keeps the mod's one version");
         drop(p);
         let _ = std::fs::remove_dir_all(root);
     }

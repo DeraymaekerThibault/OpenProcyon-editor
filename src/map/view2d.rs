@@ -239,8 +239,8 @@ pub fn filtered_types<'a>(cat: &'a Catalogue, filter: &str) -> Vec<&'a SceneryTy
 }
 
 /// A new scenery object of `ty` at (x, y): `type`, its usual `scene` when the catalogue knows one, `pos` and an upright `rot`. The
-/// id is the project's to give ([`super::project::add_entry`]). PROVISIONAL: z 0 and an upright `rot` are guesses (docked scenery sits elsewhere, see
-/// docs/phase4.md P2), and which keys a new object needs is not verified.
+/// id is the project's to give ([`super::project::add_entry`]). z 0 is the sailing plane and an upright `rot` places a model as no
+/// `rot` does (checked in the engine for format 1, OpenProcyon#852); z stays free to change.
 pub fn scenery_entry(ty: &SceneryType, at: [f32; 2]) -> Value {
     let mut e = json!({"type": ty.name, "pos": [short_f64(f64::from(at[0])), short_f64(f64::from(at[1])), 0.0], "rot": orient::IDENTITY});
     if let Some(s) = ty.scene() {
