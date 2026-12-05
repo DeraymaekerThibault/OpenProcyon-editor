@@ -665,8 +665,15 @@ impl Panel {
 
     /// A play-test ended: `exit` is the game's own failure message (`None` after a clean exit) and `report` what its rule report held.
     /// The outcome is kept for the top of the section, where it shows without scrolling.
-    pub fn ended(&mut self, report: &Result<Option<openprocyon::authoring::RuleReport>, String>, exit: Option<String>) {
-        self.last_play = crate::mission::report::end_text(report);
+    /// `scripted`: the map has a skirmish script (`script.json`). The game writes a rule report only for a battle with rules, so a map
+    /// without one never has an outcome here (round 5, step 19; PROVISIONAL until the engine reports a plain skirmish's end too).
+    pub fn ended(&mut self, report: &Result<Option<openprocyon::authoring::RuleReport>, String>, exit: Option<String>, scripted: bool) {
+        self.last_play = match report {
+            Ok(None) if !scripted => {
+                "no outcome here: the game reports one only for a map with a skirmish script, and this map has none (the game's Game Summary showed it)".into()
+            }
+            _ => crate::mission::report::end_text(report),
+        };
         match exit {
             Some(e) => self.error = Some(e),
             None => self.info = "The game ended.".into(),
@@ -1144,7 +1151,8 @@ fn play_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &s
     {
         let report = g.report();
         st.child = None;
-        st.ended(&report, exit);
+        let scripted = script_of(project, id).is_some_and(|s| !s.is_null());
+        st.ended(&report, exit, scripted);
     }
     let running = st.child.is_some();
     ui.horizontal_wrapped(|ui| {
