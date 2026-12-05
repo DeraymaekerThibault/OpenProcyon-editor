@@ -127,3 +127,64 @@ fn the_placement_follows_the_scene_origin_not_the_docks() {
     assert!((none.translation.y - 10.0).abs() < 1e-5 && (origin.translation.y - 6.0).abs() < 1e-5, "{none:?} {origin:?}");
     assert_eq!(docks_only.translation, none.translation, "a dock table is not a scene origin");
 }
+
+/// A binary glTF of one triangle (0,0,0), (4,0,0), (0,2,0) under a node `name` translated by `at` (glTF axes are Bevy axes).
+fn triangle_glb(name: &str, at: [f32; 3]) -> Vec<u8> {
+    let mut bin = vec![];
+    for v in [[0.0f32, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 2.0, 0.0]] {
+        for c in v {
+            bin.extend(c.to_le_bytes());
+        }
+    }
+    let doc = json!({
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": name, "mesh": 0, "translation": at}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}], "buffers": [{"byteLength": 36}]
+    });
+    let mut text = serde_json::to_vec(&doc).unwrap();
+    while !text.len().is_multiple_of(4) {
+        text.push(b' ');
+    }
+    let total = 12 + 8 + text.len() + 8 + bin.len();
+    let mut out = b"glTF".to_vec();
+    for n in [2u32, total as u32, text.len() as u32] {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(b"JSON");
+    out.extend(&text);
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(&bin);
+    out
+}
+
+#[test]
+fn collision_is_generated_from_a_mods_own_model_as_one_step_and_the_engine_loads_it() {
+    let (_root, assets, m) = setup("collision");
+    let model = m.join("models/scenery/My_Fort.glb");
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, triangle_glb("Fort", [1.0, 0.0, -3.0])).unwrap();
+    let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+    let (label, sel) = docks::write(&mut p, "My_Fort", &Action::Collision { model: model.clone() }).unwrap();
+    assert_eq!((label.as_str(), sel), ("Generate collision of My_Fort", None));
+    assert_eq!(p.undo_label(), Some("Generate collision of My_Fort"));
+    // a retail type keeps the import's collision, and a file that is no model writes nothing
+    assert!(docks::write(&mut p, "Isle_A", &Action::Collision { model: model.clone() }).unwrap_err().contains("read-only"));
+    let bad = m.join("models/scenery/Bad.glb");
+    std::fs::write(&bad, b"not a model").unwrap();
+    assert!(docks::write(&mut p, "My_Fort", &Action::Collision { model: bad }).is_err());
+    assert_eq!(p.undo_label(), Some("Generate collision of My_Fort"));
+    // undo takes the whole entry back, redo puts it again
+    p.undo();
+    assert!(read_edited(&p, docks::COLLISION).get("My_Fort").is_none());
+    p.redo();
+    assert!(read_edited(&p, docks::COLLISION).get("My_Fort").is_some());
+    let report = p.save();
+    assert!(report.errors.is_empty(), "{report:?}");
+    let saved = read(&m, "data/collision.json");
+    // the engine's entry, unchanged: the model's triangle where the model is drawn
+    assert_eq!(saved["My_Fort"], openprocyon::authoring::scenery_collision(&std::fs::read(&model).unwrap()).unwrap());
+    assert_eq!(saved["My_Fort"]["vertices"], json!([[1.0, 0.0, -3.0], [5.0, 0.0, -3.0], [1.0, 2.0, -3.0]]));
+}

@@ -20,8 +20,9 @@
 //! PROVISIONAL: a new dock entry gets no `tender` and no `layer` (the engine reads `tender` for ships only); the crew `rot` of a new
 //! place is left out (the engine then faces it along the model's forward, not verified); "a mod's own type" means no retail map uses
 //! it and neither the import's `docks.json`, `crew_nodes.json` nor `collision.json` has it (the engine has no list of types,
-//! docs/phase4.md requirement 3). Collision is not edited: no engine function derives `data/collision.json` from a modder's GLB
-//! (docs/phase4.md requirement 6).
+//! docs/phase4.md requirement 3). Collision of a type of the mod's own is generated, not edited: "Generate collision" writes the
+//! engine's entry for the type's model (`authoring::scenery_collision`, the model's triangles where it is drawn) into the mod's
+//! `data/collision.json` as one undo step (docs/phase4.md requirement 6).
 //!
 //! The pure part (reading points, the edits, the retail test, applying to a project) is tested headless; the egui panel and the two
 //! Bevy systems at the bottom are thin and answer through [`State`].
@@ -44,9 +45,11 @@ pub const DOCKS: &str = "data/docks.json";
 pub const CREW: &str = "data/crew_nodes.json";
 pub const COLLISION: &str = "data/collision.json";
 
-/// Shown beside every scenery type: collision is not edited here.
-pub const COLLISION_NOTE: &str =
-    "Collision editing is not supported yet: no engine function derives data/collision.json from a model. An object with no collision entry is only a picture.";
+/// Shown beside a scenery type with no collision entry.
+pub const COLLISION_NOTE: &str = "It has no collision entry: ships and shells pass through it (it is only a picture).";
+
+/// Shown beside the "Generate collision" button.
+pub const COLLISION_HINT: &str = "Makes data/collision.json's entry for this type from its model, with the engine (authoring::scenery_collision): every mesh but damaged stand-ins, or only the meshes named Collision... when the model has any. Generate again after the model changes.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -229,11 +232,36 @@ pub fn ensure_open(project: &mut Project, on: bool) {
 /// What the view or the panel asks the project to write; each is one undo step.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Move { kind: Kind, index: usize, pos: [f64; 3] },
-    Yaw { index: usize, yaw: f64 },
-    AddDock { pos: [f64; 3] },
-    AddCrew { name: String, pos: [f64; 3] },
-    Delete { kind: Kind, index: usize },
+    Move {
+        kind: Kind,
+        index: usize,
+        pos: [f64; 3],
+    },
+    Yaw {
+        index: usize,
+        yaw: f64,
+    },
+    AddDock {
+        pos: [f64; 3],
+    },
+    AddCrew {
+        name: String,
+        pos: [f64; 3],
+    },
+    Delete {
+        kind: Kind,
+        index: usize,
+    },
+    /// Generate the type's `data/collision.json` entry from its model file.
+    Collision {
+        model: std::path::PathBuf,
+    },
+}
+
+/// The edit that sets scenery type `ty`'s entry of `data/collision.json` to the engine's entry for the model `glb` (its bytes).
+pub fn collision_edits(ty: &str, glb: &[u8]) -> Result<Vec<Edit>, String> {
+    let entry = openprocyon::authoring::scenery_collision(glb)?;
+    Ok(vec![Edit::set(pointer(&[ty]), entry)])
 }
 
 fn edited(project: &mut Project, rel: &str) -> Result<Value, String> {
@@ -263,6 +291,11 @@ pub fn write(project: &mut Project, ty: &str, action: &Action) -> Result<(String
             (CREW, format!("Add crew place {name} to {ty}"), e, Some((Kind::Crew, i)))
         }
         Action::Delete { kind, index } => (file(*kind), format!("Delete {} {index} of {ty}", kind.word()), delete_edits(*kind, ty, *index), None),
+        Action::Collision { model } => {
+            let bytes = std::fs::read(model).map_err(|e| format!("{}: {e}", model.display()))?;
+            let edits = collision_edits(ty, &bytes).map_err(|e| format!("{}: {e}", model.display()))?;
+            (COLLISION, format!("Generate collision of {ty}"), edits, None)
+        }
     };
     project.do_step(rel, &label, edits)?;
     Ok((label, select))
@@ -307,6 +340,8 @@ pub struct State {
     pub action: Option<Action>,
     pub note: String,
     pub has_collision: bool,
+    /// The selected type's model file, when the 3D view found it under `models/`.
+    pub model_path: Option<std::path::PathBuf>,
     /// 0: not framed; 1: framed on the object; 2: framed once the model was known (the camera goes to the object when it is first shown).
     framed: u8,
     yaw_edit: f64,
@@ -368,6 +403,7 @@ pub fn feed(t: &mut State, project: &Project, map: &Value, scene: &super::view2d
     }
     t.frame = item.tf;
     t.model = item.scene.as_deref().and_then(|s| v3.models.model(s)).cloned();
+    t.model_path = item.scene.as_deref().and_then(|s| v3.models.path(s)).cloned();
     t.marker = Some(item.marker);
     let known = t.model.is_some() as u8 + 1;
     if t.framed < known {
@@ -414,7 +450,21 @@ pub fn show(ui: &mut egui::Ui, t: &mut State) {
             None => ui.label("a type of this mod"),
         };
     });
-    ui.label(format!("{}{}", if t.has_collision { "It has a collision entry. " } else { "" }, COLLISION_NOTE));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(if t.has_collision { "It has a collision entry." } else { COLLISION_NOTE });
+        if own {
+            let text = if t.has_collision { "Generate collision again" } else { "Generate collision" };
+            let r = ui
+                .add_enabled(t.model_path.is_some(), egui::Button::new(text))
+                .on_hover_text(COLLISION_HINT)
+                .on_disabled_hover_text("The model of this type was not found under models/");
+            if r.clicked()
+                && let Some(model) = t.model_path.clone()
+            {
+                t.action = Some(Action::Collision { model });
+            }
+        }
+    });
     if own {
         ui.horizontal_wrapped(|ui| {
             let armed = t.arm == Some(Kind::Dock);

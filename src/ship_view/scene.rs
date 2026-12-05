@@ -102,6 +102,7 @@ pub fn kind_color(kind: Kind) -> [f32; 3] {
         Kind::Crew(CrewKind::Work) => [0.85, 0.8, 0.45],
         Kind::Crew(CrewKind::Climb) => [0.7, 0.5, 0.8],
         Kind::Crew(CrewKind::Count) => [0.6, 0.6, 0.6],
+        Kind::Crew(CrewKind::Race) => [0.45, 0.75, 0.75],
     }
 }
 

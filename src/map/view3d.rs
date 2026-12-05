@@ -338,6 +338,11 @@ impl Models {
         }
     }
 
+    /// The file of `scene`'s model under `models/`, once [`Models::want`] has looked for it.
+    pub fn path(&self, scene: &str) -> Option<&PathBuf> {
+        self.files.as_ref()?.get(&format!("{scene}.glb"))
+    }
+
     pub fn model(&self, scene: &str) -> Option<&Arc<Model>> {
         match self.slots.get(scene) {
             Some(Slot::Ready(m)) => Some(m),

@@ -19,11 +19,19 @@ pub enum CrewKind {
     Work,
     Climb,
     Count,
+    /// `Crew_Race_<race>`: on map scenery, the race whose outfits its townsfolk wear. The engine ignores it on a ship (docs/modding.md,
+    /// `deckhands`), so the ship view does not offer it.
+    Race,
 }
 
 impl CrewKind {
-    /// Every kind, in the order a picker lists them.
-    pub const ALL: [CrewKind; 6] = [CrewKind::Walk, CrewKind::Gun, CrewKind::Post, CrewKind::Work, CrewKind::Climb, CrewKind::Count];
+    /// Every kind, in the engine's order (`authoring::CREW_KINDS`).
+    pub const ALL: [CrewKind; 7] = [CrewKind::Walk, CrewKind::Gun, CrewKind::Post, CrewKind::Work, CrewKind::Climb, CrewKind::Count, CrewKind::Race];
+
+    /// Whether a ship's crew reads this kind (all but [`CrewKind::Race`], which only map scenery reads).
+    pub fn on_ships(self) -> bool {
+        self != CrewKind::Race
+    }
 
     /// The word in the node name: `Walk` for `Crew_Walk_P_0`.
     pub fn word(self) -> &'static str {
@@ -34,6 +42,7 @@ impl CrewKind {
             CrewKind::Work => "Work",
             CrewKind::Climb => "Climb",
             CrewKind::Count => "Count",
+            CrewKind::Race => "Race",
         }
     }
 

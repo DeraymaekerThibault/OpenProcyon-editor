@@ -158,3 +158,28 @@ fn a_rule_add_or_delete_on_an_extending_script_follows_the_engines_keyed_merge()
     assert!(p.dirty_rels().is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_script_names_the_maps_ships_and_a_rename_follows_into_the_rules() {
+    use openprocyon_editor::mission::ships::{script_ship_name, set_script_ship_name};
+    let (root, assets, m) = setup("names");
+    let mut p = open(&assets, &m);
+    sk::add_rule(&mut p, "red").unwrap();
+    mp::open_mission(&mut p, "red").unwrap();
+    assert!(set_script_ship_name(&mut p, "red", 99, "Ghost").is_err(), "no such map ship");
+    assert!(set_script_ship_name(&mut p, "red", 5, "A,B").is_err(), "a comma");
+    set_script_ship_name(&mut p, "red", 5, "Flagship").unwrap();
+    assert_eq!(script_ship_name(mp::merged_mission(&p, "red").unwrap(), 5), Some("Flagship"));
+    // a rule naming the ship follows a rename
+    sk::add_item(&mut p, "red", 0, false, json!({"Type": "Destroy Group/Unit", "Group Name": "A,Flagship"})).unwrap();
+    let n = set_script_ship_name(&mut p, "red", 5, "Admiral").unwrap();
+    assert_eq!(n, 1, "the rule field is renamed with it");
+    let script = mp::merged_mission(&p, "red").unwrap();
+    assert_eq!(script["ships"], json!([{"id": 5, "name": "Admiral"}]), "only id and name: the map places the ship");
+    assert_eq!(script["rules"][0]["actions"][0]["Group Name"], "A,Admiral");
+    // an empty name drops the entry
+    set_script_ship_name(&mut p, "red", 5, "").unwrap();
+    assert_eq!(mp::merged_mission(&p, "red").unwrap()["ships"], json!([]));
+    save(&mut p);
+    let _ = std::fs::remove_dir_all(&root);
+}

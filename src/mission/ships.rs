@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use super::doc::{self as mdoc, MissionList};
 use super::groups;
-use super::project::{check_add_delete, merged_map, rules_rel};
+use super::project::{check_add_delete, check_add_delete_in, merged_map, rules_rel};
 use super::refs;
 use crate::edit::Edit;
 use crate::project::Project;
@@ -383,6 +383,70 @@ pub fn rename_ship(project: &mut Project, id: &str, index: usize, new: &str) -> 
     Ok(n)
 }
 
+// ---- the ship names of a skirmish script ----
+//
+// A skirmish script places no ship: its ships are the map's (`map.json` `ships`). Its own `ships` list only names them, `{"id": <the
+// map ship's id>, "name": ...}`, which is all the engine reads of it (`rules/skirmish.rs` `ship_names`): the names `Setup Ship` and
+// the `Group,Unit` fields use.
+
+/// The name the script gives the map's ship with world id `ship`, when it gives one.
+pub fn script_ship_name(script: &Value, ship: i64) -> Option<&str> {
+    mdoc::ships(script).iter().find(|s| mdoc::ship_id(s) == Some(ship)).and_then(mdoc::ship_name)
+}
+
+/// Names the map's ship with world id `ship` in the skirmish script of map `id`, as one undo step; returns how many rule fields that
+/// named the old name were renamed with it. An empty name drops the entry (rule fields that still name it are left, and the check
+/// reports them). Refused for an id that is no ship of the map, a comma, a name another ship of the script has, and, on a script that
+/// extends another, an entry added or dropped in a list the engine does not merge by key ([`check_add_delete_in`]).
+pub fn set_script_ship_name(project: &mut Project, id: &str, ship: i64, name: &str) -> Result<usize, String> {
+    let (m, rel) = open(project, id)?;
+    let map = merged_map(project, id).cloned().unwrap_or(Value::Null);
+    if !crate::map::doc::ships(&map).iter().any(|s| crate::map::doc::id(s) == Some(ship)) {
+        return Err(format!("the map places no ship with id {ship}"));
+    }
+    let new = name.trim();
+    if new.contains(',') {
+        return Err("a ship name cannot hold a comma (a rule writes Group,Unit)".into());
+    }
+    let at = mdoc::ships(m).iter().position(|s| mdoc::ship_id(s) == Some(ship));
+    let old = at.and_then(|i| mdoc::ship_name(&mdoc::ships(m)[i])).unwrap_or("").to_string();
+    if new == old {
+        return Ok(0);
+    }
+    if !new.is_empty() && mdoc::ships(m).iter().any(|s| mdoc::ship_id(s) != Some(ship) && mdoc::ship_name(s) == Some(new)) {
+        return Err(format!("another ship is named '{new}' already"));
+    }
+    let count = mdoc::ships(m).len();
+    match (at, new.is_empty()) {
+        (Some(i), true) => {
+            check_add_delete_in(project, &rel, MissionList::Ships)?;
+            project.do_step(&rel, &format!("Unname ship {ship}"), vec![Edit::remove(mdoc::ship_pointer(i, None))])?;
+            Ok(0)
+        }
+        (Some(i), false) => {
+            let mut edits = vec![Edit::set(mdoc::ship_pointer(i, Some(mdoc::SHIP_NAME)), json!(new))];
+            let followed = if old.is_empty() { vec![] } else { refs::rename_edits(m, refs::UNIT, &old, new)? };
+            let n = followed.len();
+            edits.extend(followed);
+            project.do_step(&rel, &format!("Name ship {ship}"), edits)?;
+            Ok(n)
+        }
+        (None, true) => Ok(0),
+        (None, false) => {
+            check_add_delete_in(project, &rel, MissionList::Ships)?;
+            let entry = json!({mdoc::SHIP_ID: ship, mdoc::SHIP_NAME: new});
+            let m = &project.doc(&rel).expect("opened").edited;
+            let edit = if m.get(mdoc::KEY_SHIPS).is_some_and(Value::is_array) {
+                Edit::set(mdoc::ship_pointer(count, None), entry)
+            } else {
+                Edit::set(crate::edit::pointer(&[mdoc::KEY_SHIPS]), Value::Array(vec![entry]))
+            };
+            project.do_step(&rel, &format!("Name ship {ship}"), vec![edit])?;
+            Ok(0)
+        }
+    }
+}
+
 /// Gives ship `index` the id `new` as one undo step; every group that lists the old id lists the new one. Refused when another ship,
 /// animal, or object, ship or mine of the map has the id already (a group would address both), as [`groups::next_id`] avoids.
 pub fn set_ship_id(project: &mut Project, id: &str, index: usize, new: i64) -> Result<(), String> {
@@ -532,6 +596,8 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     if super::project::is_script(project, &id) {
         // A skirmish script: the players, teams and ships are the map's, and the lobby picks the human; only the groups are the script's.
         ui.weak("A skirmish script: its players, teams and ships are the map's (Maps tab), and the lobby picks the human. Its groups name the map's objects and ships.");
+        script_ship_names(ui, project, &id, &mut error);
+        ui.separator();
         ui.strong("Groups");
         groups::show(ui, project, &id, &mut error);
         show_error(ui, &ctx, error_id, error);
@@ -687,6 +753,37 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     }
     groups::show(ui, project, &id, &mut error);
     show_error(ui, &ctx, error_id, error);
+}
+
+/// The script's names for the map's ships: one box per ship the map places (a rule names a ship by it, `Group,Unit`).
+fn script_ship_names(ui: &mut egui::Ui, project: &mut Project, id: &str, error: &mut Option<String>) {
+    ui.strong("Ship names");
+    let map = merged_map(project, id).cloned().unwrap_or(Value::Null);
+    let ships = crate::map::doc::ships(&map);
+    if ships.is_empty() {
+        ui.weak("The map places no ships (an open map: the lobby picks the fleets), so there is nothing to name.");
+        return;
+    }
+    let Ok((script, _)) = open(project, id) else { return };
+    let mut renames = vec![];
+    for s in ships {
+        let Some(ship) = crate::map::doc::id(s) else { continue };
+        ui.horizontal(|ui| {
+            let ty = crate::map::doc::kind(s).unwrap_or("ship");
+            let players = crate::map::doc::player_names(&map);
+            let owner = crate::map::doc::ship_player(s).and_then(|p| players.get(p as usize).copied()).unwrap_or("");
+            ui.label(format!("{ship}  {ty}  {owner}"));
+            if let Some(new) = text_edit(ui, egui::Id::new(("script_ship_name", id, ship)), script_ship_name(script, ship).unwrap_or(""), 160.0) {
+                renames.push((ship, new));
+            }
+        });
+    }
+    for (ship, new) in renames {
+        match set_script_ship_name(project, id, ship, &new) {
+            Ok(_) => *error = None,
+            Err(e) => *error = Some(e),
+        }
+    }
 }
 
 /// Shows the section's last refusal and keeps it for the next frame (cleared by the next operation that works).
