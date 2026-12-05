@@ -209,7 +209,8 @@ pub fn delete_edits(kind: Kind, ty: &str, index: usize) -> Vec<Edit> {
 /// `crew_nodes.json` or `collision.json` has an entry for it). `None` for a type of the mod's own. PROVISIONAL, see the module notes.
 pub fn retail_reason(project: &Project, ty: &str) -> Option<String> {
     let import = project.import.as_ref()?;
-    if catalogue::scan(import).find(ty).is_some() {
+    // A model of the import that no retail map uses is no retail type yet: the catalogue lists it with no uses.
+    if catalogue::scan(import).find(ty).is_some_and(|t| t.uses > 0) {
         return Some(format!("{ty} is a retail scenery type (a retail map uses it)"));
     }
     // `base` of a document is what the import has at that path; the three are opened by [`ensure_open`]

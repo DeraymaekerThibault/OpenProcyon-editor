@@ -572,14 +572,18 @@ fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) {
             });
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 for t in view2d::filtered_types(c, filter) {
-                    let note = if t.scene().is_none() { " (no scene known)" } else { "" };
+                    let note = match (t.scene(), t.uses) {
+                        (None, _) => " (no scene known)",
+                        (Some(_), 0) => " (a model no map uses yet)",
+                        _ => "",
+                    };
                     if ui.selectable_label(false, format!("{}{note}", t.name)).clicked() {
                         chosen = Some(t.name.clone());
                         ui.close();
                     }
                 }
                 if c.scenery.is_empty() {
-                    ui.label("No scenery found: the maps of the import hold the types.");
+                    ui.label("No scenery found: the maps of the import hold the types, and models/scenery/ the mod's own models.");
                 }
             });
         });
@@ -907,6 +911,27 @@ mod tests {
         assert!(rig2.st.error.is_some(), "the refusal is shown");
         assert_eq!(doc::objects(&rig2.map()).len(), 2);
         let _ = (std::fs::remove_dir_all(&root), std::fs::remove_dir_all(&root2));
+    }
+
+    #[test]
+    fn a_model_of_the_mod_no_map_uses_can_be_placed() {
+        let (root, mut rig) = Rig::new("own-model");
+        // an empty stand-in for a model of the mod's own; the scan reads names only
+        let glb = root.join("mod/models/scenery/Own_Isle.glb");
+        std::fs::create_dir_all(glb.parent().unwrap()).unwrap();
+        std::fs::write(&glb, b"").unwrap();
+        rig.project().rebuild().unwrap();
+        rig.open_red();
+        rig.st.cat = Some((rig.project().root.clone(), catalogue::scan(&rig.project().root)));
+        let t = rig.st.cat.as_ref().unwrap().1.find("Own_Isle").cloned().expect("the model is offered as a type");
+        assert_eq!((t.scene(), t.uses), (Some("Own_Isle"), 0));
+        rig.st.place = Some("Own_Isle".into());
+        let at = rig.at([0.0, -150.0]);
+        rig.click(at);
+        let m = rig.map();
+        let new = &doc::objects(&m)[2];
+        assert_eq!((doc::kind(new), doc::scene(new)), (Some("Own_Isle"), Some("Own_Isle")), "{:?}", rig.st.error);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

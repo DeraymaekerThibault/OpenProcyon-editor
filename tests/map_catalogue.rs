@@ -79,6 +79,20 @@ fn scene_files_skies_and_problems() {
 }
 
 #[test]
+fn a_model_no_map_uses_is_a_type_of_its_own_name() {
+    let root = folder("own");
+    synthetic(&root);
+    put(&root, "models/scenery/Own_Isle.glb", "");
+    put(&root, "data/collision.json", &json!({"Own_Isle": {}}).to_string());
+    let c = scan(&root);
+    let own = c.find("Own_Isle").unwrap();
+    assert_eq!((own.scenes.as_slice(), own.uses, own.has_collision), (["Own_Isle".to_string()].as_slice(), 0, true));
+    let names: Vec<&str> = c.scenery.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Base_C", "Isle_A", "Own_Isle", "Rock_B"], "sorted in; a scene a map already pairs with a type is not listed again");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn an_empty_or_missing_folder_gives_an_empty_catalogue() {
     let root = folder("empty");
     assert_eq!(scan(&root), Catalogue::default());
