@@ -572,7 +572,11 @@ pub fn place_click(st: &mut Panel, project: &mut Project, id: &str, at: [f32; 2]
     let r = match arm {
         Arm::NewPlayer => add_player(project, id, None, Some(at))
             .map(|i| (i, format!("Added player {}{} at {:.0}, {:.0}.", label_in(project, id, i, player_label), team_suffix(project, id, i), at[0], at[1]))),
-        Arm::StartOf(i) => set_start(project, id, i, at).map(|()| (i, format!("Start of player {} placed at {:.0}, {:.0}.", label_in(project, id, i, player_label), at[0], at[1]))),
+        Arm::StartOf(armed_for) => {
+            // The start of the player selected NOW: a selection changed after arming (round 5) must not move another player's start.
+            let i = st.selected.unwrap_or(armed_for);
+            set_start(project, id, i, at).map(|()| (i, format!("Start of player {} placed at {:.0}, {:.0}.", label_in(project, id, i, player_label), at[0], at[1])))
+        }
     };
     match r {
         Ok((i, info)) => {
@@ -827,12 +831,28 @@ mod tests {
         assert_eq!((r, st.armed, st.selected), (Ref::new(Array::Players, 3), None, Some(3)));
         assert_eq!(doc::player_start(&doc::players(map(&p, "mine"))[3]), Some([10.5, -20.0, 0.0]));
         st.armed = Some(Arm::StartOf(2)); // "C" has a two-number start and a forward
+        st.selected = Some(2);
         place_click(&mut st, &mut p, "mine", [7.0, 8.0]).unwrap();
         let c = &doc::players(map(&p, "mine"))[2];
         assert_eq!((doc::player_start(c), doc::player_forward(c)), (Some([7.0, 8.0, 0.0]), Some([0.0, -1.0, 0.0])));
         assert_eq!(c["start"], json!([7.0, 8.0]));
         st.armed = Some(Arm::StartOf(9));
+        st.selected = None;
         assert!(place_click(&mut st, &mut p, "mine", [0.0, 0.0]).is_none() && st.error.is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_start_armed_for_one_player_goes_to_the_player_selected_when_the_plan_is_clicked() {
+        let (root, mut p) = setup("rearm");
+        let mut st = Panel { selected: Some(1), ..Panel::default() };
+        st.armed = Some(Arm::StartOf(1));
+        st.selected = Some(0); // a list click after arming
+        let before = doc::player_start(&doc::players(map(&p, "mine"))[1]);
+        assert_eq!(place_click(&mut st, &mut p, "mine", [30.0, 40.0]), Some(Ref::new(Array::Players, 0)));
+        let players = doc::players(map(&p, "mine"));
+        assert_eq!(doc::player_start(&players[0]), Some([30.0, 40.0, 0.0]));
+        assert_eq!(doc::player_start(&players[1]), before, "the player armed for is untouched");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -434,7 +434,7 @@ fn a_play_test_that_ended_shows_its_outcome_from_the_rule_report_at_the_top_of_t
     let report = openprocyon_editor::launch::parse_rule_report(
         r#"{"mission":"red","outcome":"victory","play_time":75.0,"rules":[{"name":"A","fired":true,"runs":1,"first_run":1.0,"last_run":1.0,"active":true},{"name":"B","fired":false,"runs":0,"active":false}]}"#,
     );
-    rig.state_mut().1.ended(&Ok(Some(report.unwrap())), None);
+    rig.state_mut().1.ended(&Ok(Some(report.unwrap())), None, true);
     assert_eq!(rig.state().1.last_play(), "red: Victory after 1:15; 1 of 2 rules fired, 1 never");
     rig.frame();
     let text = rig.texts();
@@ -443,9 +443,11 @@ fn a_play_test_that_ended_shows_its_outcome_from_the_rule_report_at_the_top_of_t
     assert!(at < first_section && at < 60.0, "the outcome is the first thing of the section: {at} before {first_section}");
     // no report, a broken one, and a game that failed
     let st = &mut rig.state_mut().1;
-    st.ended(&Ok(None), None);
+    st.ended(&Ok(None), None, true);
     assert!(st.last_play().contains("no rule report"), "{}", st.last_play());
-    st.ended(&Err("cut".into()), Some("The game exited with code 1".into()));
+    st.ended(&Ok(None), None, false);
+    assert!(st.last_play().contains("only for a map with a skirmish script"), "a map without a script says why: {}", st.last_play());
+    st.ended(&Err("cut".into()), Some("The game exited with code 1".into()), true);
     assert!(st.last_play().contains("cut") && st.error() == Some("The game exited with code 1"));
     let _ = std::fs::remove_dir_all(&root);
 }

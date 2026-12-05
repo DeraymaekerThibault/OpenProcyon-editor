@@ -5,7 +5,9 @@
 //! What is scanned, all PROVISIONAL until the engine lists these itself:
 //!
 //! - scenery `type` with its `scene`: the pairs used by `objects` of every `maps/<id>/map.json`; the pairing exists nowhere else;
-//! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified);
+//! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
+//!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
+//!   after its model (PROVISIONAL: the engine asks no more of a type name than that `collision.json` and `docks.json` key on it);
 //! - `has_collision` / `has_docks`: the type is a top-level key of `data/collision.json` / `data/docks.json`;
 //! - skies: `models/sky/*.glb` and `models/sky/<sky>_cube.png` names and the keys of `data/render/skies.json`, with a `_LayerN`
 //!   suffix dropped (the engine drops it too).
@@ -21,7 +23,7 @@ pub struct SceneryType {
     pub name: String,
     /// Every `scene` a map pairs with this type, sorted; usually one.
     pub scenes: Vec<String>,
-    /// Objects of this type in all scanned maps.
+    /// Objects of this type in all scanned maps; 0 for a model no map uses yet (see the module notes).
     pub uses: usize,
     pub has_collision: bool,
     pub has_docks: bool,
@@ -82,13 +84,19 @@ pub fn scan(root: &Path) -> Catalogue {
     };
     let collision = keys("data/collision.json", &mut problems);
     let docks = keys("data/docks.json", &mut problems);
+    let mut scene_files = BTreeSet::new();
+    glb_under_scenery(&root.join("models"), false, &mut scene_files);
+
+    // A scene file no map pairs with a type becomes a type of its own name; one that already is a type or a scene is left alone.
+    for s in &scene_files {
+        if !pairs.contains_key(s) && !pairs.values().any(|(scenes, _)| scenes.contains(s)) {
+            pairs.insert(s.clone(), (BTreeSet::from([s.clone()]), 0));
+        }
+    }
     let scenery = pairs
         .into_iter()
         .map(|(name, (scenes, uses))| SceneryType { has_collision: collision.contains(&name), has_docks: docks.contains(&name), name, scenes: scenes.into_iter().collect(), uses })
         .collect();
-
-    let mut scene_files = BTreeSet::new();
-    glb_under_scenery(&root.join("models"), false, &mut scene_files);
 
     let mut skies = BTreeSet::new();
     for p in sorted_entries(&root.join("models/sky")) {
