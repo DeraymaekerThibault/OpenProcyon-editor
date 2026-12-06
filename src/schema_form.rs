@@ -199,7 +199,7 @@ pub fn apply_suggestion(kind: &str, current: &str, suggestion: &str, names: &Nam
     }
 }
 
-const RED: egui::Color32 = egui::Color32::LIGHT_RED;
+const RED: egui::Color32 = crate::theme::DANGER;
 const MAX_OPTIONS: usize = 200;
 /// The most height a picker's list takes: its rows scroll inside it.
 const LIST_HEIGHT: f32 = 160.0;
@@ -218,20 +218,6 @@ pub fn child_id(item_id: egui::Id, field: &str, index: usize) -> egui::Id {
     item_id.with(("nested", field, index))
 }
 
-/// A small clickable label with a fixed id (so it can be found again).
-fn chip(ui: &mut egui::Ui, id: egui::Id, text: &str, strong: bool, color: Option<egui::Color32>) -> egui::Response {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let col = color.unwrap_or(ui.visuals().text_color());
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, col);
-    let pad = egui::vec2(6.0, 2.0);
-    let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::hover());
-    let resp = ui.interact(rect, id, egui::Sense::click());
-    let fill = if strong { ui.visuals().selection.bg_fill } else { ui.style().interact(&resp).weak_bg_fill };
-    ui.painter().rect_filled(rect, 3.0, fill);
-    ui.painter().galley(rect.min + pad, galley, col);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// Dropdown with type-ahead over `options`: a button with the current value; opened, a filter box and the matching names below it.
 /// Enter takes the only match. Returns the name picked this frame.
 fn pick(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String], kind: &str) -> Option<String> {
@@ -239,7 +225,7 @@ fn pick(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String], kind
     let open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
     let label = if current.is_empty() { "(choose)".to_string() } else { current.to_string() };
     let weak = current.is_empty().then(|| ui.visuals().weak_text_color());
-    let btn = chip(ui, id.with("btn"), &format!("{label}  v"), open, weak);
+    let btn = crate::layout::id_button(ui, id.with("btn"), &format!("{label}  v"), open, weak);
     if btn.clicked() {
         ui.data_mut(|d| {
             d.insert_temp(open_key, !open);
@@ -278,7 +264,7 @@ fn pick(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String], kind
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
                 for name in found {
-                    if chip(ui, id.with(("opt", name.as_str())), name, name == current, None).clicked() {
+                    if crate::layout::id_button(ui, id.with(("opt", name.as_str())), name, name == current, None).clicked() {
                         out = Some(name.clone());
                     }
                 }
@@ -319,7 +305,7 @@ fn free(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String]) -> O
         if !found.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for name in found {
-                    if chip(ui, id.with(("sug", name.as_str())), name, false, None).clicked() {
+                    if crate::layout::id_button(ui, id.with(("sug", name.as_str())), name, false, None).clicked() {
                         out = Some(name.clone());
                     }
                 }
@@ -378,7 +364,7 @@ fn scalar(ui: &mut egui::Ui, f: &Field, cur: &Value, names: &Names, id: egui::Id
                     Some(unit) => {
                         ui.horizontal(|ui| {
                             ui.weak("unit");
-                            if chip(ui, id.with("no-unit"), "x", false, None).on_hover_text("whole group").clicked() {
+                            if crate::layout::id_button(ui, id.with("no-unit"), "Whole group", false, None).on_hover_text("Address the whole group, not one unit").clicked() {
                                 out = Some(join_spec(&g, None));
                             }
                         });
@@ -387,7 +373,7 @@ fn scalar(ui: &mut egui::Ui, f: &Field, cur: &Value, names: &Names, id: egui::Id
                         }
                     }
                     None => {
-                        if chip(ui, id.with("add-unit"), "+ unit", false, None).on_hover_text("name one unit of the group").clicked() {
+                        if crate::layout::id_button(ui, id.with("add-unit"), "Add unit", false, None).on_hover_text("Name one unit of the group").clicked() {
                             out = Some(join_spec(&g, Some("")));
                         }
                     }
@@ -481,7 +467,7 @@ fn item_core(ui: &mut egui::Ui, cx: &Cx, item: &mut Value, is_condition: bool, b
                     ui.colored_label(RED, &p.message);
                     if let Some(s) = p.suggestion.as_deref() {
                         let fixed = apply_suggestion(&f.kind, &now, s, cx.names);
-                        if fixed != now && chip(ui, fid.with(("fix", n)), &format!("use '{s}'"), true, None).clicked() {
+                        if fixed != now && crate::layout::id_button(ui, fid.with(("fix", n)), &format!("Use '{s}'"), true, None).clicked() {
                             change = Some(fixed.into());
                         }
                     }
@@ -510,7 +496,7 @@ fn nested(ui: &mut egui::Ui, cx: &Cx, f: &Field, obj: &mut Map<String, Value>, b
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.strong(format!("{}.", i + 1));
-                if chip(ui, child_id(id, &f.name, i).with("remove"), "Remove", false, None).clicked() {
+                if crate::layout::id_button(ui, child_id(id, &f.name, i).with("remove"), "Delete", false, None).clicked() {
                     remove = Some(i);
                 }
             });

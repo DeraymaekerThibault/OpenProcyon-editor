@@ -671,9 +671,11 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
 
     ui.separator();
     ui.strong("Ships");
+    // Each box is named by a small label in front of it (the row wraps in a narrow window, so a header row could not line up).
     for (i, s) in mdoc::ships(m).iter().enumerate() {
         ui.push_id(("ship", i), |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.weak("Id");
                 let cur = mdoc::ship_id(s).map_or(String::new(), |v| v.to_string());
                 if let Some(new) = text_edit_selecting(ui, egui::Id::new(("ship_id", &id, i)), &cur, 40.0) {
                     match new.trim().parse::<i64>() {
@@ -681,17 +683,19 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                         Err(_) => error = Some(format!("'{}' is not a whole number: a ship's id is an integer", new.trim())),
                     }
                 }
+                ui.weak("Name");
                 if let Some(new) = text_edit(ui, egui::Id::new(("ship_name", &id, i)), mdoc::ship_name(s).unwrap_or(""), 120.0) {
                     ops.push(Op::ShipName(i, new));
                 }
+                ui.weak("Type");
                 let ty = mdoc::ship_type(s).unwrap_or("");
                 if let Some(t) = type_picker(ui, egui::Id::new(("ship_type", &id, i)), ty, &picker_types) {
                     ops.push(Op::ShipType(i, t));
                 }
                 if unknown_type(&types, ty) {
-                    ui.colored_label(egui::Color32::from_rgb(220, 150, 60), "unknown type: the game drops this ship")
-                        .on_hover_text("The types are the ships/ folders of the overlay");
+                    ui.colored_label(crate::theme::WARNING, "⚑ unknown type: the game drops this ship").on_hover_text("The types are the ships/ folders of the overlay");
                 }
+                ui.weak("Owner");
                 let group = mdoc::ship_group(s).unwrap_or("");
                 egui::ComboBox::from_id_salt("ship_owner").selected_text(if group.is_empty() { "(no owner)" } else { group }).show_ui(ui, |ui| {
                     for p in &players {
@@ -701,12 +705,15 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                     }
                 });
                 let mut primary = mdoc::ship_primary(s);
-                if ui.checkbox(&mut primary, "primary").changed() {
+                if ui.checkbox(&mut primary, "Primary").changed() {
                     ops.push(Op::Primary(i, primary));
                 }
+                ui.weak("Position");
                 if let Some(v) = vec3(ui, mdoc::ship_pos(s).unwrap_or([0.0; 3])) {
                     ops.push(Op::ShipPos(i, v));
                 }
+                // Apart from the boxes, so a click aimed at the position does not delete the ship.
+                ui.add_space(12.0);
                 if ui.small_button("Delete").clicked() {
                     ops.push(Op::DeleteShip(i));
                 }
@@ -789,7 +796,7 @@ fn script_ship_names(ui: &mut egui::Ui, project: &mut Project, id: &str, error: 
 /// Shows the section's last refusal and keeps it for the next frame (cleared by the next operation that works).
 fn show_error(ui: &mut egui::Ui, ctx: &egui::Context, error_id: egui::Id, error: Option<String>) {
     if let Some(e) = &error {
-        ui.colored_label(egui::Color32::LIGHT_RED, e);
+        ui.colored_label(crate::theme::DANGER, e);
     }
     ctx.data_mut(|d| match error {
         Some(e) => {

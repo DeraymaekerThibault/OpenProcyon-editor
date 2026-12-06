@@ -22,12 +22,12 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 ## 1. Make a new mod
 
-1. In the left panel, under "Mod", click "New mod...", pick an empty folder outside your import and outside this repository, set the
-   Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Make mod".
+1. Click "Mod: No mod open" at the top left, then "New mod...". Pick an empty folder outside your import and outside this repository, set the
+   Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
 2. The status line says "Made <folder> with a new mod.json and LICENSE." The Mod tab shows `mod.json` as a form; the problems
    panel at the bottom starts checking.
-3. The same form appears in the dialog "Save this change into which mod?" (no mod open, first edit on the Ships or Weapons tab,
-   "New mod..."). Either way the `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
+3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
+   button. The `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
 
 ## 2. New ship from your GLB
 
@@ -35,21 +35,21 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 2. Type the ship's Id, then click "New ship from a GLB of your own..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
    file is a minimal `ship.json` (`race`, `points`, `skirmish`).
-4. Fill in the fields. The editor does not mark required fields. Click "Check" in the problems panel and read what it asks for;
+4. Fill in the fields. The editor does not mark required fields. Click "Check" at the right of the mod bar and read the problems drawer at the bottom for what it asks for;
    click a problem to jump to its field. Set values and read the errors again until the ship has none.
 5. Save with "Save (Ctrl+S)". A save runs the check again.
 
 Place the points in 3D:
 
-1. On the Ships tab click "Show in 3D". The "3D ship" tab opens with your hull.
+1. On the Ships tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
 2. Orbit with right or middle drag, zoom with the wheel. Hover a layer to see its section.
 3. Type a Name in the "Name (gun mount, entry label, or crew suffix)" box (for a gun, the mount name, for example `Mount_1`).
 4. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing", then click on the
    hull (Esc cancels). Select a point in the list (or click it) and drag one of its arrows to move it. "Add crew place" needs a
    crew kind and a name suffix.
 5. Add at least two guns, an engine, a wake and a flag. A new gun point has only a position and a rotation: it has no
-   `gun` and no `arc_deg` yet, and the problems panel asks for them.
-6. Undo and redo: the "Undo" and "Redo" buttons in the left panel, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
+   `gun` and no `arc_deg` yet, and the problems drawer asks for them.
+6. Undo and redo: the "Undo" and "Redo" buttons in the mod bar at the top, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
    twice, check the points went back, redo.
 7. Save again.
 
@@ -62,7 +62,7 @@ if you hit it, add the point again in the view instead.
 2. Type a name in the "New bullet" box, click "New bullet from scratch". The entry opens in a form.
 3. The form does not mark required fields; the Problems list at the bottom names any that are missing. The new entry is nearly empty: read the problems panel, which
    names what is missing, and fill those fields. Fill them from what you know of the game's data, or look at a retail bullet in
-   the same tab for the sort of values. Do not use "Duplicate selected under this name" on a retail entry: it shows a warning
+   the same tab for the sort of values. Do not use "Duplicate selected" on a retail entry: it shows a warning
    because the copy would carry the game's data.
 4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields the problems panel names. The bullet fields have
    a picker listing the bullet ids: pick yours. Click your bullet's name.
@@ -74,12 +74,12 @@ if you hit it, add the point again in the view instead.
 2. In the form open "Guns" (the key `guns`; form labels are the keys made readable, the key is in the hover text). Each mount you placed is an entry (named as you typed it in the 3D tab). Set `gun` to your gun's name
    (a text field) and `arc_deg` to a firing arc. A mount name you did not place in 3D can be added with "Add" and a name under
    "new entry name", but then it has no position: place it in 3D instead.
-3. Open "Show in 3D" again: each gun shows its facing and arc.
+3. Switch to "3D view" again: each gun shows its facing and arc.
 4. Save.
 
 ## 5. Check (this is the gate)
 
-1. The problems panel reads "Problems: 0 errors, N warnings". Click "Check" once more after saving. Read the warnings; a
+1. The problems panel reads "Problems: 0 errors, N warnings" (the mod bar shows the same counts). Click "Check" once more after saving. Read the warnings; a
    warning is allowed, but write down any you cannot explain.
 2. In a terminal run:
 
@@ -93,7 +93,7 @@ if you hit it, add the point again in the view instead.
 
 ## 6. Play-test and preview
 
-1. Open the "Play-test & export" tab. If it warns that the game binary has another version than the editor, note both.
+1. Open the "Play-test" tab. If it warns that the game binary has another version than the editor, note both.
 2. "Load only this mod" is ticked by default (it runs the game with `--only-mod`): the game leaves your other enabled mods out, so the run tests your
    mod alone. If you untick it, the tab lists the other enabled mods the game will load too.
 3. Pick a Map and your Ship with the "pick" menus. The ship menu lists the import's ships and the open mod's own; you can
@@ -104,7 +104,7 @@ if you hit it, add the point again in the view instead.
 
 ## 7. Export
 
-1. Click "Export zip..." The panel says how many files go into `<id>/` in the zip, and lists warnings. A mod made only of your
+1. On the Mod tab, under "Export", click "Export zip..." It says how many files go into `<id>/` in the zip, and lists warnings. A mod made only of your
    own files should give no warning. The export only warns when `LICENSE` is missing; it does not check whether it is the notice or
    the full text (maintainer decision, may return), so replace the notice yourself.
 2. The export does not check what the files are (maintainer decision): you are responsible for what you share, so do not put

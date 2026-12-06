@@ -23,7 +23,7 @@ The editor is a download of its own, beside the game's: on the
 Open a mod folder, or make a new one, then use the tabs:
 
 - **Mod:** new mod, open mod, the problems panel (the game's own `--check-mod`, shown by file), undo and redo, revert a file.
-- **Ships** and **3D ship:** ship stats as forms, a new ship from a retail one or from a GLB model of your own, the ship in 3D with
+- **Ships:** ship stats as a form or in 3D (the "Form | 3D view" switch), a new ship from a retail one or from a GLB model of your own, the ship in 3D with
   its mount points.
 - **Weapons:** guns and bullets as tables.
 - **Maps:** a 2D plan and a 3D view of a map. Place, move and turn scenery (retail types, or models of your own under
@@ -32,8 +32,8 @@ Open a mod folder, or make a new one, then use the tabs:
   and a skirmish script. Play it straight away in the game's lobby.
 - **Missions:** rules with low-code forms and templates (reach a point, ambush, escort, sink a group, dialogue, cutscene), groups,
   ships, paths, volumes and the mission plan. Play-test a mission and see which rules fired.
-- **Play-test & export:** start the game on the mod (`--mod`, `--map`), take a preview screenshot, check the mod, and export it as
-  a zip to share.
+- **Play-test:** start the game on the mod (`--mod`, `--map`), take a preview screenshot and check the mod. The Mod tab exports it
+  as a zip to share.
 
 A retail map or file is edited as a diff: the mod keeps only what you changed, and the import is never written to.
 

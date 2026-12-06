@@ -447,7 +447,7 @@ fn toolbar(ui: &mut egui::Ui, st: &mut State, id: &str, dirty: bool) {
 /// One line always, so nothing below jumps: the last refusal, else the placing hint, else empty.
 fn status(ui: &mut egui::Ui, st: &State, project: &Project, id: &str) {
     if let Some(m) = &st.message {
-        crate::layout::status_line(ui, m, Some(Color32::from_rgb(230, 120, 100)));
+        crate::layout::status_line(ui, m, Some(crate::theme::DANGER));
     } else if let Some(k) = st.place {
         let m = merged_mission(project, id);
         let shown = if st.new_name.trim().is_empty() { m.map_or_else(String::new, |m| geo::free_name(m, k)) } else { st.new_name.clone() };

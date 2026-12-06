@@ -43,7 +43,7 @@ PROVISIONAL.
    to move in the 3D view and the height number to follow WHILE you drag (round 4: it moved only on release). Then play-test with
    `--map` and say whether the object sits at that height in game, by eye (the console's `ships` and `where` give x and y only).
 4. **(round 4 step 14) Template pickers.** Missions tab, a mission with the players `Hero` and `Raiders` and the group
-   `RaiderShips` (the Phase 5 gate mission, `docs/phase5.md`, does). "+ From template", then each template that asks for a group:
+   `RaiderShips` (the Phase 5 gate mission, `docs/phase5.md`, does). "New rule from template", then each template that asks for a group:
    "Reach a point", "Ambush on arrival", "Escort to a gate", "Sink a group to win", the dialogue and cutscene blocks. Expect a
    visible scroll bar when the list is longer than its box, and `Hero`, `Raiders`, `RaiderShips` and `Player0 Group` reachable in
    every group picker. Round 4 did not open Reach a point, Escort or Cutscene: open them this time.
@@ -61,7 +61,7 @@ PROVISIONAL.
    expect the letters in the filter. Close and reopen: the focus is back in the filter.
 9. **No layout jumps.** On the Maps tab, copy a backdrop picture ("Copied to maps/..." line) and watch the Skirmish header: it must
    not move. On the Missions tab, start placing a point and a volume (the placing hint) and select a name (the selected-name
-   panel): the mission plan must not move down. Known and not a finding: the template form ("+ From template") pushes the rule
+   panel): the mission plan must not move down. Known and not a finding: the template form ("New rule from template") pushes the rule
    editor down while it is open.
 10. **Defaults in a new mission file.** New mod, new map, then the Missions tab: create the mission and choose the human's player.
     Save and open `mission.json` only to read it. Expect `player_start.start` `[0, 0, 0]` and `forward` `[0, 1, 0]` written. Add one

@@ -96,7 +96,7 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     // A fixed-height area: the text may wrap to any number of lines without moving the controls below it.
     egui::ScrollArea::vertical().id_salt("ship3d_status").max_height(STATUS_HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
         if let Some(a) = &view.armed {
-            ui.colored_label(egui::Color32::YELLOW, format!("Click on the hull to place {} {} (Esc cancels)", a.kind.title(), a.label));
+            ui.colored_label(ui.visuals().strong_text_color(), format!("Click on the hull to place {} {} (Esc cancels)", a.kind.title(), a.label));
         }
         if !view.status.is_empty() {
             ui.label(&view.status);
@@ -105,10 +105,22 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     ui.label("Orbit: right or middle drag. Zoom: wheel. Select a point, then drag one of its arrows.");
     ui.separator();
     ui.label(format!("Ship {}", if view.ship_id.is_empty() { "(none)" } else { &view.ship_id }));
+    // The name first: the Add buttons below take it, so it is filled in before one is pressed.
+    ui.label("Name (gun mount, entry label, or crew suffix)");
+    if ui.add(egui::TextEdit::singleline(&mut view.new_label).desired_width(f32::INFINITY)).changed()
+        && let Some(a) = &mut view.armed
+    {
+        a.label = match a.kind {
+            Kind::Crew(k) => crew_name(k, &view.new_label).unwrap_or_default(),
+            _ => view.new_label.clone(),
+        };
+    }
+    let unnamed = view.new_label.trim().is_empty();
+    const NAME_FIRST: &str = "Type a name in the box above first";
     ui.horizontal_wrapped(|ui| {
         for (kind, text) in ADDABLE {
             let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
-            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind);
+            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind).or_else(|| (unnamed && needs_name(kind) && !armed).then(|| NAME_FIRST.to_string()));
             let clicked = ui.add_enabled(refusal.is_none(), egui::Button::selectable(armed, format!("Add {text}"))).on_disabled_hover_text(refusal.unwrap_or_default()).clicked();
             if clicked {
                 view.armed = if armed { None } else { Some(Armed { kind, label: view.new_label.clone() }) };
@@ -122,7 +134,8 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
             }
         });
         let armed = view.armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_)));
-        if ui.selectable_label(armed, "Add crew place").clicked() {
+        let r = ui.add_enabled(armed || !unnamed, egui::Button::selectable(armed, "Add crew place")).on_disabled_hover_text(NAME_FIRST);
+        if r.clicked() {
             view.armed = match (armed, crew_name(view.crew_kind, &view.new_label)) {
                 (false, Ok(name)) => Some(Armed { kind: Kind::Crew(view.crew_kind), label: name }),
                 (false, Err(e)) => {
@@ -133,15 +146,6 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
             };
         }
     });
-    ui.label("Name (gun mount, entry label, or crew suffix)");
-    if ui.add(egui::TextEdit::singleline(&mut view.new_label).desired_width(f32::INFINITY)).changed()
-        && let Some(a) = &mut view.armed
-    {
-        a.label = match a.kind {
-            Kind::Crew(k) => crew_name(k, &view.new_label).unwrap_or_default(),
-            _ => view.new_label.clone(),
-        };
-    }
     ui.separator();
     let points = view.points();
     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -178,4 +182,9 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
             }
         }
     }
+}
+
+/// Whether a point of `kind` takes its name from the Name box (tow ends and homing do not: `place::add_point`).
+fn needs_name(kind: Kind) -> bool {
+    matches!(kind, Kind::Gun | Kind::Engine | Kind::Wake | Kind::Flag | Kind::Crew(_))
 }

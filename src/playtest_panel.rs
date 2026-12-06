@@ -1,4 +1,5 @@
-//! The "Play-test & export" tab: start the real game on the open mod, take a screenshot preview, and export the mod as a zip.
+//! The "Play-test" tab (start the real game on the open mod, take a screenshot preview) and the Mod tab's Export section (the mod as
+//! a zip).
 //! Drawing only; the rules are in [`crate::launch`], [`crate::preview`] and [`crate::export`].
 
 use bevy::prelude::Resource;
@@ -40,6 +41,8 @@ pub struct State {
     version: Option<Result<String, String>>,
     plan: Option<Result<ExportPlan, String>>,
     confirmed: bool,
+    /// The last export's result, drawn under the Export section (next to its buttons, not above them).
+    export_status: String,
     /// Ids of the player's other enabled mods (read once; "Read the mod list again" clears it).
     others: Option<(Vec<String>, Option<PathBuf>)>,
 }
@@ -80,15 +83,18 @@ impl Default for State {
             version: None,
             plan: None,
             confirmed: false,
+            export_status: String::new(),
             others: None,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Play,
     Preview,
+    /// Plan the export zip (after saving: the zip holds the files on disk).
+    Export,
 }
 
 /// Folder names under `<import>/<kind>/` that hold `<file>`: map ids (`maps`, `map.json`) or ship ids (`ships`, `ship.json`), sorted.
@@ -205,7 +211,128 @@ impl State {
                 Ok(()) => self.status.clear(),
                 Err(e) => self.status = e,
             },
+            Action::Export => {
+                self.plan = Some(export::plan(dir));
+                self.confirmed = false;
+                self.export_status.clear();
+            }
         }
+    }
+}
+
+/// A play-test asked for by another tab (the Maps tab's lobby play, the Missions tab's mission): the Play-test tab runs it the one
+/// way every play-test runs (save if asked, check the mod, launch) and shows its outcome and rule report.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayRequest {
+    pub map: String,
+    pub ship: Option<String>,
+    /// Through the skirmish lobby, with these settings.
+    pub lobby: Option<Lobby>,
+}
+
+fn request_id() -> egui::Id {
+    egui::Id::new("playtest_request")
+}
+
+/// Asks for a play-test from anywhere that has the egui context; the editor hands it to [`play_from`] and shows the Play-test tab.
+pub fn request(ctx: &egui::Context, r: PlayRequest) {
+    ctx.data_mut(|d| d.insert_temp(request_id(), r));
+}
+
+/// The play-test asked for since the last call, if any.
+pub fn take_request(ctx: &egui::Context) -> Option<PlayRequest> {
+    ctx.data_mut(|d| {
+        let r = d.get_temp::<PlayRequest>(request_id());
+        d.remove::<PlayRequest>(request_id());
+        r
+    })
+}
+
+/// Sets the tab up for `r` and starts it as the tab's own Play-test button does (saving first when "Save unsaved documents before
+/// launching" is ticked and something is unsaved). Refused while a game started from the editor runs or the mod is being checked.
+pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), String> {
+    if st.child.is_some() || st.check_job.is_some() || st.pending.is_some() {
+        return Err("A play-test is already running: close the game, or press Stop on the Play-test tab, first.".into());
+    }
+    st.map = r.map;
+    if let Some(ship) = r.ship {
+        st.ship = ship;
+    }
+    st.lobby = r.lobby.is_some();
+    if let Some(l) = r.lobby {
+        st.lobby_set = l;
+    }
+    st.save_requested = st.save_first && unsaved > 0;
+    st.pending = Some(Action::Play);
+    Ok(())
+}
+
+/// `<game> --version`, run once and kept (the Play-test tab and the Start screen's setup checks).
+pub fn game_version(st: &mut State) -> Result<String, String> {
+    st.version.get_or_insert_with(launch::game_version).clone()
+}
+
+/// Starts the action that waited for a save (Play, Check or Export), once the save is done. Every frame, whichever tab is shown:
+/// Export is on the Mod tab, the others on the Play-test tab.
+pub fn run_pending(st: &mut State, mod_dir: Option<&Path>) {
+    if st.save_requested {
+        return;
+    }
+    if let (Some(dir), Some(a)) = (mod_dir, st.pending.take()) {
+        st.run(dir, a);
+    }
+}
+
+/// The Mod tab's Export section: plan the zip (saving first), read its warnings, choose where it goes. Saving is the caller's, as
+/// for [`show`].
+pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: usize) {
+    ui.heading("Export");
+    // The zip holds the files on disk: unsaved edits are saved first, always, and a plan made before an edit is dropped.
+    if unsaved > 0 && !st.save_requested {
+        st.plan = None;
+    }
+    let export_hint = if unsaved > 0 { "Saves the unsaved documents first, then lists what goes into the zip" } else { "Lists what goes into the zip" };
+    if ui.button("Export zip...").on_hover_text(export_hint).clicked() {
+        if unsaved > 0 {
+            st.save_requested = true;
+            st.pending = Some(Action::Export);
+        } else {
+            st.run(dir, Action::Export);
+        }
+    }
+    if unsaved > 0 {
+        ui.weak(format!("{unsaved} unsaved document{} will be saved before the export.", if unsaved == 1 { "" } else { "s" }));
+    }
+    let mut finish = false;
+    match &st.plan {
+        None => {}
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        Some(Ok(plan)) => {
+            ui.label(format!("{} files go into {}/ in the zip.", plan.files.len(), plan.id));
+            for w in &plan.warnings {
+                ui.colored_label(ui.visuals().warn_fg_color, w);
+            }
+            if plan.warnings.is_empty() {
+                finish = ui.button("Choose where to save...").clicked();
+            } else {
+                ui.checkbox(&mut st.confirmed, "I have read the warnings and want to export anyway");
+                finish = ui.add_enabled(st.confirmed, egui::Button::new("Choose where to save...")).clicked();
+            }
+        }
+    }
+    if finish && let Some(Ok(plan)) = &st.plan {
+        let out: Option<PathBuf> = rfd::FileDialog::new().set_file_name(format!("{}.zip", plan.id)).add_filter("zip", &["zip"]).save_file();
+        if let Some(out) = out {
+            st.export_status = match export::write_zip(plan, &out) {
+                Ok(()) => format!("Exported {}", out.display()),
+                Err(e) => e,
+            };
+        }
+    }
+    if !st.export_status.is_empty() {
+        ui.label(&st.export_status);
     }
 }
 
@@ -214,15 +341,9 @@ impl State {
 /// that asked for it starts on the next frame).
 pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, maps: &[String], ships: &[String]) {
     let Some(dir) = mod_dir else {
-        ui.label("Open a mod folder first (Mod tab).");
+        ui.label("No mod is open. Open or make one with the \"Mod:\" menu at the top left, then play-test it here.");
         return;
     };
-    // An action waiting for the save to finish.
-    if !st.save_requested
-        && let Some(a) = st.pending.take()
-    {
-        st.run(dir, a);
-    }
     if let Some(g) = st.child.as_mut()
         && let launch::GameState::Ended(report) = g.poll()
     {
@@ -375,40 +496,6 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
         ui.label(line);
     }
 
-    ui.separator();
-    ui.heading("Export");
-    if ui.button("Export zip...").clicked() {
-        st.plan = Some(export::plan(dir));
-        st.confirmed = false;
-    }
-    let mut finish = false;
-    match &st.plan {
-        None => {}
-        Some(Err(e)) => {
-            ui.colored_label(ui.visuals().error_fg_color, e);
-        }
-        Some(Ok(plan)) => {
-            ui.label(format!("{} files go into {}/ in the zip.", plan.files.len(), plan.id));
-            for w in &plan.warnings {
-                ui.colored_label(ui.visuals().warn_fg_color, w);
-            }
-            if plan.warnings.is_empty() {
-                finish = ui.button("Choose where to save...").clicked();
-            } else {
-                ui.checkbox(&mut st.confirmed, "I have read the warnings and want to export anyway");
-                finish = ui.add_enabled(st.confirmed, egui::Button::new("Choose where to save...")).clicked();
-            }
-        }
-    }
-    if finish && let Some(Ok(plan)) = &st.plan {
-        let out: Option<PathBuf> = rfd::FileDialog::new().set_file_name(format!("{}.zip", plan.id)).add_filter("zip", &["zip"]).save_file();
-        if let Some(out) = out {
-            st.status = match export::write_zip(plan, &out) {
-                Ok(()) => format!("Exported {}", out.display()),
-                Err(e) => e,
-            };
-        }
-    }
     // Last of the controls and results: ticking "Load only this mod" removes this notice, and nothing above it may move when it goes
     // (only the preview picture below it does).
     let (others, bundled) = st
@@ -455,6 +542,20 @@ fn inherited_group(ui: &mut egui::Ui, c: &ModCheck) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_play_test_asked_for_elsewhere_is_set_up_and_queued_like_the_tabs_own() {
+        let mut st = State::default();
+        let lobby = Lobby { points: 2000, limit: 5, computers: 2, seed: None };
+        play_from(&mut st, PlayRequest { map: "duel".into(), ship: None, lobby: Some(lobby.clone()) }, 3).unwrap();
+        assert_eq!((st.map.as_str(), st.lobby, &st.lobby_set), ("duel", true, &lobby));
+        assert!(st.save_requested, "unsaved documents are saved first (the default)");
+        assert_eq!(st.pending, Some(Action::Play));
+        assert!(play_from(&mut st, PlayRequest { map: "m".into(), ship: None, lobby: None }, 0).is_err(), "one play-test at a time");
+        let mut st = State { save_first: false, ..State::default() };
+        play_from(&mut st, PlayRequest { map: "m1".into(), ship: Some("Ship_X".into()), lobby: None }, 3).unwrap();
+        assert!(!st.lobby && !st.save_requested && st.ship == "Ship_X");
+    }
 
     #[test]
     fn ids_are_the_sorted_folders_that_hold_the_file() {

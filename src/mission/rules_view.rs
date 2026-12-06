@@ -28,7 +28,7 @@ use crate::edit::Edit;
 use crate::project::Project;
 use crate::schema_form::{self as sf, Names, Schema};
 
-const RED: egui::Color32 = egui::Color32::LIGHT_RED;
+const RED: egui::Color32 = crate::theme::DANGER;
 
 /// Id of a widget of this section (what a test or a scroll-to reads with `Context::read_response`). Keys in use: `"filter"`,
 /// `"only-problems"`, `"save"`, `"new-id"`, `"new-mission"`, `("mission", id)`, `"add-rule"`, `("rule", i)`, `("once", i)`,
@@ -107,6 +107,8 @@ pub struct State {
     pub only_problems: bool,
     /// The id typed in "New mission".
     pub new_id: String,
+    /// The mission list's filter.
+    pub list_filter: String,
     /// The last thing that was refused or done, shown under the picker.
     pub status: String,
     /// The text of the rename box of the selected rule, while it is being typed.
@@ -153,25 +155,12 @@ pub fn current_mission(ui: &mut egui::Ui, project: &mut Project) -> Option<Strin
 
 // ---- small widgets with fixed ids ----
 
-fn chip(ui: &mut egui::Ui, id: egui::Id, text: &str, strong: bool, color: Option<egui::Color32>) -> egui::Response {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let col = color.unwrap_or(ui.visuals().text_color());
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, col);
-    let pad = egui::vec2(6.0, 2.0);
-    let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::hover());
-    let resp = ui.interact(rect, id, egui::Sense::click());
-    let fill = if strong { ui.visuals().selection.bg_fill } else { ui.style().interact(&resp).weak_bg_fill };
-    ui.painter().rect_filled(rect, 3.0, fill);
-    ui.painter().galley(rect.min + pad, galley, col);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// A button that may be disabled with the reason as its hover text.
 fn action(ui: &mut egui::Ui, id: egui::Id, text: &str, refusal: &Option<String>) -> bool {
     match refusal {
-        None => chip(ui, id, text, false, None).clicked(),
+        None => crate::layout::id_button(ui, id, text, false, None).clicked(),
         Some(why) => {
-            chip(ui, id, text, false, Some(ui.visuals().weak_text_color())).on_hover_text(why);
+            crate::layout::id_button(ui, id, text, false, Some(ui.visuals().weak_text_color())).on_hover_text(why);
             false
         }
     }
@@ -182,7 +171,6 @@ fn action(ui: &mut egui::Ui, id: egui::Id, text: &str, refusal: &Option<String>)
 enum Act {
     Open(String),
     NewMission(String),
-    Save,
     Select(usize),
     AddRule,
     ToggleTemplates,
@@ -210,8 +198,8 @@ fn report<T>(st: &mut State, r: Result<T, String>) -> Option<T> {
 
 // ---- the mission picker ----
 
-/// The top of the tab: the missions of the mod and the import, a "New mission" box, Save. Opening one makes it the selected mission
-/// ([`selected_mission`]).
+/// The top of the tab: the missions of the mod and the import (the shared entity list) and a "New mission" box. Opening one makes it
+/// the selected mission ([`selected_mission`]). Save is the mod bar's.
 pub fn picker(ui: &mut egui::Ui, project: &mut Project) {
     let st = state(ui.ctx());
     let Ok(mut st) = st.lock() else { return };
@@ -236,34 +224,35 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
             open(st, project, &only.id);
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.strong("Mission");
-        if missions.is_empty() {
-            ui.weak("none yet: make one below");
-        }
-        for m in &missions {
-            let badge = match m.origin {
-                Origin::Mod => "",
-                Origin::Retail => " (retail)",
-                Origin::RetailChanged => " (retail, changed)",
+    ui.strong("Missions");
+    let dirty = project.dirty_rels();
+    let rows: Vec<(String, String, bool)> = missions
+        .iter()
+        .map(|m| {
+            let origin = match m.origin {
+                Origin::Mod => "added",
+                Origin::Retail => "retail",
+                Origin::RetailChanged => "changed",
             };
-            let badge = if m.script { format!(" (skirmish script){badge}") } else { badge.to_string() };
-            let title = m.name.as_deref().filter(|n| *n != m.id).map_or(String::new(), |n| format!(" {n}"));
-            let on = st.mission.as_deref() == Some(m.id.as_str());
-            if chip(ui, wid(("mission", &m.id)), &format!("{}{title}{badge}", m.id), on, None).clicked() {
-                acts.push(Act::Open(m.id.clone()));
-            }
-        }
-    });
+            let tag = if m.script { format!("{origin}, skirmish script") } else { origin.to_string() };
+            let prefix = format!("maps/{}/", m.id);
+            (m.id.clone(), tag, dirty.iter().any(|r| r.starts_with(&prefix)))
+        })
+        .collect();
+    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();
+    if let Some(crate::entity_list::Act::Select(id)) =
+        crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), None)
+    {
+        acts.push(Act::Open(id));
+    }
+    if let Some(name) = st.mission.as_ref().and_then(|id| missions.iter().find(|m| &m.id == id)).and_then(|m| m.name.as_deref()) {
+        ui.weak(format!("Open: {name}"));
+    }
     ui.horizontal(|ui| {
         ui.label("New mission");
         let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id(wid("new-id")).hint_text("id, for example my_mission").desired_width(160.0));
-        if chip(ui, wid("new-mission"), "Make", false, None).clicked() || crate::layout::entered(ui, &r) {
+        if crate::layout::id_button(ui, wid("new-mission"), "Create", false, None).clicked() || crate::layout::entered(ui, &r) {
             acts.push(Act::NewMission(st.new_id.trim().to_string()));
-        }
-        let dirty = !project.dirty_rels().is_empty();
-        if chip(ui, wid("save"), "Save", dirty, None).on_hover_text("Writes what changed as a diff over the import").clicked() {
-            acts.push(Act::Save);
         }
     });
     if !st.status.is_empty() {
@@ -279,10 +268,6 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
                     st.new_id.clear();
                     open(st, project, &id);
                 }
-            }
-            Act::Save => {
-                let r = project.save();
-                st.status = if r.errors.is_empty() { String::new() } else { r.errors.join("; ") };
             }
             _ => {}
         }
@@ -413,15 +398,15 @@ fn list(ui: &mut egui::Ui, st: &mut State, all: &[Value], refusal: &Option<Strin
     let (errors, warns) = (found.iter().filter(|f| f.level == Level::Error).count(), found.iter().filter(|f| f.level != Level::Error).count());
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!("Rules ({})", all.len()));
-        if action(ui, wid("add-rule"), "+ New rule", refusal) {
+        if action(ui, wid("add-rule"), "New rule", refusal) {
             acts.push(Act::AddRule);
         }
-        if action(ui, wid("add-template"), "+ From template", refusal) {
+        if action(ui, wid("add-template"), "New rule from template", refusal) {
             acts.push(Act::ToggleTemplates);
         }
         ui.add(egui::TextEdit::singleline(&mut st.filter).id(wid("filter")).hint_text("filter by name, Type or field text").desired_width(200.0));
         let on = st.only_problems;
-        if chip(ui, wid("only-problems"), "has problems", on, None).clicked() {
+        if crate::layout::id_button(ui, wid("only-problems"), "Has problems", on, None).clicked() {
             st.only_problems = !on;
         }
     });
@@ -433,7 +418,7 @@ fn list(ui: &mut egui::Ui, st: &mut State, all: &[Value], refusal: &Option<Strin
     }
     if let (Some(u), Some((rules, tasks))) = (st.uses.clone(), using) {
         ui.horizontal_wrapped(|ui| {
-            if chip(ui, wid("uses-clear"), &format!("uses {}  (x)", u.label), true, None).on_hover_text("Show every rule again").clicked() {
+            if crate::layout::id_button(ui, wid("uses-clear"), &format!("Uses {}  ⊗", u.label), true, None).on_hover_text("Show every rule again").clicked() {
                 st.uses = None;
             }
             ui.weak(format!("{} of {} rules", rules.len(), all.len()));
@@ -458,30 +443,30 @@ fn list(ui: &mut egui::Ui, st: &mut State, all: &[Value], refusal: &Option<Strin
                 let name = mdoc::rule_name(r).filter(|n| !n.is_empty()).unwrap_or("(unnamed)");
                 let counts = format!("{} when, {} do", mdoc::rule_items(r, true).len(), mdoc::rule_items(r, false).len());
                 let label = format!("{}. {name}   {counts}", i + 1);
-                if chip(ui, wid(("rule", i)), &label, i == st.rule, None).clicked() {
+                if crate::layout::id_button(ui, wid(("rule", i)), &label, i == st.rule, None).clicked() {
                     acts.push(Act::Select(i));
                 }
                 if n > 0 {
                     ui.colored_label(RED, format!("! {n}"));
                 }
                 let once = flag(r, mdoc::RULE_RUN_ONCE);
-                if chip(ui, wid(("once", i)), "run once", once, None).clicked() {
+                if crate::layout::id_button(ui, wid(("once", i)), "Run once", once, None).clicked() {
                     acts.push(Act::Flag(i, mdoc::RULE_RUN_ONCE, !once));
                 }
                 let active = flag(r, mdoc::RULE_IS_ACTIVE);
-                if chip(ui, wid(("active", i)), "active", active, None).clicked() {
+                if crate::layout::id_button(ui, wid(("active", i)), "Active", active, None).clicked() {
                     acts.push(Act::Flag(i, mdoc::RULE_IS_ACTIVE, !active));
                 }
-                if i > 0 && action(ui, wid(("up", i)), "up", refusal) {
+                if i > 0 && action(ui, wid(("up", i)), "Up", refusal) {
                     acts.push(Act::Move(i, i - 1));
                 }
-                if i + 1 < all.len() && action(ui, wid(("down", i)), "down", refusal) {
+                if i + 1 < all.len() && action(ui, wid(("down", i)), "Down", refusal) {
                     acts.push(Act::Move(i, i + 1));
                 }
-                if action(ui, wid(("dup", i)), "copy", refusal) {
+                if action(ui, wid(("dup", i)), "Duplicate", refusal) {
                     acts.push(Act::Duplicate(i));
                 }
-                if action(ui, wid(("del", i)), "delete", refusal) {
+                if action(ui, wid(("del", i)), "Delete", refusal) {
                     acts.push(Act::Delete(i));
                 }
             });
@@ -533,7 +518,7 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
             ui.weak("run in this order");
         }
         let open = st.menu.as_ref().is_some_and(|(c, _)| *c == is_condition);
-        if chip(ui, wid(("add-menu", is_condition)), &format!("+ Add {noun}"), open, None).clicked() {
+        if crate::layout::id_button(ui, wid(("add-menu", is_condition)), &format!("Add {noun}"), open, None).clicked() {
             // a skirmish script cannot use campaign-only Types: the menu starts without them (its checkbox brings them back)
             let script = st.cache.as_ref().is_some_and(|c| c.script);
             st.menu = if open { None } else { Some((is_condition, MenuState::new(if is_condition { Role::Condition } else { Role::Action }).without_campaign_only(script))) };
@@ -571,13 +556,13 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                 if !hits.is_empty() {
                     ui.colored_label(RED, format!("! {}", hits.len()));
                 }
-                if i > 0 && chip(ui, wid(("item-up", is_condition, i)), "up", false, None).clicked() {
+                if i > 0 && crate::layout::id_button(ui, wid(("item-up", is_condition, i)), "Up", false, None).clicked() {
                     acts.push(Act::MoveItem(is_condition, i, i - 1));
                 }
-                if i + 1 < all.len() && chip(ui, wid(("item-down", is_condition, i)), "down", false, None).clicked() {
+                if i + 1 < all.len() && crate::layout::id_button(ui, wid(("item-down", is_condition, i)), "Down", false, None).clicked() {
                     acts.push(Act::MoveItem(is_condition, i, i + 1));
                 }
-                if chip(ui, wid(("item-del", is_condition, i)), "remove", false, None).clicked() {
+                if crate::layout::id_button(ui, wid(("item-del", is_condition, i)), "Delete", false, None).clicked() {
                     acts.push(Act::RemoveItem(is_condition, i));
                 }
             })
@@ -600,7 +585,7 @@ fn apply(st: &mut State, project: &mut Project, id: &str, rel: &str, acts: Vec<A
     let mut changed = false;
     for a in acts {
         let r: Result<(), String> = match a {
-            Act::Open(_) | Act::NewMission(_) | Act::Save => Ok(()),
+            Act::Open(_) | Act::NewMission(_) => Ok(()),
             Act::Select(i) => {
                 st.rule = i;
                 st.menu = None;

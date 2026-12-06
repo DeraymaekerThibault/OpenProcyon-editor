@@ -221,7 +221,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         actions.push(Action::Victory(on));
     }
     if on && !mdoc::tasks(&mission).iter().any(mdoc::task_required) {
-        ui.colored_label(egui::Color32::YELLOW, "No task is required, so the mission never ends this way.");
+        ui.colored_label(crate::theme::WARNING, "No task is required, so the mission never ends this way.");
     }
     for (key, label) in [(mdoc::KEY_VICTORY_MESSAGE, "Victory message"), (mdoc::KEY_DEFEAT_MESSAGE, "Defeat message")] {
         let current = mission.get(key).and_then(Value::as_str).unwrap_or("").to_string();
@@ -243,7 +243,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         }
     }
     if let Some(e) = ui.data(|d| d.get_temp::<String>(root.with("error"))) {
-        ui.colored_label(egui::Color32::LIGHT_RED, e);
+        ui.colored_label(crate::theme::DANGER, e);
     }
 }
 

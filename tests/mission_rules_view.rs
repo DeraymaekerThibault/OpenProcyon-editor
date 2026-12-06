@@ -300,7 +300,7 @@ fn save_writes_the_mission_files() {
     let mut r = Rig::new("save");
     r.open_mission();
     r.click(wid("add-rule"));
-    r.click(wid("save"));
+    r.project.save(); // the mod bar's Save
     let written: Value = serde_json::from_slice(&std::fs::read(r.root.join("maps/tst/mission.json")).unwrap()).unwrap();
     assert_eq!(mdoc::rules(&written).len(), 1);
     assert!(r.root.join("maps/tst/media.json").is_file() && r.root.join("maps/tst/map.json").is_file());

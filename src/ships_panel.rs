@@ -33,14 +33,14 @@ pub enum ShipStatus {
 }
 
 impl ShipStatus {
-    /// The word shown beside the ship.
+    /// The word shown beside the ship, in the layer words every list uses (retail, changed, added); "replaced" for a file that
+    /// replaces the retail ship whole rather than changing it.
     pub fn label(self) -> &'static str {
         match self {
             ShipStatus::Retail => "retail",
-            ShipStatus::Extends => "extends",
-            ShipStatus::Overrides => "overrides",
-            ShipStatus::Added => "added",
-            ShipStatus::New => "new",
+            ShipStatus::Extends => "changed",
+            ShipStatus::Overrides => "replaced",
+            ShipStatus::Added | ShipStatus::New => "added",
         }
     }
 }
@@ -295,7 +295,8 @@ pub struct State {
     filter: String,
     new_id: String,
     new_parent: String,
-    status: String,
+    /// The last action's message; the editor moves it to the window's status line.
+    pub status: String,
     compare_with: String,
     focus: Option<String>,
     schema: Option<Value>,
@@ -324,8 +325,8 @@ pub fn remaining_height(ui: &egui::Ui) -> f32 {
     (ui.clip_rect().bottom() - ui.cursor().top()).max(0.0)
 }
 
-/// Draws the Ships tab. Returns `true` when "Show in 3D" was pressed and succeeded (the caller switches to the 3D tab).
-pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, focus: &mut Focus, view: &mut ShipView, link: &mut Linked, import: Option<&Path>) -> bool {
+/// Draws the Ships tab's form view (the "3D view" switch above it is the caller's).
+pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, focus: &mut Focus, import: Option<&Path>) {
     ui.heading("Ships");
     if ship_id_of(&focus.rel).is_some() && st.take_focus(focus) {
         *focus = Focus::default();
@@ -337,7 +338,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     };
     let Some(root) = root else {
         ui.label("No imported assets found: import your own copy of the game with the engine first.");
-        return false;
+        return;
     };
     let mut listing = list_ship_ids(&root);
     if let Some(p) = &ps.project {
@@ -349,7 +350,6 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
     let list_width = 260.0f32.min(ui.available_width() * 0.4);
-    let mut go3d = false;
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             list_column(ui, st, ps, &listing, entry.as_ref(), &unsaved, height);
@@ -357,45 +357,50 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         ui.separator();
         let width = ui.available_width();
         ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            go3d = detail_column(ui, st, ps, &schema, &root, view, link, height);
+            detail_column(ui, st, ps, &schema, &root, height);
         });
     });
-    go3d
 }
 
-/// The left column of the tab: filter, the ship list, "New ship..." and the status line.
+/// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
 fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], height: f32) {
     if ps.project.is_none() {
-        ui.weak("No mod open: your first change asks which mod to save it in (the game's own files are never changed).");
+        ui.weak("No mod open: the game's own ships, read-only.");
     }
-    ui.horizontal(|ui| {
-        ui.label("Filter");
-        ui.text_edit_singleline(&mut st.filter);
-    });
-    let rows = ship_rows(listing, entry, unsaved, &st.filter);
-    egui::ScrollArea::vertical().id_salt("ship-list").max_height((height - 120.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
-        for r in &rows {
-            let text = format!("{}  [{}{}]", r.id, r.status.label(), if r.unsaved { ", unsaved" } else { "" });
-            if ui.selectable_label(st.selected.as_deref() == Some(r.id.as_str()), text).clicked() {
-                st.selected = Some(r.id.clone());
-                st.focus = None;
+    let rows = ship_rows(listing, entry, unsaved, "");
+    let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved }).collect();
+    let duplicate = ps.project.is_some().then_some("A new ship that extends this one (only what you change is saved)");
+    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 120.0).max(120.0), duplicate) {
+        Some(crate::entity_list::Act::Select(id)) => {
+            st.selected = Some(id);
+            st.focus = None;
+        }
+        Some(crate::entity_list::Act::Duplicate(from)) => {
+            if let Some(p) = &mut ps.project {
+                let taken: Vec<&str> = listing.iter().map(String::as_str).collect();
+                let id = crate::entity_list::copy_name(&from, "_", &taken);
+                match new_ship_extending(p, &id, &from) {
+                    Ok(()) => {
+                        st.selected = Some(id.clone());
+                        st.focus = None;
+                        st.status = format!("{id} extends {from}; nothing is written until you change something and save.");
+                    }
+                    Err(e) => st.status = e,
+                }
             }
         }
-    });
+        None => {}
+    }
     if ps.project.is_some() {
         new_ship_ui(ui, st, ps, listing);
     }
-    if !st.status.is_empty() {
-        ui.label(&st.status);
-    }
 }
 
-/// The right column: the selected ship's form in its own scroll area. Returns `true` when "Show in 3D" was pressed and succeeded.
-#[allow(clippy::too_many_arguments)]
-fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, schema: &Value, root: &Path, view: &mut ShipView, link: &mut Linked, height: f32) -> bool {
+/// The right column: the selected ship's form in its own scroll area.
+fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, schema: &Value, root: &Path, height: f32) {
     let Some(id) = st.selected.clone() else {
         ui.label("Select a ship.");
-        return false;
+        return;
     };
     let rel = ship_rel(&id);
     let scroll = |salt: &str| egui::ScrollArea::vertical().id_salt(salt.to_string()).max_height(height).auto_shrink([false, false]);
@@ -403,32 +408,29 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         match read_merged(root, &rel) {
             Ok(v) => {
                 let guns = gun_names(&read_merged(root, GUNS_REL).unwrap_or(Value::Null));
+                project_panel::read_only_bar(ui, ps, "the game's own ship");
                 scroll("ship-detail-retail").show(ui, |ui| {
                     ui.strong(&id);
-                    // no mod: the retail file is both the base and what is edited, so every field reads "inherited"
+                    // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(&v), findings: &[], focus: None, hidden: &[], choices: &choices };
-                    let edits = crate::form::show(ui, schema, &v, &ctx, egui::Id::new(("ship form retail", &id)));
-                    if !edits.is_empty() {
-                        crate::which_mod::propose(ps, crate::which_mod::Pending { rel: rel.clone(), label: format!("Edit {id}"), edits });
-                    }
+                    let ctx = crate::form::FormCtx { base: Some(&v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
+                    crate::form::show(ui, schema, &v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
             Err(e) => {
-                ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+                ui.colored_label(crate::theme::DANGER, e.to_string());
             }
         }
-        return false;
+        return;
     };
     let notes = project_panel::notes_for(&ps.findings, &rel);
     let i = match project.open_doc(&rel) {
         Ok(i) => i,
         Err(e) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
-            return false;
+            ui.colored_label(crate::theme::DANGER, e);
+            return;
         }
     };
-    let mut go3d = false;
     // the guns a mount can name: the mod's guns table as edited (the import's guns and the mod's own)
     let guns = project.open_doc(GUNS_REL).map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
     let ids: Vec<String> = list_ship_ids(&project.root).into_iter().chain(list_ship_ids(&project.dir)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
@@ -439,12 +441,9 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
         ui.label(doc_note(doc, &id));
-        if ui.button("Show in 3D").clicked() {
-            go3d = true;
-        }
         if doc.can_revert()
             && ui
-                .button(if doc.is_retail_layer() { "Revert file to retail" } else { "Revert file to its parent" })
+                .button(if doc.is_retail_layer() { "Revert to retail" } else { "Revert to parent" })
                 .on_hover_text("Take every change of the mod in this ship back (one undo step); saving deletes the mod's file when nothing is left")
                 .clicked()
         {
@@ -454,7 +453,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         let pointer = st.focus.take();
         let inherited = (!doc.base.is_null()).then_some(&doc.base);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &[], choices: &choices };
+        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &[], choices: &choices, read_only: false };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
     if !edits.is_empty()
@@ -465,13 +464,6 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if revert && let Err(e) = project.revert_file(&rel) {
         st.status = e;
     }
-    if go3d {
-        match show_in_3d(project, &id, view, link) {
-            Ok(()) => return true,
-            Err(e) => st.status = e,
-        }
-    }
-    false
 }
 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {
@@ -523,7 +515,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });
-            if ui.add_enabled(!st.new_parent.is_empty(), egui::Button::new("New ship from this one")).clicked()
+            if ui.add_enabled(!st.new_parent.is_empty(), egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
             {
                 let id = st.new_id.trim().to_string();

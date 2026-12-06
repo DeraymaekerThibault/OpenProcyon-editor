@@ -2,7 +2,7 @@
 //! It ships no game content and reads only what the player imported with the engine (docs/roadmap.md).
 
 use openprocyon_editor::ship_view::{self, ShipView};
-use openprocyon_editor::{maps_panel, missions_panel, playtest_panel, project_panel, ships_panel, startup, weapons_panel, which_mod};
+use openprocyon_editor::{maps_panel, missions_panel, playtest_panel, project_panel, ships_panel, startup, weapons_panel};
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext, egui};
@@ -69,7 +69,12 @@ fn main() {
         .init_resource::<weapons_panel::State>()
         // The egui context belongs to the 2D camera, whichever camera spawns first (the 3D ship view has its own, below it).
         .insert_resource(EguiGlobalSettings { auto_create_primary_context: false, ..default() })
-        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(Window { title: "OpenProcyon Editor".into(), ..default() }), ..default() }))
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window { title: "OpenProcyon Editor".into(), ..default() }),
+            // The close button asks first when there are unsaved edits (`quit_guard`).
+            close_when_requested: false,
+            ..default()
+        }))
         .add_plugins(EguiPlugin::default())
         .add_plugins(ship_view::scene::plugin)
         .add_plugins(openprocyon_editor::map::view3d::plugin) // T9
@@ -80,6 +85,7 @@ fn main() {
         .add_systems(Update, screenshot_and_exit)
         .add_systems(EguiPrimaryContextPass, panel)
         .add_systems(Update, project_panel::poll_system)
+        .add_systems(Update, (quit_guard, window_title))
         // After the 3D view's own Update systems: its edits go to the undo stack, undo and redo show in the view.
         .add_systems(PostUpdate, ships_panel::sync_system)
         .run();
@@ -100,6 +106,13 @@ fn apply_flags(
     mut maps: ResMut<maps_panel::State>,
 ) {
     let f = &flags.0;
+    // The recently opened mods (the Start screen). A screenshot run (CI, scripts) leaves the list alone.
+    if f.screenshot.is_none()
+        && let Some(file) = openprocyon_editor::recent::file()
+    {
+        project.recent = openprocyon_editor::recent::load(&file);
+        project.recent_file = Some(file);
+    }
     if let Some(dir) = &f.mod_dir {
         project.open(dir, assets.dir.clone().filter(|d| d.is_dir()), false);
         // the start-up mod is not "another mod": `--ship` below selects in it, and the tabs must not clear that
@@ -112,8 +125,8 @@ fn apply_flags(
             "3d" => Tab::Ship3d,
             "playtest" => Tab::Playtest,
             "missions" => Tab::Missions,
-            "map" | "map3d" => Tab::Map,
-            _ => Tab::Project,
+            "maps" | "map" | "map3d" => Tab::Maps,
+            _ => Tab::Mod,
         };
         maps.v3.on = t == "map3d";
     }
@@ -135,6 +148,27 @@ fn apply_flags(
     }
 }
 
+/// The close button: quits at once with nothing unsaved, else the Save / Quit without saving / Cancel question (drawn by `panel`)
+/// decides; `quit_now` set by either ends the app.
+fn quit_guard(mut requests: MessageReader<bevy::window::WindowCloseRequested>, mut project: ResMut<project_panel::State>, mut exit: MessageWriter<AppExit>) {
+    if requests.read().count() > 0 {
+        project.close_requested();
+    }
+    if project.quit_now {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// Keeps the window title on the open mod and its unsaved mark.
+fn window_title(project: Res<project_panel::State>, mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    let title = project_panel::window_title(&project);
+    for mut w in &mut windows {
+        if w.title != title {
+            w.title = title.clone();
+        }
+    }
+}
+
 /// `--screenshot <file> [--frame N]`: saves the window at frame N, then exits a few frames later (once the picture is written).
 fn screenshot_and_exit(flags: Res<Flags>, mut frame: Local<u32>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
     let Some(path) = flags.0.screenshot.clone() else { return };
@@ -146,29 +180,98 @@ fn screenshot_and_exit(flags: Res<Flags>, mut frame: Local<u32>, mut commands: C
     }
 }
 
-/// The central area's tabs. Each package adds its tab here and draws it from its own module.
+/// The central area's tabs, in the order of the modding workflow. The label is what the tab bar shows; `--tab` takes the same word
+/// in lower case (`startup::TABS`). Ctrl+1 … Ctrl+6 select them in this order. `Ship3d` is the Ships tab with its 3D view on (the
+/// "Form | 3D view" switch at its top; `--tab 3d`): it has no tab of its own.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     #[default]
-    Project,
+    Mod,
     Ships,
-    Weapons,
-    Missions,
-    Map,
     Ship3d,
+    Weapons,
+    Maps,
+    Missions,
     Playtest,
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 7] = [
-        (Tab::Project, "Mod"),
-        (Tab::Ships, "Ships"),
-        (Tab::Ship3d, "3D ship"),
-        (Tab::Weapons, "Weapons"),
-        (Tab::Map, "Maps"),
-        (Tab::Missions, "Missions"),
-        (Tab::Playtest, "Play-test & export"),
-    ];
+    const ALL: [(Tab, &'static str); 6] =
+        [(Tab::Mod, "Mod"), (Tab::Ships, "Ships"), (Tab::Weapons, "Weapons"), (Tab::Maps, "Maps"), (Tab::Missions, "Missions"), (Tab::Playtest, "Play-test")];
+
+    /// The tab that edits the files of `d`.
+    fn of(d: &project_panel::Destination) -> Tab {
+        use project_panel::Destination;
+        match d {
+            Destination::ModJson => Tab::Mod,
+            Destination::Ships => Tab::Ships,
+            Destination::Weapons => Tab::Weapons,
+            Destination::Map(_) => Tab::Maps,
+            Destination::Mission(_) => Tab::Missions,
+        }
+    }
+}
+
+/// Ctrl+1 … Ctrl+6: the tab at that place in the tab bar.
+fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
+    use egui::Key;
+    const KEYS: [Key; 6] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
+    ctx.input_mut(|i| KEYS.iter().position(|k| i.consume_key(egui::Modifiers::COMMAND, *k))).map(|n| Tab::ALL[n].0)
+}
+
+/// The Start screen's setup checks: the imported assets and the game binary (for play-testing).
+fn setup_checks(assets: &Assets, playtest: &mut playtest_panel::State) -> Vec<project_panel::SetupCheck> {
+    use project_panel::SetupCheck;
+    let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
+    let import = match &assets.status {
+        Imported::Ready => SetupCheck { ok: true, text: format!("Imported assets: {dir}"), link: None },
+        Imported::Outdated { version, .. } => SetupCheck {
+            ok: false,
+            text: format!(
+                "The imported assets in {dir} were made by engine version {}; this editor links {ENGINE_VERSION}. Import again with the matching engine.",
+                version.as_deref().unwrap_or("unknown")
+            ),
+            link: Some(IMPORT_HELP),
+        },
+        Imported::Missing => SetupCheck {
+            ok: false,
+            text: format!("No imported assets in {dir}. Import your own copy of the game with the engine (or set PROCYON_ASSETS)."),
+            link: Some(IMPORT_HELP),
+        },
+    };
+    let game = match playtest_panel::game_version(playtest) {
+        Ok(v) if v == ENGINE_VERSION => SetupCheck { ok: true, text: format!("Game {v}: play-testing works"), link: None },
+        Ok(v) => SetupCheck { ok: false, text: format!("The game binary is version {v}; this editor links {ENGINE_VERSION}. Files may not mean the same."), link: None },
+        Err(e) => SetupCheck { ok: false, text: e, link: None },
+    };
+    vec![import, game]
+}
+
+/// The Mod tab's first lines: where the imported assets are and whether they can be used.
+fn import_status(ui: &mut egui::Ui, assets: &Assets) {
+    let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
+    match &assets.status {
+        Imported::Ready => {
+            ui.weak(format!("Imported assets: {dir}"));
+        }
+        Imported::Outdated { version, .. } => {
+            ui.colored_label(
+                openprocyon_editor::theme::WARNING,
+                format!(
+                    "⚑ The imported assets in {dir} were made by engine version {}; this editor links {ENGINE_VERSION}. Import again with the matching engine.",
+                    version.as_deref().unwrap_or("unknown")
+                ),
+            );
+        }
+        Imported::Missing => {
+            ui.colored_label(
+                openprocyon_editor::theme::WARNING,
+                format!("⚑ No imported assets in {dir}. Import your own copy of the game with the engine first (or set PROCYON_ASSETS):"),
+            );
+            ui.hyperlink(IMPORT_HELP);
+        }
+    }
+    ui.add_space(4.0);
 }
 
 #[allow(clippy::too_many_arguments)] // a Bevy system takes one parameter per resource it draws
@@ -185,38 +288,76 @@ fn panel(
     mut weapons: ResMut<weapons_panel::State>,
     mut playtest: ResMut<playtest_panel::State>,
     mut seen_opened: Local<u64>,
+    mut themed: Local<bool>,
 ) -> Result {
+    if !std::mem::replace(&mut *themed, true) {
+        openprocyon_editor::theme::apply(contexts.ctx_mut()?);
+    }
     project_panel::shortcuts(contexts.ctx_mut()?, &mut project);
+    if let Some(t) = tab_shortcut(contexts.ctx_mut()?)
+        && !(t == Tab::Ships && *tab == Tab::Ship3d)
+    {
+        *tab = t;
+    }
     project_panel::forget_selection(&mut seen_opened, &project, &mut ships, &mut weapons, &mut ship, &mut link);
     let ctx = contexts.ctx_mut()?;
+    project_panel::quit_dialog(ctx, &mut project);
     let mut root = egui::Ui::new(ctx.clone(), "root".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
-    egui::Panel::left("side").resizable(true).default_size(300.0).size_range(260.0..=420.0).show(&mut root, |ui| {
-        ui.heading("OpenProcyon Editor");
-        ui.separator();
-        let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
-        ui.label(format!("Imported assets: {dir}"));
-        match &assets.status {
-            Imported::Ready => ui.label("Ready."),
-            Imported::Outdated { version, .. } => ui.label(format!(
-                "Imported by engine version {}, this editor links {ENGINE_VERSION}. Import again with the matching engine.",
-                version.as_deref().unwrap_or("unknown")
-            )),
-            Imported::Missing => {
-                ui.label("No imported assets found. Import your own copy of the game with the engine first (or set PROCYON_ASSETS):");
-                ui.hyperlink(IMPORT_HELP)
-            }
-        };
-        project_panel::side(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
+    let import = assets.dir.as_deref().filter(|d| d.is_dir());
+    // Every play-test runs the Play-test tab's way: a tab that asks for one (Maps, Missions) is sent there.
+    if let Some(r) = playtest_panel::take_request(ctx) {
+        match playtest_panel::play_from(&mut playtest, r, project.unsaved()) {
+            Ok(()) => *tab = Tab::Playtest,
+            Err(e) => project.set_status(e),
+        }
+    }
+    // Play, Check and Export ask for a save first (on the frame before); the action starts once it is done.
+    if std::mem::take(&mut playtest.save_requested) {
+        project.save();
+    }
+    playtest_panel::run_pending(&mut playtest, project.project.as_ref().map(|p| p.dir.as_path()));
+    // Panels in order: the first takes its edge of the window, full width.
+    egui::Panel::top("modbar").show(&mut root, |ui| {
+        if project_panel::mod_bar(ui, &mut project, import).show_mod_tab {
+            *tab = Tab::Mod;
+        }
     });
-    egui::Panel::bottom("problems").resizable(true).show(&mut root, |ui| {
-        project_panel::problems_panel(ui, &mut project, &mut focus);
-    });
-    // A click in the problems list names a file: show the tab that edits it (the tab then selects the ship or entry and the field).
+    egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &mut project));
+    if !project.problems_hidden && project.project.is_some() {
+        egui::Panel::bottom("problems").resizable(true).default_size(160.0).size_range(60.0..=600.0).show(&mut root, |ui| {
+            project_panel::problems_panel(ui, &mut project, &mut focus);
+        });
+    }
+    project_panel::new_mod_window(ctx, &mut project, import);
+    // A click in the problems list names a file: show the tab that edits it. Ships and Weapons select the entry and the field
+    // themselves (they take `focus`); the others are opened here.
     if !focus.rel.is_empty() {
-        if ships_panel::ship_id_of(&focus.rel).is_some() {
-            *tab = Tab::Ships;
-        } else if weapons_panel::Table::of_file(&focus.rel).is_some() {
-            *tab = Tab::Weapons;
+        use project_panel::Destination;
+        match project_panel::destination(&focus.rel) {
+            Some(Destination::Ships) => *tab = Tab::Ships,
+            Some(Destination::Weapons) => *tab = Tab::Weapons,
+            Some(Destination::ModJson) => {
+                *tab = Tab::Mod;
+                project.mod_focus = Some(openprocyon_editor::edit::dotted_to_pointer(&focus.path));
+                *focus = Default::default();
+            }
+            Some(Destination::Map(id)) => {
+                *tab = Tab::Maps;
+                if let Some(p) = &mut project.project {
+                    map.show_map(p, &id);
+                }
+                *focus = Default::default();
+            }
+            Some(Destination::Mission(id)) => {
+                // Asks for the Missions tab itself (`take_tab_request` below).
+                if let Some(p) = &mut project.project
+                    && let Err(e) = openprocyon_editor::mission::rules_view::open_from_elsewhere(ctx, p, &id)
+                {
+                    project.set_status(e);
+                }
+                *focus = Default::default();
+            }
+            None => *focus = Default::default(),
         }
     }
     // The Maps tab's "Edit in the Missions tab" (a skirmish script) asked for the Missions tab.
@@ -225,11 +366,37 @@ fn panel(
     }
     egui::Panel::top("tabs").show(&mut root, |ui| {
         ui.horizontal(|ui| {
-            for (t, label) in Tab::ALL {
-                ui.selectable_value(&mut *tab, t, label);
+            let unsaved: Vec<Tab> = project_panel::unsaved_places(&project).iter().map(Tab::of).collect();
+            for (n, (t, label)) in Tab::ALL.into_iter().enumerate() {
+                let text = if unsaved.contains(&t) { format!("{label} {}", openprocyon_editor::theme::UNSAVED_MARK) } else { label.to_string() };
+                let hover = if unsaved.contains(&t) { format!("Ctrl+{}. Has unsaved changes.", n + 1) } else { format!("Ctrl+{}", n + 1) };
+                // The Ships tab is selected in its 3D view too, and clicking it there keeps the view.
+                let selected = *tab == t || (t == Tab::Ships && *tab == Tab::Ship3d);
+                if ui.selectable_label(selected, text).on_hover_text(hover).clicked() && !selected {
+                    *tab = t;
+                }
             }
         });
     });
+    if matches!(*tab, Tab::Ships | Tab::Ship3d) {
+        egui::Panel::top("ships_view").show(&mut root, |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(*tab == Tab::Ships, "Form").on_hover_text("Every field of the selected ship").clicked() {
+                    *tab = Tab::Ships;
+                }
+                let hover = "The selected ship in 3D: place and move its guns, engines, wakes and flags with the mouse";
+                if ui.selectable_label(*tab == Tab::Ship3d, "3D view").on_hover_text(hover).clicked() && *tab != Tab::Ship3d {
+                    *tab = Tab::Ship3d;
+                    // The selected ship, unless the view shows it already (the camera stays where it was).
+                    if let Some(id) = ships.selected.clone()
+                        && link.rel.as_deref() != Some(ships_panel::ship_rel(&id).as_str())
+                    {
+                        ship.load_id = Some(id);
+                    }
+                }
+            });
+        });
+    }
     if *tab == Tab::Ship3d {
         egui::Panel::right("ship3d_controls").resizable(true).show(&mut root, |ui| ship_view::panel::controls(ui, &mut ship));
         if let Some(id) = ship.load_id.take()
@@ -242,7 +409,7 @@ fn panel(
         return Ok(());
     }
     ship_view::panel::hidden(&mut ship);
-    if *tab == Tab::Map {
+    if *tab == Tab::Maps {
         // No scroll area: the plan fills the space left under its toolbars.
         // T9: with the 3D map view on, the 3D camera draws underneath this panel, so it is transparent; the toolbar rows above the
         // canvas get their background here (the strip above the canvas of the last frame).
@@ -254,17 +421,27 @@ fn panel(
             central = central.frame(egui::Frame::central_panel(&ctx.global_style()).fill(egui::Color32::TRANSPARENT));
         }
         central.show(&mut root, |ui| maps_panel::tab(ui, &mut map, &mut project));
-        which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
         return Ok(());
     }
-    let mut go3d = false;
     egui::CentralPanel::default().show(&mut root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
-            Tab::Project => project_panel::tab(ui, &mut project),
-            Tab::Ships => go3d = ships_panel::tab(ui, &mut ships, &mut project, &mut focus, &mut ship, &mut link, assets.dir.as_deref().filter(|d| d.is_dir())),
+            Tab::Mod if project.project.is_none() => {
+                let checks = setup_checks(&assets, &mut playtest);
+                project_panel::start_screen(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()), &checks);
+            }
+            Tab::Mod => {
+                import_status(ui, &assets);
+                project_panel::tab(ui, &mut project);
+                if let Some(dir) = project.project.as_ref().map(|p| p.dir.clone()) {
+                    ui.separator();
+                    let unsaved = project.unsaved();
+                    playtest_panel::export_section(ui, &mut playtest, &dir, unsaved);
+                }
+            }
+            Tab::Ships => ships_panel::tab(ui, &mut ships, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Weapons => weapons_panel::tab(ui, &mut weapons, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Missions => missions_panel::tab(ui, &mut project),
-            Tab::Map => {}
+            Tab::Maps => {}
             Tab::Ship3d => {}
             Tab::Playtest => {
                 // The mod's maps and ships too, when a mod is open (its overlay holds the import plus the mod).
@@ -273,16 +450,16 @@ fn panel(
                 let ships = playtest_panel::ship_ids_with_mod(root.as_deref(), project.project.as_ref().map(|p| p.dir.as_path()));
                 let unsaved = project.project.as_ref().map_or(0, |p| p.dirty_rels().len());
                 playtest_panel::show(ui, &mut playtest, project.project.as_ref().map(|p| p.dir.as_path()), unsaved, &maps, &ships);
-                if std::mem::take(&mut playtest.save_requested) {
-                    project.save();
-                }
             }
         });
     });
-    which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
-    if go3d {
-        *tab = Tab::Ship3d;
+    // One status line: the Ships and Weapons tabs' messages go to it.
+    for status in [&mut ships.status, &mut weapons.status] {
+        if !status.is_empty() {
+            project.set_status(std::mem::take(status));
+        }
     }
+
     Ok(())
 }
 

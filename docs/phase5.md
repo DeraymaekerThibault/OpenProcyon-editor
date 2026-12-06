@@ -160,7 +160,7 @@ stay editable; nothing remembers the template afterwards. First the three blocks
 until done, next; cutscene: `NIS Start`, teleports and waits, `NIS End`; failsafe: `OP Any Of` and `OP Not` conditions switching
 rules with `OP Set Rule Active`), then "reach a point", "ambush on arrival" (this is `gate-ambush`'s rule 2), "escort to a gate",
 "sink a group to win". Each template has a test: expand into an empty mission, `check_mission` gives no errors.
-Decided (requirement 10): the templates are the engine's, `content/templates/*.json`, with `authoring::templates()` / `expand_template()` / `template_schema()`, so authoring scripts use the same ones (OpenProcyon#639, merged and in the pin `e344068`; format in its `docs/modding.md` "Mission templates"). The editor lists them (`mission/templates.rs`), draws the parameter form with the schema form's pickers (group, volume, point, point set, speech line, rule, number, text) from the "+ From template" chip next to "+ New rule", and writes the expansion as one `do_group` step (rules, tasks, and `victory` where the mission has none). The editor holds no template text.
+Decided (requirement 10): the templates are the engine's, `content/templates/*.json`, with `authoring::templates()` / `expand_template()` / `template_schema()`, so authoring scripts use the same ones (OpenProcyon#639, merged and in the pin `e344068`; format in its `docs/modding.md` "Mission templates"). The editor lists them (`mission/templates.rs`), draws the parameter form with the schema form's pickers (group, volume, point, point set, speech line, rule, number, text) from the "New rule from template" button next to "New rule", and writes the expansion as one `do_group` step (rules, tasks, and `victory` where the mission has none). The editor holds no template text.
 
 ### P9. Campaign order (S)
 
@@ -183,7 +183,7 @@ reference walk of P3; the author can untick them); "start here" on the plan sets
 of an unattended autoplay run (`PROCYON_AUTOPLAY=<seconds>` with `--script mission`, `smoke/mod.rs:259-295`: `autoplay end
 outcome=.. never_fired=[..]`) and in the console's `rules` command. Since requirement 5 (done, OpenProcyon#638) the editor passes `--rule-report <temp file>` to the game and reads
 the file after the game exits (`authoring::RuleReport`): outcome, play time, and per rule fired / runs / first and last run / active,
-never-fired rules highlighted, in the "Play-test report" section of the Missions tab and under the Play-test tab's buttons. No file
+never-fired rules highlighted, under the Play-test tab's buttons (the Missions tab's "Play-test this mission" plays it there: UI wave 3, one play-test path). No file
 (the game was closed before a battle with mission rules ended, or crashed) is said so; the log parser it replaced is removed.
 Engine needs: 5.
 
@@ -367,7 +367,7 @@ and `mod.json` of `docs/missions.md` section 1, already in this repository as `t
       Objective Point` `The Gate`, `OP Set Counter` `raiders sunk` 0). `Arrive at the gate` (when `Enter Volume` `Hero` in `Gate Area`;
       do `NIS Start`, `NIS Focus camera on Group/Unit` `RaiderShips`, `OP Wait` 4, `NIS End`, `Set Objective Task Active State` `Clear the
       gate` TRUE, `GroupA to attack GroupB` `RaiderShips` attacks `Hero`, `OP Set Rule Active` `Count raiders sunk` TRUE); the template
-      menu ("+ From template", "Ambush on arrival") writes this rule and `Count raiders sunk` and the task `Clear the gate`: fill in `Hero`, `Gate Area`, `RaiderShips` (then leave the task `Clear the gate` out of step 8: the template adds it); or build it from the add menu. `Count raiders sunk`, Run Once off, Is Active off (when
+      menu ("New rule from template", "Ambush on arrival") writes this rule and `Count raiders sunk` and the task `Clear the gate`: fill in `Hero`, `Gate Area`, `RaiderShips` (then leave the task `Clear the gate` out of step 8: the template adds it); or build it from the add menu. `Count raiders sunk`, Run Once off, Is Active off (when
       `Player Killed A Object` `Hero`, `Ship`; do `OP Add To Counter` `raiders sunk` 1).
    10. Watch the plan while you click through the rules: the selected rule's volume, point and ships are ringed or outlined in gold;
       click `Gate Area` on the plan: the list shows rules 2 only plus the task `Reach the gate` (chip "uses volume 'Gate Area'", the `x`

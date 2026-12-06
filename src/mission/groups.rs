@@ -265,7 +265,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project, id: &str, error: &mut Opti
     let unique = unique_group_name(m);
     let mut ops: Vec<Op> = vec![];
     if !dup.is_empty() {
-        ui.colored_label(egui::Color32::from_rgb(220, 150, 60), format!("Ids used more than once (a group would address all of them): {dup:?}"));
+        ui.colored_label(crate::theme::WARNING, format!("Ids used more than once (a group would address all of them): {dup:?}"));
     }
     for (index, (name, ids)) in members.iter().enumerate() {
         egui::CollapsingHeader::new(format!("{name} ({})", ids.len())).id_salt(header_salt(index)).show(ui, |ui| {

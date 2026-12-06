@@ -181,7 +181,8 @@ pub struct State {
     pub selected: Option<String>,
     filter: String,
     new_names: [String; 2],
-    status: String,
+    /// The last action's message; the editor moves it to the window's status line.
+    pub status: String,
     focus: Option<String>,
     schemas: Option<[Value; 2]>,
 }
@@ -235,7 +236,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     let i = match project.open_doc(rel) {
         Ok(i) => i,
         Err(e) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(crate::theme::DANGER, e);
             return;
         }
     };
@@ -249,7 +250,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     if !project.docs[i].base.is_null() {
         // above the list, always drawn: it does not move when an entry is reverted
         if ui
-            .add_enabled(project.docs[i].can_revert(), egui::Button::new("Revert file to retail"))
+            .add_enabled(project.docs[i].can_revert(), egui::Button::new(format!("Revert all {}s to retail", table.word())))
             .on_hover_text("Take every change of the mod in this table back (one undo step); saving deletes the file when nothing is left")
             .clicked()
         {
@@ -265,20 +266,29 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Filter");
-                ui.text_edit_singleline(&mut st.filter);
-            });
-            let rows = entry_rows(&project.docs[i], &st.filter);
-            egui::ScrollArea::vertical().id_salt("weapon-list").max_height((height - 200.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
-                for r in &rows {
-                    let mark = r.tag();
-                    if ui.selectable_label(st.selected.as_deref() == Some(r.name.as_str()), format!("{}  {mark}", r.name)).clicked() {
-                        st.selected = Some(r.name.clone());
-                        st.focus = None;
+            let rows = entry_rows(&project.docs[i], "");
+            let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false }).collect();
+            let hover = "A copy of this entry under a new name (a retail entry's copy carries the game's data: change what you need)";
+            match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), Some(hover)) {
+                Some(crate::entity_list::Act::Select(name)) => {
+                    st.selected = Some(name);
+                    st.focus = None;
+                }
+                Some(crate::entity_list::Act::Duplicate(from)) => {
+                    let taken: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+                    let name = crate::entity_list::copy_name(&from, " ", &taken);
+                    match duplicate_edits(&project.docs[i].edited, &from, &name) {
+                        Ok(e) => {
+                            edits = e;
+                            label = format!("Duplicate {from} as {name}");
+                            st.status = duplicate_warning(&project.docs[i], &from).unwrap_or_default();
+                            st.selected = Some(name);
+                        }
+                        Err(e) => st.status = e,
                     }
                 }
-            });
+                None => {}
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("New {}", table.word()));
                 ui.text_edit_singleline(st.new_name());
@@ -292,7 +302,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Err(e) => st.status = e,
                     }
                 }
-                if ui.add_enabled(st.selected.is_some(), egui::Button::new("Duplicate selected under this name")).clicked()
+                if ui.add_enabled(st.selected.is_some(), egui::Button::new("Duplicate selected")).clicked()
                     && let Some(from) = st.selected.clone()
                 {
                     match duplicate_edits(&project.docs[i].edited, &from, &st.new_names[table as usize]) {
@@ -311,9 +321,6 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 "A new {} from scratch needs every field the game requires before it loads (the Problems list at the bottom names any required fields that are still missing).",
                 table.word()
             ));
-            if !st.status.is_empty() {
-                ui.label(&st.status);
-            }
         });
         ui.separator();
         let width = ui.available_width();
@@ -354,7 +361,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     let pointer = st.focus.take();
                     let inherited = doc.base.get(&name);
                     let hidden = hidden_fields(table, entry);
-                    let ctx = crate::form::FormCtx { base: inherited, findings: &entry_notes(&notes, &name), focus: pointer.as_deref(), hidden: &hidden, choices: &[] };
+                    let ctx =
+                        crate::form::FormCtx { base: inherited, findings: &entry_notes(&notes, &name), focus: pointer.as_deref(), hidden: &hidden, choices: &[], read_only: false };
                     let schema = &schemas[table as usize];
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
                     if !shown.is_empty() {
@@ -384,13 +392,13 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     }
 }
 
-/// The tab with no mod open: the import's table, editable; the first edit asks "which mod?" (see [`crate::which_mod`]).
+/// The tab with no mod open: the import's table, read-only (a change needs a mod to be saved in).
 fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, import: Option<&std::path::Path>, schemas: &[Value; 2]) {
     let Some(import) = import else {
         ui.label("No imported assets found: import your own copy of the game with the engine first.");
         return;
     };
-    ui.label("No mod open: your first change asks which mod to save it in (the game's own files are never changed).");
+    project_panel::read_only_bar(ui, ps, "the game's own guns and bullets");
     ui.horizontal(|ui| {
         ui.selectable_value(&mut st.table, Table::Guns, "Guns");
         ui.selectable_value(&mut st.table, Table::Bullets, "Bullets");
@@ -401,25 +409,19 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
         ui.label(format!("{rel} is not in the import."));
         return;
     };
-    let mut shown = vec![];
     let height = (crate::ships_panel::remaining_height(ui) - 8.0).max(300.0);
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Filter");
-                ui.text_edit_singleline(&mut st.filter);
-            });
-            let filter = st.filter.trim().to_lowercase();
-            egui::ScrollArea::vertical().id_salt("weapon-list-retail").max_height((height - 40.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
-                for k in doc.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| !k.starts_with('$') && (filter.is_empty() || k.to_lowercase().contains(&filter))) {
-                    // every entry of the import is retail
-                    if ui.selectable_label(st.selected.as_deref() == Some(k.as_str()), format!("{k}  [retail]")).clicked() {
-                        st.selected = Some(k.clone());
-                        st.focus = None;
-                    }
-                }
-            });
+            let names: Vec<&str> = doc.as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str).filter(|k| !k.starts_with('$')).collect();
+            // every entry of the import is retail
+            let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "retail", unsaved: false }).collect();
+            if let Some(crate::entity_list::Act::Select(name)) =
+                crate::entity_list::show(ui, "weapon-list-retail", &list, &mut st.filter, st.selected.as_deref(), (height - 40.0).max(120.0), None)
+            {
+                st.selected = Some(name);
+                st.focus = None;
+            }
         });
         ui.separator();
         let width = ui.available_width();
@@ -431,17 +433,12 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
             egui::ScrollArea::vertical().id_salt("weapon-detail-retail").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 ui.strong(&name);
                 let pointer = st.focus.take();
-                // no mod: the retail entry is both the base and what is edited, so every field reads "inherited"
-                let ctx = crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[] };
-                shown = crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
+                // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"
+                let ctx = crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[], read_only: true };
+                crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
             });
         });
     });
-    if !shown.is_empty()
-        && let Some(name) = st.selected.clone()
-    {
-        crate::which_mod::propose(ps, crate::which_mod::Pending { rel: rel.to_string(), label: format!("Edit {name}"), edits: prefix_edits(&name, shown) });
-    }
 }
 
 /// The tab's edits applied through the project, for tests and scripts: `edits` relative to entry `name` of `table`.

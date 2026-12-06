@@ -317,7 +317,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         });
     }
     if let Some(e) = ui.data(|d| d.get_temp::<String>(root.with("error"))) {
-        ui.colored_label(egui::Color32::LIGHT_RED, e);
+        ui.colored_label(crate::theme::DANGER, e);
     }
 }
 

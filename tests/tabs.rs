@@ -60,31 +60,30 @@ fn y_of(rig: &Rig<Tab>, text: &str) -> f32 {
     rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.min.y
 }
 
-// ---- step 4: the Skirmish section scrolls inside its own area ----
+// ---- step 4 (UI wave 3): the map's sections are in a side column that scrolls; nothing in it moves the canvas toolbar ----
 
 #[test]
-fn the_skirmish_section_scrolls_inside_its_own_area_and_pushes_nothing_below_it() {
+fn the_side_column_scrolls_on_its_own_and_never_moves_the_canvas_toolbar() {
     const H: f32 = 800.0;
     let (mut rig, root) = maps_tab("scroll", H);
     show_map(&mut rig, "red");
     let closed = y_of(&rig, "Duplicate");
-    rig.click_text("Skirmish"); // opens the section
-    // a script with many rules: the section would be thousands of points tall
-    let add = |rig: &mut Rig<Tab>, n: usize| {
-        let p = rig.state_mut().ps.project.as_mut().unwrap();
-        for _ in 0..n {
-            sk::add_rule(p, "red").unwrap();
-        }
-        rig.settle();
-    };
-    sk::set_script_decides(rig.state_mut().ps.project.as_mut().unwrap(), "red", true).unwrap();
-    add(&mut rig, 30);
-    let thirty = y_of(&rig, "Duplicate");
-    add(&mut rig, 90);
-    let more = y_of(&rig, "Duplicate");
-    assert_eq!(thirty, more, "the section stopped growing: it scrolls inside its own area");
-    assert!(more - closed <= H * 0.5 + 100.0, "the section takes at most half the window: the plan toolbar went from {closed} to {more}");
-    assert!(more < H, "the plan toolbar is still in the window");
+    let toolbar_x = rig.texts().iter().find(|d| d.text == "Duplicate").unwrap().rect.min.x;
+    let settings_x = rig.texts().iter().find(|d| d.text == "Map settings").unwrap().rect.min.x;
+    assert!(settings_x > toolbar_x, "the sections are in a column to the right of the canvas toolbar");
+    rig.click_text("Players and teams"); // the last section first: opening the others pushes it down the column
+    rig.click_text("Skirmish");
+    rig.click_text("Map settings");
+    let p = rig.state_mut().ps.project.as_mut().unwrap();
+    sk::set_script_decides(p, "red", true).unwrap();
+    for _ in 0..60 {
+        sk::add_rule(p, "red").unwrap();
+    }
+    rig.settle();
+    assert_eq!(y_of(&rig, "Duplicate"), closed, "the canvas toolbar stays where it was");
+    let settings_now = rig.texts().iter().find(|d| d.text == "Map settings").map(|d| d.rect.min.x);
+    assert_eq!(settings_now, Some(settings_x), "the column keeps its width when sections open");
+    assert!(closed < 200.0, "the canvas toolbar is near the top: {closed}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -286,7 +285,7 @@ fn the_skirmish_sections_button_opens_the_script_in_the_missions_tab_without_the
     rig.settle();
     let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
     let has = |needle: &str| texts.iter().any(|t| t.contains(needle));
-    assert!(has("(skirmish script)"), "the picker says it is a script: {texts:?}");
+    assert!(has("skirmish script]"), "the picker says it is a script: {texts:?}");
     assert!(has("A skirmish script: its players, teams and ships are the map's"));
     for gone in ["The human's start", "Add player", "Add ship"] {
         assert!(!has(gone), "{gone:?} is a mission's, not a script's");

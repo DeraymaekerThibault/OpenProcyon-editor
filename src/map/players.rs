@@ -395,7 +395,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
         }
     });
     if let Some(why) = &refusals.players {
-        ui.colored_label(Color32::LIGHT_RED, format!("Players cannot be added or deleted here: {why}"));
+        ui.colored_label(crate::theme::DANGER, format!("Players cannot be added or deleted here: {why}"));
     }
     egui::ScrollArea::vertical().id_salt("players-list").max_height(110.0).show(ui, |ui| {
         for (i, p) in players.iter().enumerate() {
@@ -495,7 +495,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
             if ui.checkbox(&mut lock, "Lock").on_hover_text("The game file's \"Race Lock\" (PROVISIONAL: the engine does not read it)").changed() {
                 action = Some(Action::SetTeamLock(t, lock));
             }
-            if ui.add_enabled(refusals.teams.is_none(), egui::Button::new("x")).on_hover_text("Delete this team; its players go to no team").clicked() {
+            if ui.add_enabled(refusals.teams.is_none(), egui::Button::new("Delete")).on_hover_text("Delete this team; its players go to no team").clicked() {
                 action = Some(Action::DeleteTeam(t));
             }
         });
@@ -504,7 +504,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
         action = Some(Action::AddTeam);
     }
     if let Some(why) = &refusals.teams {
-        ui.colored_label(Color32::LIGHT_RED, format!("Teams cannot be added or deleted here: {why}"));
+        ui.colored_label(crate::theme::DANGER, format!("Teams cannot be added or deleted here: {why}"));
     }
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut st.show_formation, "Formation preview");
@@ -513,7 +513,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
         ui.label("(PROVISIONAL: which ships a slot gets is the lobby's)");
     });
     if let Some(e) = &st.error {
-        ui.colored_label(Color32::LIGHT_RED, e);
+        ui.colored_label(crate::theme::DANGER, e);
     } else if !st.info.is_empty() {
         ui.label(&st.info);
     }
