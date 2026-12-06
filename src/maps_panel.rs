@@ -54,6 +54,8 @@ pub struct State {
     rect: Rect,
     /// [`project_panel::State::opened`] last seen: another mod folder resets the tab.
     seen_opened: u64,
+    /// The mod's number of unsaved documents last frame: a drop is a save, which can change the list of maps.
+    seen_dirty: usize,
     // T7 players, teams, starts
     players: players::Panel,
     // end T7
@@ -73,6 +75,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             map: None,
+            seen_dirty: 0,
             maps: vec![],
             maps_stale: true,
             view: PlanView::default(),
@@ -170,24 +173,26 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State) {
         ui.label("Open or make a mod with the \"Mod:\" menu at the top left to edit its maps.");
         return;
     };
-    if body(ui, st, project) {
-        ps.save();
-        st.maps_stale = true;
-        st.cat = None;
-    }
+    body(ui, st, project);
 }
 
-/// Everything below the "no mod" check. Returns whether Save was asked for (the project panel's state does the saving).
-fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
+/// Everything below the "no mod" check. Save, Undo and Redo are the mod bar's.
+fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     if st.maps_stale {
         st.maps = maps::list_maps(project);
         st.maps_stale = false;
     }
-    let mut save = false;
     let mut act = None;
+    // A save (the mod bar's) can change the list of maps: read it again when the unsaved count drops.
+    let dirty = project.dirty_rels().len();
+    if dirty < st.seen_dirty {
+        st.maps_stale = true;
+        st.cat = None;
+    }
+    st.seen_dirty = dirty;
+    // Toolbar, first row: which map (pick or make one), then how the canvas shows it.
     ui.horizontal_wrapped(|ui| {
         picker(ui, st, project);
-        ui.separator();
         let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).hint_text("new map id").desired_width(110.0));
         let enter = crate::layout::entered(ui, &r) && !st.new_id.trim().is_empty();
         if ui.add_enabled(!st.new_id.trim().is_empty(), egui::Button::new("New map")).clicked() || enter {
@@ -201,45 +206,53 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
                 Err(e) => st.error = Some(e),
             }
         }
-        ui.separator();
-        save = ui.add_enabled(!project.dirty_rels().is_empty(), egui::Button::new("Save")).on_hover_text("Ctrl+S: saves every changed file of the mod").clicked();
-        let (undo, redo) = (project.undo_label().map(str::to_string), project.redo_label().map(str::to_string));
-        if ui.add_enabled(undo.is_some(), egui::Button::new("Undo")).on_hover_text(undo.unwrap_or_default()).clicked() {
-            project.undo();
-        }
-        if ui.add_enabled(redo.is_some(), egui::Button::new("Redo")).on_hover_text(redo.unwrap_or_default()).clicked() {
-            project.redo();
+        if st.map.is_some() {
+            ui.separator();
+            ui.selectable_value(&mut st.v3.on, false, "2D plan");
+            ui.selectable_value(&mut st.v3.on, true, "3D view");
+            ui.separator();
+            snap_row(ui, &mut st.view.snap);
+            if !st.v3.on && ui.button("Fit").on_hover_text("Show the whole world square").clicked() {
+                st.fit = true;
+            }
         }
     });
     let Some(id) = st.map.clone() else {
         ui.label("Pick a map above, or make a new one.");
         message(ui, st);
-        return save;
+        return;
     };
-    // T6 hook: the map's settings, folded away until asked for.
-    {
-        let skies = st.catalogue(project, false).skies.clone();
-        egui::CollapsingHeader::new("Map settings").id_salt(("map-settings", &id)).show(ui, |ui| settings::show(ui, &mut st.settings, project, &id, &skies));
-    }
-    // end T6 hook
-    // T10 begin: the skirmish section (lobby listing, end rules, script and media forms, play in the lobby); it edits project documents,
-    // so it is drawn before the map is read for this frame
-    egui::CollapsingHeader::new("Skirmish").id_salt(("skirmish", &id)).show(ui, |ui| {
-        // Scrolls inside: a tall section (many script rules) must not push "Play in lobby" and the plan out of reach.
-        let h = (ui.ctx().content_rect().height() * 0.5).max(180.0);
-        egui::ScrollArea::vertical().id_salt(("skirmish-scroll", &id)).max_height(h).auto_shrink([false, true]).show(ui, |ui| skirmish::show(ui, &mut st.skirmish, project, &id));
+    // The side column (the inspector): the map's settings, the skirmish section and the players, each folded away until asked for,
+    // in a column of its own that scrolls, so nothing in it moves the canvas. Drawn before the map is read for this frame, as its
+    // sections edit project documents.
+    let t7_refusals = players::refusals(project, &id); // T7
+    let mut t7_action = None;
+    let skies = st.catalogue(project, false).skies.clone();
+    egui::Panel::right(egui::Id::new("map-inspector")).resizable(true).default_size(360.0).size_range(260.0..=640.0).show(ui, |ui| {
+        // The column keeps the width the user gave it: a row that does not wrap is cut at its edge rather than widening it (a wider
+        // column would narrow the canvas and make its toolbar rows wrap, moving them).
+        let rect = ui.available_rect_before_wrap();
+        ui.allocate_rect(rect, egui::Sense::hover());
+        let mut col = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        col.set_clip_rect(rect.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical().id_salt(("map-inspector", &id)).auto_shrink([false, false]).show(&mut col, |ui| {
+            egui::CollapsingHeader::new("Map settings").id_salt(("map-settings", &id)).show(ui, |ui| settings::show(ui, &mut st.settings, project, &id, &skies)); // T6
+            egui::CollapsingHeader::new("Skirmish").id_salt(("skirmish", &id)).show(ui, |ui| skirmish::show(ui, &mut st.skirmish, project, &id)); // T10
+            // T7: the players and teams section; what it asks for is done below with the other changes
+            if let Some(map) = maps::merged_view(project, &id) {
+                let scene = view2d::build_scene(map);
+                st.players.follow_plan(&view2d::selected_refs(&scene, &st.sel));
+                egui::CollapsingHeader::new("Players and teams").default_open(false).show(ui, |ui| t7_action = players::show(ui, &mut st.players, map, &t7_refusals));
+            }
+        });
     });
-    // T10 end
-    // T7
-    let t7_refusals = players::refusals(project, &id);
-    // end T7
     // T8 begin: drawn before the map is read for this frame, because the toolbar takes the project mutably
     crate::map_edit::t8_tools::toolbar(ui, &mut st.t8, project, &id);
     // T8 end
     crate::map::docks::ensure_open(project, st.t12.on); // T12: opens the data files the scenery-points mode reads, before the map is borrowed
     let Some(map) = maps::merged_view(project, &id) else {
         st.map = None;
-        return save;
+        return;
     };
     // The plan as the document is now: undo, redo and outside changes show at once.
     let scene = view2d::build_scene(map);
@@ -259,16 +272,10 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
     let centre = view2d::selection_centre(map, &scene, &st.sel);
     let file_dirty = maps::map_rel(&id).ok().and_then(|rel| project.doc(&rel).map(|d| d.dirty)).unwrap_or(false);
 
+    // Toolbar, second row: what the map is called, then placing and changing what is selected.
     ui.horizontal_wrapped(|ui| {
         crate::layout::title_with_unsaved(ui, id.as_str(), file_dirty);
         ui.separator();
-        snap_row(ui, &mut st.view.snap);
-        ui.separator();
-        if ui.button("Fit").on_hover_text("Show the whole world square").clicked() {
-            st.fit = true;
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
         placer(ui, st, project);
         ui.separator();
         let any = !st.sel.is_empty();
@@ -299,13 +306,10 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
     });
     ui.add(egui::Label::new(selection_text.as_str()).truncate()).on_hover_text(selection_text.as_str());
     message(ui, st);
-    // T7: the players and teams section; what it asks for is done below with the other changes
-    st.players.follow_plan(&view2d::selected_refs(&scene, &st.sel));
+    // T7: a player picked in the side column selects its start on the plan
     if let Some(r) = st.players.take_plan_select() {
         st.select_next = vec![r];
     }
-    let mut t7_action = None;
-    egui::CollapsingHeader::new("Players and teams").default_open(false).show(ui, |ui| t7_action = players::show(ui, &mut st.players, map, &t7_refusals));
     if st.players.armed.is_some() {
         st.place = None;
     }
@@ -313,14 +317,12 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
 
     // T9 begin: the 2D plan or the 3D view. The 3D branch does what the plan's does below (the buttons' actions, the players' action)
     // against the same selection and returns; everything after this block is the plan.
-    ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(&mut st.v3.on, false, "2D plan");
-        ui.selectable_value(&mut st.v3.on, true, "3D view");
-        if st.v3.on {
+    if st.v3.on {
+        ui.horizontal_wrapped(|ui| {
             crate::map::view3d::toolbar(ui, &mut st.v3);
             crate::map::docks::toolbar(ui, &mut st.t12); // T12
-        }
-    });
+        });
+    }
     if st.v3.on {
         st.v3.feed(&project.root, &id, map, &scene, &st.sel, (st.view.snap.grid, st.view.world_half));
         // T12 begin: the scenery-points panel above the canvas; what it asks the project to write is done below with the other changes
@@ -367,7 +369,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
         } else if act == Some(Act::Duplicate) {
             duplicate_selected(st, project, &id, &scene);
         }
-        return save;
+        return;
     }
     // T9 end
 
@@ -453,7 +455,6 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
     // T8 begin: nebula polygons and the nebula and mine tools, on top of the plan (they take the pointer only while a tool is on)
     crate::map_edit::t8_tools::overlay(ui, &mut st.t8, project, &id, &st.view, rect);
     // T8 end
-    save
 }
 
 /// The status line (error or info), one line of height always ([`crate::layout::status_line`]).
