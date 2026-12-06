@@ -174,7 +174,8 @@ fn screenshot_and_exit(flags: Res<Flags>, mut frame: Local<u32>, mut commands: C
 }
 
 /// The central area's tabs, in the order of the modding workflow. The label is what the tab bar shows; `--tab` takes the same word
-/// in lower case (`startup::TABS`). Ctrl+1 … Ctrl+7 select them in this order.
+/// in lower case (`startup::TABS`). Ctrl+1 … Ctrl+6 select them in this order. `Ship3d` is the Ships tab with its 3D view on (the
+/// "Form | 3D view" switch at its top; `--tab 3d`): it has no tab of its own.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     #[default]
@@ -188,15 +189,8 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 7] = [
-        (Tab::Mod, "Mod"),
-        (Tab::Ships, "Ships"),
-        (Tab::Ship3d, "3D ship"),
-        (Tab::Weapons, "Weapons"),
-        (Tab::Maps, "Maps"),
-        (Tab::Missions, "Missions"),
-        (Tab::Playtest, "Play-test"),
-    ];
+    const ALL: [(Tab, &'static str); 6] =
+        [(Tab::Mod, "Mod"), (Tab::Ships, "Ships"), (Tab::Weapons, "Weapons"), (Tab::Maps, "Maps"), (Tab::Missions, "Missions"), (Tab::Playtest, "Play-test")];
 
     /// The tab that edits the files of `d`.
     fn of(d: &project_panel::Destination) -> Tab {
@@ -211,10 +205,10 @@ impl Tab {
     }
 }
 
-/// Ctrl+1 … Ctrl+7: the tab at that place in the tab bar.
+/// Ctrl+1 … Ctrl+6: the tab at that place in the tab bar.
 fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
     use egui::Key;
-    const KEYS: [Key; 7] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+    const KEYS: [Key; 6] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
     ctx.input_mut(|i| KEYS.iter().position(|k| i.consume_key(egui::Modifiers::COMMAND, *k))).map(|n| Tab::ALL[n].0)
 }
 
@@ -265,7 +259,9 @@ fn panel(
         openprocyon_editor::theme::apply(contexts.ctx_mut()?);
     }
     project_panel::shortcuts(contexts.ctx_mut()?, &mut project);
-    if let Some(t) = tab_shortcut(contexts.ctx_mut()?) {
+    if let Some(t) = tab_shortcut(contexts.ctx_mut()?)
+        && !(t == Tab::Ships && *tab == Tab::Ship3d)
+    {
         *tab = t;
     }
     project_panel::forget_selection(&mut seen_opened, &project, &mut ships, &mut weapons, &mut ship, &mut link);
@@ -328,10 +324,33 @@ fn panel(
             for (n, (t, label)) in Tab::ALL.into_iter().enumerate() {
                 let text = if unsaved.contains(&t) { format!("{label} {}", openprocyon_editor::theme::UNSAVED_MARK) } else { label.to_string() };
                 let hover = if unsaved.contains(&t) { format!("Ctrl+{}. Has unsaved changes.", n + 1) } else { format!("Ctrl+{}", n + 1) };
-                ui.selectable_value(&mut *tab, t, text).on_hover_text(hover);
+                // The Ships tab is selected in its 3D view too, and clicking it there keeps the view.
+                let selected = *tab == t || (t == Tab::Ships && *tab == Tab::Ship3d);
+                if ui.selectable_label(selected, text).on_hover_text(hover).clicked() && !selected {
+                    *tab = t;
+                }
             }
         });
     });
+    if matches!(*tab, Tab::Ships | Tab::Ship3d) {
+        egui::Panel::top("ships_view").show(&mut root, |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(*tab == Tab::Ships, "Form").on_hover_text("Every field of the selected ship").clicked() {
+                    *tab = Tab::Ships;
+                }
+                let hover = "The selected ship in 3D: place and move its guns, engines, wakes and flags with the mouse";
+                if ui.selectable_label(*tab == Tab::Ship3d, "3D view").on_hover_text(hover).clicked() && *tab != Tab::Ship3d {
+                    *tab = Tab::Ship3d;
+                    // The selected ship, unless the view shows it already (the camera stays where it was).
+                    if let Some(id) = ships.selected.clone()
+                        && link.rel.as_deref() != Some(ships_panel::ship_rel(&id).as_str())
+                    {
+                        ship.load_id = Some(id);
+                    }
+                }
+            });
+        });
+    }
     if *tab == Tab::Ship3d {
         egui::Panel::right("ship3d_controls").resizable(true).show(&mut root, |ui| ship_view::panel::controls(ui, &mut ship));
         if let Some(id) = ship.load_id.take()
@@ -359,7 +378,6 @@ fn panel(
         which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
         return Ok(());
     }
-    let mut go3d = false;
     egui::CentralPanel::default().show(&mut root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
             Tab::Mod => {
@@ -371,7 +389,7 @@ fn panel(
                     playtest_panel::export_section(ui, &mut playtest, &dir, unsaved);
                 }
             }
-            Tab::Ships => go3d = ships_panel::tab(ui, &mut ships, &mut project, &mut focus, &mut ship, &mut link, assets.dir.as_deref().filter(|d| d.is_dir())),
+            Tab::Ships => ships_panel::tab(ui, &mut ships, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Weapons => weapons_panel::tab(ui, &mut weapons, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Missions => missions_panel::tab(ui, &mut project),
             Tab::Maps => {}
@@ -391,9 +409,6 @@ fn panel(
         project.save();
     }
     which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
-    if go3d {
-        *tab = Tab::Ship3d;
-    }
     Ok(())
 }
 

@@ -41,7 +41,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 Place the points in 3D:
 
-1. On the Ships tab click "Show in 3D". The "3D ship" tab opens with your hull.
+1. On the Ships tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
 2. Orbit with right or middle drag, zoom with the wheel. Hover a layer to see its section.
 3. Type a Name in the "Name (gun mount, entry label, or crew suffix)" box (for a gun, the mount name, for example `Mount_1`).
 4. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing", then click on the
@@ -74,7 +74,7 @@ if you hit it, add the point again in the view instead.
 2. In the form open "Guns" (the key `guns`; form labels are the keys made readable, the key is in the hover text). Each mount you placed is an entry (named as you typed it in the 3D tab). Set `gun` to your gun's name
    (a text field) and `arc_deg` to a firing arc. A mount name you did not place in 3D can be added with "Add" and a name under
    "new entry name", but then it has no position: place it in 3D instead.
-3. Open "Show in 3D" again: each gun shows its facing and arc.
+3. Switch to "3D view" again: each gun shows its facing and arc.
 4. Save.
 
 ## 5. Check (this is the gate)

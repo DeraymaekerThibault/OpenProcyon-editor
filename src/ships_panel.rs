@@ -324,8 +324,8 @@ pub fn remaining_height(ui: &egui::Ui) -> f32 {
     (ui.clip_rect().bottom() - ui.cursor().top()).max(0.0)
 }
 
-/// Draws the Ships tab. Returns `true` when "Show in 3D" was pressed and succeeded (the caller switches to the 3D tab).
-pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, focus: &mut Focus, view: &mut ShipView, link: &mut Linked, import: Option<&Path>) -> bool {
+/// Draws the Ships tab's form view (the "3D view" switch above it is the caller's).
+pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, focus: &mut Focus, import: Option<&Path>) {
     ui.heading("Ships");
     if ship_id_of(&focus.rel).is_some() && st.take_focus(focus) {
         *focus = Focus::default();
@@ -337,7 +337,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     };
     let Some(root) = root else {
         ui.label("No imported assets found: import your own copy of the game with the engine first.");
-        return false;
+        return;
     };
     let mut listing = list_ship_ids(&root);
     if let Some(p) = &ps.project {
@@ -349,7 +349,6 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
     let list_width = 260.0f32.min(ui.available_width() * 0.4);
-    let mut go3d = false;
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             list_column(ui, st, ps, &listing, entry.as_ref(), &unsaved, height);
@@ -357,10 +356,9 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         ui.separator();
         let width = ui.available_width();
         ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            go3d = detail_column(ui, st, ps, &schema, &root, view, link, height);
+            detail_column(ui, st, ps, &schema, &root, height);
         });
     });
-    go3d
 }
 
 /// The left column of the tab: filter, the ship list, "New ship..." and the status line.
@@ -391,12 +389,11 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     }
 }
 
-/// The right column: the selected ship's form in its own scroll area. Returns `true` when "Show in 3D" was pressed and succeeded.
-#[allow(clippy::too_many_arguments)]
-fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, schema: &Value, root: &Path, view: &mut ShipView, link: &mut Linked, height: f32) -> bool {
+/// The right column: the selected ship's form in its own scroll area.
+fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, schema: &Value, root: &Path, height: f32) {
     let Some(id) = st.selected.clone() else {
         ui.label("Select a ship.");
-        return false;
+        return;
     };
     let rel = ship_rel(&id);
     let scroll = |salt: &str| egui::ScrollArea::vertical().id_salt(salt.to_string()).max_height(height).auto_shrink([false, false]);
@@ -419,17 +416,16 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 ui.colored_label(crate::theme::DANGER, e.to_string());
             }
         }
-        return false;
+        return;
     };
     let notes = project_panel::notes_for(&ps.findings, &rel);
     let i = match project.open_doc(&rel) {
         Ok(i) => i,
         Err(e) => {
             ui.colored_label(crate::theme::DANGER, e);
-            return false;
+            return;
         }
     };
-    let mut go3d = false;
     // the guns a mount can name: the mod's guns table as edited (the import's guns and the mod's own)
     let guns = project.open_doc(GUNS_REL).map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
     let ids: Vec<String> = list_ship_ids(&project.root).into_iter().chain(list_ship_ids(&project.dir)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
@@ -440,9 +436,6 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
         ui.label(doc_note(doc, &id));
-        if ui.button("Show in 3D").clicked() {
-            go3d = true;
-        }
         if doc.can_revert()
             && ui
                 .button(if doc.is_retail_layer() { "Revert to retail" } else { "Revert to parent" })
@@ -466,13 +459,6 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if revert && let Err(e) = project.revert_file(&rel) {
         st.status = e;
     }
-    if go3d {
-        match show_in_3d(project, &id, view, link) {
-            Ok(()) => return true,
-            Err(e) => st.status = e,
-        }
-    }
-    false
 }
 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {
