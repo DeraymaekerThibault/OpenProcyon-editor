@@ -52,6 +52,11 @@ pub fn destination(rel: &str) -> Option<Destination> {
     Some(if file == crate::map::doc::MAP_FILE { Destination::Map(id.into()) } else { Destination::Mission(id.into()) })
 }
 
+/// Where the open mod's unsaved documents are edited (one entry per document; files no tab edits are left out).
+pub fn unsaved_places(st: &State) -> Vec<Destination> {
+    st.project.as_ref().map_or(vec![], |p| p.dirty_rels().iter().filter_map(|r| destination(r)).collect())
+}
+
 /// The open mod, its problems and the messages to show.
 #[derive(Resource, Default)]
 pub struct State {
@@ -739,6 +744,20 @@ mod tests {
         assert_eq!(destination("maps/m1/speech/intro.wav"), Some(Mission("m1".into())));
         assert_eq!(destination("LICENSE"), None);
         assert_eq!(destination("maps/"), None);
+    }
+
+    #[test]
+    fn the_tabs_with_unsaved_work_are_the_ones_that_edit_the_dirty_files() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-unsavedtabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::default();
+        assert!(unsaved_places(&st).is_empty(), "no mod");
+        st.open(&dir.join("m"), None, true);
+        assert!(unsaved_places(&st).is_empty(), "nothing edited");
+        let edit = crate::edit::Edit::set("/description", serde_json::json!("changed"));
+        st.project.as_mut().unwrap().apply_form("mod.json", "Edit mod.json", vec![edit], false).unwrap();
+        assert_eq!(unsaved_places(&st), vec![Destination::ModJson]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

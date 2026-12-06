@@ -118,8 +118,8 @@ fn apply_flags(
             "3d" => Tab::Ship3d,
             "playtest" => Tab::Playtest,
             "missions" => Tab::Missions,
-            "map" | "map3d" => Tab::Map,
-            _ => Tab::Project,
+            "maps" | "map" | "map3d" => Tab::Maps,
+            _ => Tab::Mod,
         };
         maps.v3.on = t == "map3d";
     }
@@ -173,29 +173,49 @@ fn screenshot_and_exit(flags: Res<Flags>, mut frame: Local<u32>, mut commands: C
     }
 }
 
-/// The central area's tabs. Each package adds its tab here and draws it from its own module.
+/// The central area's tabs, in the order of the modding workflow. The label is what the tab bar shows; `--tab` takes the same word
+/// in lower case (`startup::TABS`). Ctrl+1 … Ctrl+7 select them in this order.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     #[default]
-    Project,
+    Mod,
     Ships,
-    Weapons,
-    Missions,
-    Map,
     Ship3d,
+    Weapons,
+    Maps,
+    Missions,
     Playtest,
 }
 
 impl Tab {
     const ALL: [(Tab, &'static str); 7] = [
-        (Tab::Project, "Mod"),
+        (Tab::Mod, "Mod"),
         (Tab::Ships, "Ships"),
         (Tab::Ship3d, "3D ship"),
         (Tab::Weapons, "Weapons"),
-        (Tab::Map, "Maps"),
+        (Tab::Maps, "Maps"),
         (Tab::Missions, "Missions"),
         (Tab::Playtest, "Play-test & export"),
     ];
+
+    /// The tab that edits the files of `d`.
+    fn of(d: &project_panel::Destination) -> Tab {
+        use project_panel::Destination;
+        match d {
+            Destination::ModJson => Tab::Mod,
+            Destination::Ships => Tab::Ships,
+            Destination::Weapons => Tab::Weapons,
+            Destination::Map(_) => Tab::Maps,
+            Destination::Mission(_) => Tab::Missions,
+        }
+    }
+}
+
+/// Ctrl+1 … Ctrl+7: the tab at that place in the tab bar.
+fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
+    use egui::Key;
+    const KEYS: [Key; 7] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+    ctx.input_mut(|i| KEYS.iter().position(|k| i.consume_key(egui::Modifiers::COMMAND, *k))).map(|n| Tab::ALL[n].0)
 }
 
 #[allow(clippy::too_many_arguments)] // a Bevy system takes one parameter per resource it draws
@@ -218,6 +238,9 @@ fn panel(
         openprocyon_editor::theme::apply(contexts.ctx_mut()?);
     }
     project_panel::shortcuts(contexts.ctx_mut()?, &mut project);
+    if let Some(t) = tab_shortcut(contexts.ctx_mut()?) {
+        *tab = t;
+    }
     project_panel::forget_selection(&mut seen_opened, &project, &mut ships, &mut weapons, &mut ship, &mut link);
     let ctx = contexts.ctx_mut()?;
     project_panel::quit_dialog(ctx, &mut project);
@@ -251,12 +274,12 @@ fn panel(
             Some(Destination::Ships) => *tab = Tab::Ships,
             Some(Destination::Weapons) => *tab = Tab::Weapons,
             Some(Destination::ModJson) => {
-                *tab = Tab::Project;
+                *tab = Tab::Mod;
                 project.mod_focus = Some(openprocyon_editor::edit::dotted_to_pointer(&focus.path));
                 *focus = Default::default();
             }
             Some(Destination::Map(id)) => {
-                *tab = Tab::Map;
+                *tab = Tab::Maps;
                 if let Some(p) = &mut project.project {
                     map.show_map(p, &id);
                 }
@@ -280,8 +303,11 @@ fn panel(
     }
     egui::Panel::top("tabs").show(&mut root, |ui| {
         ui.horizontal(|ui| {
-            for (t, label) in Tab::ALL {
-                ui.selectable_value(&mut *tab, t, label);
+            let unsaved: Vec<Tab> = project_panel::unsaved_places(&project).iter().map(Tab::of).collect();
+            for (n, (t, label)) in Tab::ALL.into_iter().enumerate() {
+                let text = if unsaved.contains(&t) { format!("{label} {}", openprocyon_editor::theme::UNSAVED_MARK) } else { label.to_string() };
+                let hover = if unsaved.contains(&t) { format!("Ctrl+{}. Has unsaved changes.", n + 1) } else { format!("Ctrl+{}", n + 1) };
+                ui.selectable_value(&mut *tab, t, text).on_hover_text(hover);
             }
         });
     });
@@ -297,7 +323,7 @@ fn panel(
         return Ok(());
     }
     ship_view::panel::hidden(&mut ship);
-    if *tab == Tab::Map {
+    if *tab == Tab::Maps {
         // No scroll area: the plan fills the space left under its toolbars.
         // T9: with the 3D map view on, the 3D camera draws underneath this panel, so it is transparent; the toolbar rows above the
         // canvas get their background here (the strip above the canvas of the last frame).
@@ -315,11 +341,11 @@ fn panel(
     let mut go3d = false;
     egui::CentralPanel::default().show(&mut root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
-            Tab::Project => project_panel::tab(ui, &mut project),
+            Tab::Mod => project_panel::tab(ui, &mut project),
             Tab::Ships => go3d = ships_panel::tab(ui, &mut ships, &mut project, &mut focus, &mut ship, &mut link, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Weapons => weapons_panel::tab(ui, &mut weapons, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Missions => missions_panel::tab(ui, &mut project),
-            Tab::Map => {}
+            Tab::Maps => {}
             Tab::Ship3d => {}
             Tab::Playtest => {
                 // The mod's maps and ships too, when a mod is open (its overlay holds the import plus the mod).
