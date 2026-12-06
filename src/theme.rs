@@ -23,6 +23,8 @@ pub const FOCUS: Color32 = Color32::from_rgb(192, 222, 255);
 pub const UNSAVED_MARK: &str = "⏺";
 /// The glyph before an error count or an error line.
 pub const ERROR_MARK: &str = "⊗";
+/// The glyph before something that is ready or passed (`✔` and `✓` are not in egui's fonts).
+pub const OK_MARK: &str = "√";
 /// The glyph before a warning count or a warning line.
 pub const WARNING_MARK: &str = "⚑";
 

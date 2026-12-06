@@ -75,6 +75,10 @@ pub struct State {
     pub new_form: Option<crate::which_mod::NewForm>,
     /// The problems drawer is hidden (the problem counts in the mod bar show it again).
     pub problems_hidden: bool,
+    /// Where the recently opened mods are kept ([`crate::recent`]); `None` keeps no list (tests).
+    pub recent_file: Option<PathBuf>,
+    /// The recently opened mods, newest first.
+    pub recent: Vec<PathBuf>,
     /// [`Project::steps`] when the status line last looked: a new value is a new step.
     seen_steps: u64,
     /// The step the status line offers to undo, with its label: the last step, when it deleted or removed something.
@@ -153,6 +157,12 @@ impl State {
 
     /// Makes `project` the open mod, showing `status`.
     pub fn install(&mut self, project: Project, status: String) {
+        if let Some(file) = &self.recent_file {
+            crate::recent::push(&mut self.recent, &project.dir);
+            if let Err(e) = crate::recent::save(file, &self.recent) {
+                eprintln!("procyon-editor: recent mods: {e}");
+            }
+        }
         self.status = status;
         self.project = Some(project);
         self.notices.clear();
@@ -592,26 +602,88 @@ pub fn suggestion_line(f: &Finding) -> Option<String> {
     (!f.message.contains("did you mean")).then(|| format!("    did you mean \"{s}\"?"))
 }
 
-/// The "Mod" tab: `mod.json`.
-pub fn tab(ui: &mut egui::Ui, st: &mut State) {
-    ui.heading("Mod");
-    if st.project.is_none() {
-        tab_body(ui, st);
-        return;
-    }
-    files_section(ui, st);
-    tab_body(ui, st);
+/// One line of the Start screen's setup checks: what is ready and what is not, with what to do about it.
+pub struct SetupCheck {
+    pub ok: bool,
+    pub text: String,
+    /// A page that says how to fix it.
+    pub link: Option<&'static str>,
 }
 
-fn tab_body(ui: &mut egui::Ui, st: &mut State) {
-    let Some(p) = &mut st.project else {
-        ui.label("Getting started:");
-        ui.label("1. Click \"Mod: No mod open\" at the top left, then \"New mod...\" (or \"Open mod...\" for one you have).");
-        ui.label("2. Add or change ships and weapons.");
-        ui.label("3. Build a map or a mission.");
-        ui.label("4. Test it on the \"Play-test\" tab, then export it from this tab.");
-        return;
-    };
+/// The Mod tab with no mod open: the setup checks, New mod / Open mod, the recently opened mods and the steps of making a mod.
+pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, checks: &[SetupCheck]) {
+    ui.heading("Start");
+    ui.add_space(4.0);
+    ui.strong("Setup");
+    for c in checks {
+        ui.horizontal_wrapped(|ui| {
+            if c.ok {
+                ui.colored_label(crate::theme::SUCCESS, crate::theme::OK_MARK);
+            } else {
+                ui.colored_label(crate::theme::WARNING, crate::theme::WARNING_MARK);
+            }
+            ui.label(&c.text);
+            if let Some(link) = c.link {
+                ui.hyperlink_to("How to fix", link);
+            }
+        });
+    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there").clicked() {
+            st.new_form = Some(crate::which_mod::NewForm::default());
+        }
+        if ui.button("Open mod...").clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            st.open(&dir, import.map(Path::to_path_buf), false);
+        }
+    });
+    ui.add_space(8.0);
+    ui.strong("Recent mods");
+    if st.recent.is_empty() {
+        ui.weak("None yet: the mods you open are listed here.");
+    }
+    let (mut open, mut forget) = (None, None);
+    for (i, dir) in st.recent.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let name = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+            if dir.join("mod.json").is_file() {
+                if ui.button(&name).on_hover_text(dir.display().to_string()).clicked() {
+                    open = Some(dir.clone());
+                }
+                ui.weak(dir.display().to_string());
+            } else {
+                ui.add_enabled(false, egui::Button::new(&name)).on_disabled_hover_text("No mod.json in this folder any more");
+                ui.weak(format!("{} (missing)", dir.display()));
+                if ui.small_button("Forget").clicked() {
+                    forget = Some(i);
+                }
+            }
+        });
+    }
+    if let Some(i) = forget {
+        st.recent.remove(i);
+        if let Some(file) = &st.recent_file {
+            let _ = crate::recent::save(file, &st.recent);
+        }
+    }
+    if let Some(dir) = open {
+        st.open(&dir, import.map(Path::to_path_buf), false);
+    }
+    ui.add_space(8.0);
+    ui.strong("Making a mod");
+    ui.label("1. Make or open a mod (above, or the \"Mod:\" menu at the top left).");
+    ui.label("2. Add or change ships and weapons.");
+    ui.label("3. Build a map or a mission.");
+    ui.label("4. Test it on the \"Play-test\" tab, then export it from the Mod tab.");
+}
+
+/// The "Mod" tab with a mod open: files changed on disk, notices, Layers and `mod.json` (with no mod, [`start_screen`]).
+pub fn tab(ui: &mut egui::Ui, st: &mut State) {
+    ui.heading("Mod");
+    files_section(ui, st);
+    let Some(p) = &mut st.project else { return };
     match p.open_doc("mod.json") {
         Ok(i) => {
             ui.label(format!("{}/mod.json{}", p.dir.display(), if p.docs[i].dirty { " (unsaved)" } else { "" }));
@@ -776,6 +848,21 @@ mod tests {
         h.run();
         assert!(h.query_by_label("Undo").is_none());
         drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_a_mod_puts_it_first_in_the_recent_mods() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-recentopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("user/editor/recent.json");
+        let mut st = State { recent_file: Some(file.clone()), ..Default::default() };
+        st.open(&dir.join("a"), None, true);
+        st.open(&dir.join("b"), None, true);
+        st.open(&dir.join("a"), None, false);
+        assert_eq!(st.recent, vec![dir.join("a"), dir.join("b")]);
+        assert_eq!(crate::recent::load(&file), st.recent, "the list is written at once");
+        drop(st);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

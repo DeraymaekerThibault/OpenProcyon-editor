@@ -106,6 +106,13 @@ fn apply_flags(
     mut maps: ResMut<maps_panel::State>,
 ) {
     let f = &flags.0;
+    // The recently opened mods (the Start screen). A screenshot run (CI, scripts) leaves the list alone.
+    if f.screenshot.is_none()
+        && let Some(file) = openprocyon_editor::recent::file()
+    {
+        project.recent = openprocyon_editor::recent::load(&file);
+        project.recent_file = Some(file);
+    }
     if let Some(dir) = &f.mod_dir {
         project.open(dir, assets.dir.clone().filter(|d| d.is_dir()), false);
         // the start-up mod is not "another mod": `--ship` below selects in it, and the tabs must not clear that
@@ -212,6 +219,34 @@ fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
     ctx.input_mut(|i| KEYS.iter().position(|k| i.consume_key(egui::Modifiers::COMMAND, *k))).map(|n| Tab::ALL[n].0)
 }
 
+/// The Start screen's setup checks: the imported assets and the game binary (for play-testing).
+fn setup_checks(assets: &Assets, playtest: &mut playtest_panel::State) -> Vec<project_panel::SetupCheck> {
+    use project_panel::SetupCheck;
+    let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
+    let import = match &assets.status {
+        Imported::Ready => SetupCheck { ok: true, text: format!("Imported assets: {dir}"), link: None },
+        Imported::Outdated { version, .. } => SetupCheck {
+            ok: false,
+            text: format!(
+                "The imported assets in {dir} were made by engine version {}; this editor links {ENGINE_VERSION}. Import again with the matching engine.",
+                version.as_deref().unwrap_or("unknown")
+            ),
+            link: Some(IMPORT_HELP),
+        },
+        Imported::Missing => SetupCheck {
+            ok: false,
+            text: format!("No imported assets in {dir}. Import your own copy of the game with the engine (or set PROCYON_ASSETS)."),
+            link: Some(IMPORT_HELP),
+        },
+    };
+    let game = match playtest_panel::game_version(playtest) {
+        Ok(v) if v == ENGINE_VERSION => SetupCheck { ok: true, text: format!("Game {v}: play-testing works"), link: None },
+        Ok(v) => SetupCheck { ok: false, text: format!("The game binary is version {v}; this editor links {ENGINE_VERSION}. Files may not mean the same."), link: None },
+        Err(e) => SetupCheck { ok: false, text: e, link: None },
+    };
+    vec![import, game]
+}
+
 /// The Mod tab's first lines: where the imported assets are and whether they can be used.
 fn import_status(ui: &mut egui::Ui, assets: &Assets) {
     let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
@@ -277,7 +312,7 @@ fn panel(
         }
     });
     egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &mut project));
-    if !project.problems_hidden {
+    if !project.problems_hidden && project.project.is_some() {
         egui::Panel::bottom("problems").resizable(true).default_size(160.0).size_range(60.0..=600.0).show(&mut root, |ui| {
             project_panel::problems_panel(ui, &mut project, &mut focus);
         });
@@ -380,6 +415,10 @@ fn panel(
     }
     egui::CentralPanel::default().show(&mut root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
+            Tab::Mod if project.project.is_none() => {
+                let checks = setup_checks(&assets, &mut playtest);
+                project_panel::start_screen(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()), &checks);
+            }
             Tab::Mod => {
                 import_status(ui, &assets);
                 project_panel::tab(ui, &mut project);

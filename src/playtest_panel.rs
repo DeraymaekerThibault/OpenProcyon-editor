@@ -220,6 +220,11 @@ impl State {
     }
 }
 
+/// `<game> --version`, run once and kept (the Play-test tab and the Start screen's setup checks).
+pub fn game_version(st: &mut State) -> Result<String, String> {
+    st.version.get_or_insert_with(launch::game_version).clone()
+}
+
 /// Starts the action that waited for a save (Play, Check or Export), once the save is done. Every frame, whichever tab is shown:
 /// Export is on the Mod tab, the others on the Play-test tab.
 pub fn run_pending(st: &mut State, mod_dir: Option<&Path>) {

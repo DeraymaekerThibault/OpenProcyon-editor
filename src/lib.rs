@@ -20,6 +20,7 @@ pub mod playtest_panel;
 pub mod preview;
 pub mod project;
 pub mod project_panel;
+pub mod recent;
 pub mod schema_form;
 pub mod ship_view;
 pub mod ships_panel;
