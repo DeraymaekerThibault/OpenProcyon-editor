@@ -42,3 +42,5 @@ engine's `game/Cargo.toml` at the pinned tag.
 - `.github/workflows/ci.yml` runs on every push and pull request: job `gate` runs `tools/check.sh` (and requires `GATE OK`); job
   `screenshot` then runs `tools/synthetic_mod.py` and `tools/shot.sh` for the tabs ships, 3d, playtest, map and map3d under Xvfb and lavapipe, and uploads
   the five PNGs as an artifact (pictures of our synthetic box ship only, never game content). A weekly job builds against the engine's `main`.
+- `.github/workflows/release.yml` builds the Windows and Linux downloads for a `v*` tag or by hand and uploads them as artifacts; it
+  publishes nothing. How a release is made, and that only the maintainer tags: `docs/releasing.md`.

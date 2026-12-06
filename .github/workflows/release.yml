@@ -1,0 +1,60 @@
+# Builds the editor downloads (the editor binary, LICENSE, THIRD-PARTY-NOTICES.txt, EDITOR.txt; no game content) and uploads them
+# as workflow artifacts. Runs by hand (Actions > release > Run workflow) or for a pushed v* tag. It publishes nothing: no GitHub
+# release is created. Modelled on the engine's release.yml; docs/releasing.md says how a release is made.
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  # AGENTS.md "Build and check": Rust >= 1.97.1 (Cargo.toml rust-version), the same toolchain as ci.yml.
+  RUST_TOOLCHAIN: "1.97.1"
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x86_64
+            # The artifact itself is the zip people unpack.
+            upload: dist/openprocyon-editor-windows-x86_64/
+          - os: ubuntu-22.04 # the oldest supported runner: the binary then runs on older glibc too
+            platform: linux-x86_64
+            # A tarball inside the artifact zip: artifacts drop the executable bit.
+            upload: dist/openprocyon-editor-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        shell: bash
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2.7.8
+        with:
+          key: release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # A pushed tag must match the version in Cargo.toml (v0.1.0 for version = "0.1.0"); a run by hand skips this.
+      - if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          want="v$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml ($want)"; exit 1; }
+      - run: cargo build --release --locked
+      - run: python tools/package_release.py openprocyon-editor-${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: openprocyon-editor-${{ matrix.platform }}
+          path: ${{ matrix.upload }}
+          if-no-files-found: error
+          retention-days: 30

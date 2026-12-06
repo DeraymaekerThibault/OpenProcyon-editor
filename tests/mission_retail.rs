@@ -149,7 +149,7 @@ fn a_retail_list_with_a_repeated_or_missing_rule_name_is_refused_for_keyed_edits
         let e = add_entry(&mut r.p, ID, MissionList::Rules, json!({"name": "New"})).unwrap_err();
         assert!(e.contains("restating the whole list") || e.contains("name"), "{tag}: {e}");
         let why = retail_limits(&r.p, ID);
-        assert!(why.iter().any(|l| l.contains("skip")), "{tag}: {why:?}");
+        assert!(why.iter().any(|l| l.contains("refuses keyed edits")), "{tag}: {why:?}");
         // a ship move is a keyed entry too: the engine skips the whole file and retail shows through
         r.p.do_step(&r.rel, "Move ship", vec![Edit::set(mdoc::ship_pointer(0, Some("pos")), json!([1.0, 1.0, 0.0]))]).unwrap();
         let saved = r.p.save();
@@ -158,11 +158,13 @@ fn a_retail_list_with_a_repeated_or_missing_rule_name_is_refused_for_keyed_edits
         let (got, skipped) = r.engine(tag);
         assert!(skipped.is_empty(), "{tag}: a ship move touches no keyed list, so the file still applies: {skipped:?}");
         assert_eq!(mdoc::ships(&got)[0]["pos"], json!([1.0, 1.0, 0.0]), "{file}");
-        // what the editor refuses to write: a keyed rule entry. By hand the engine skips the whole file, ship move included.
+        // what the editor refuses to write: a keyed rule entry. By hand, the engine (since v0.3.0, OpenProcyon 990eb49) keeps the
+        // retail entries with a repeated or missing name in place and still applies the file: the ship move is kept.
         put(&r.m, &r.rel, &json!({"extends": ID, "set": {"/ships/0/pos/0": 1.0}, "rules": [{"name": "Start", "Type": "On Timer"}]}));
         let (got, skipped) = r.engine(&format!("{tag}-hand"));
-        assert!(skipped.iter().any(|(f, _)| f.contains("mission.json")), "{tag}: {skipped:?}");
-        assert_eq!(got, retail_with(&r), "{tag}: retail shows through, the ship move is lost");
+        assert!(skipped.is_empty(), "{tag}: the file is no longer skipped: {skipped:?}");
+        assert_eq!(mdoc::ships(&got)[0]["pos"][0], json!(1.0), "{tag}: the ship move applies");
+        assert_eq!(mdoc::rules(&got).len(), mdoc::rules(&retail_with(&r)).len(), "{tag}: the retail rules stay, none dropped or added");
     }
 }
 
@@ -245,7 +247,7 @@ fn repeated_task_names_in_the_retail_mission_refuse_keyed_task_edits_and_the_not
     assert!(e.contains("Name") || e.contains("restating"), "{e}");
     assert!(delete_entry(&mut r.p, ID, MissionList::Tasks, 0).is_err());
     let why = retail_limits(&r.p, ID);
-    assert!(why.iter().any(|l| l.contains("task list") && l.contains("skip")), "{why:?}");
+    assert!(why.iter().any(|l| l.contains("task list") && l.contains("refuses keyed edits")), "{why:?}");
     // with unique names the notice has no task line
     let ok = rig("tasks-ok", with_tasks());
     assert!(!retail_limits(&ok.p, ID).iter().any(|l| l.contains("task list")));

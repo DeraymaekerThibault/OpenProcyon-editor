@@ -1,6 +1,6 @@
 [package]
 name = "openprocyon-editor"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.97.1" # Bevy 0.20, same as the engine
@@ -19,7 +19,7 @@ path = "src/main.rs"
 # OpenProcyon main at afffef7: the multiplayer work (#750 phases 1-5: network lobby, LAN discovery, leavers to the computer),
 # #680 (map.json checks), the remaster fixes, #794, #795, #796 (--check-mod paths on Windows), on top of #666, #653, #651, #654 and everything before (#638-#649); pinned to that
 # commit until a release tag includes it. No editor code change was needed.
-openprocyon = { git = "https://github.com/DeraymaekerThibault/OpenProcyon", rev = "ce2f710" }
+openprocyon = { git = "https://github.com/DeraymaekerThibault/OpenProcyon", tag = "v0.3.0" }
 # Same version and features as the engine's game/Cargo.toml at afffef7; keep them equal on every engine upgrade.
 bevy = { version = "0.20", default-features = false, features = ["default_app", "3d_bevy_render", "ui_bevy_render", "scene", "std", "bevy_winit", "default_font", "multi_threaded", "x11", "wayland", "bevy_audio", "vorbis", "libm", "system_clipboard"] }
 # bevy_egui defaults minus `picking` (map dragging uses egui's own drag sense; the engine does not build bevy_picking).

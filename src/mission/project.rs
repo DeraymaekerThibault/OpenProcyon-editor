@@ -311,7 +311,7 @@ pub fn retail_limits(project: &Project, id: &str) -> Vec<String> {
             && let Err(e) = keyed::keys_of(list, field)
         {
             out.push(format!(
-                "The retail {noun} list has a {noun} with a repeated or missing '{field}' ({e}): the engine skips a mod file that extends this mission, so keyed edits of it are refused and the retail mission shows unchanged."
+                "The retail {noun} list has a {noun} with a repeated or missing '{field}' ({e}): the engine keeps those retail entries as they are and merges the rest by key, but which entry a repeated name would change is not certain, so the editor refuses keyed edits of this list (PROVISIONAL, to loosen)."
             ));
         }
     }
