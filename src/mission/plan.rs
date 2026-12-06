@@ -339,16 +339,26 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
 
     // What is drawn, read once for the frame; the borrow ends before anything is written.
     let rule_sel = super::rules_view::state(ui.ctx()).lock().map_or(0, |r| r.rule);
-    let (scene, shapes_now, grey, world_half, dirty, things, ruled_markers) = {
-        let Some(m) = merged_mission(project, &id) else { return };
-        let map = merged_map(project, &id);
-        let grey: Vec<[f32; 2]> = map.map_or_else(Vec::new, |mp| view2d::build_scene(mp).markers.iter().map(|k| k.pos).collect());
-        let wh = map.and_then(mapdoc::world_half).unwrap_or(mapdoc::DEFAULT_WORLD_HALF) as f32;
-        let dirty = super::project::rules_rel(project, &id).ok().and_then(|r| project.doc(&r).map(|d| d.dirty)).unwrap_or(false);
-        let (scene, things) = (build_scene(m), rule_things(m, rule_sel));
-        let ruled: Vec<usize> = scene.items.iter().enumerate().filter(|(_, it)| ruled_by(m, it, &things)).map(|(i, _)| i).collect();
-        (scene, shapes(m), grey, wh, dirty, things, ruled)
-    };
+    // Made again only when the mission, the selected rule or the project changed: the reference walk of `rule_things` goes through
+    // the whole mission, and the scenes through every ship and object.
+    type Derived = (Scene, Vec<Shape>, Vec<[f32; 2]>, f32, Things, Vec<usize>);
+    type DerivedKey = (String, usize, crate::project::CacheKey);
+    thread_local! {
+        static DERIVED: crate::memo::Memo<DerivedKey, Option<Derived>> = Default::default();
+    }
+    let derived = DERIVED.with(|d| {
+        d.get((id.clone(), rule_sel, project.cache_key()), || {
+            let m = merged_mission(project, &id)?;
+            let map = merged_map(project, &id);
+            let grey: Vec<[f32; 2]> = map.map_or_else(Vec::new, |mp| view2d::build_scene(mp).markers.iter().map(|k| k.pos).collect());
+            let wh = map.and_then(mapdoc::world_half).unwrap_or(mapdoc::DEFAULT_WORLD_HALF) as f32;
+            let (scene, things) = (build_scene(m), rule_things(m, rule_sel));
+            let ruled: Vec<usize> = scene.items.iter().enumerate().filter(|(_, it)| ruled_by(m, it, &things)).map(|(i, _)| i).collect();
+            Some((scene, shapes(m), grey, wh, things, ruled))
+        })
+    });
+    let Some((scene, shapes_now, grey, world_half, things, ruled_markers)) = derived else { return };
+    let dirty = super::project::rules_rel(project, &id).ok().and_then(|r| project.doc(&r).map(|d| d.dirty)).unwrap_or(false);
     if scene.items != st.items {
         st.items = scene.items.clone();
         st.sel.clear();

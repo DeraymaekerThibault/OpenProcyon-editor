@@ -68,7 +68,7 @@ impl Schema {
 }
 
 /// What a field of each kind accepts, from the engine (`authoring::accepted_names`): the lists the dropdowns offer.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Names(pub BTreeMap<String, Vec<String>>);
 
 impl Names {

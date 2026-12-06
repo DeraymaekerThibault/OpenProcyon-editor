@@ -91,6 +91,21 @@ pub struct State {
     pub quit_now: bool,
     /// A click in the problems list named a field of `mod.json`: the Mod tab outlines it and scrolls to it (a JSON pointer).
     pub mod_focus: Option<String>,
+    /// A mod being opened or made on a worker thread ([`State::open_in_background`]); [`opening_window`] shows it.
+    pub opening: Option<Opening>,
+}
+
+/// What [`Project::open`] / [`Project::create_with`] gave: the project and whether `mod.json` was written.
+type Opened = Result<(Project, bool), String>;
+
+/// A mod folder being opened off the UI thread: building the merged view over a large import takes seconds, and the window must
+/// keep drawing meanwhile (a frozen window looks like a crash).
+pub struct Opening {
+    pub dir: PathBuf,
+    pub since: std::time::Instant,
+    /// Made from the "New mod" window: that window closes when it worked.
+    from_form: bool,
+    rx: std::sync::Mutex<std::sync::mpsc::Receiver<Opened>>,
 }
 
 impl State {
@@ -137,6 +152,59 @@ impl State {
             }
             Err(e) => self.status = e,
         }
+    }
+
+    /// [`State::open`] on a worker thread: the window keeps drawing and [`opening_window`] says what is happening. [`State::tick`]
+    /// installs the project when it is ready. A second request while one runs is ignored.
+    pub fn open_in_background(&mut self, dir: &Path, import: Option<PathBuf>, create: bool) {
+        let d = dir.to_path_buf();
+        self.spawn_open(dir, false, move || if create { Project::create(&d, import) } else { Project::open(&d, import).map(|p| (p, false)) });
+    }
+
+    /// [`State::make_new`] on a worker thread, as [`State::open_in_background`]; the form closes once the mod is made.
+    pub fn make_new_in_background(&mut self, form: &crate::new_mod::NewForm, import: Option<PathBuf>) {
+        let Some(dir) = form.dir.clone().filter(|_| form.ready()) else { return };
+        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
+        let d = dir.clone();
+        self.spawn_open(&dir, true, move || Project::create_with(&d, import, &new));
+    }
+
+    fn spawn_open(&mut self, dir: &Path, from_form: bool, work: impl FnOnce() -> Opened + Send + 'static) {
+        if self.opening.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("opening the mod stopped unexpectedly".into()));
+            let _ = tx.send(r);
+        });
+        self.opening = Some(Opening { dir: dir.to_path_buf(), since: std::time::Instant::now(), from_form, rx: std::sync::Mutex::new(rx) });
+    }
+
+    /// Takes in a background open that has finished (called by [`State::tick`]); returns whether one did.
+    pub fn poll_opening(&mut self) -> bool {
+        let Some(o) = &self.opening else { return false };
+        let got = match o.rx.lock().map(|rx| rx.try_recv()) {
+            Ok(Ok(r)) => r,
+            Ok(Err(std::sync::mpsc::TryRecvError::Empty)) => return false,
+            _ => Err("opening the mod stopped unexpectedly".into()),
+        };
+        let Some(o) = self.opening.take() else { return false };
+        match got {
+            Ok((p, created)) => {
+                let status = match created {
+                    true => format!("Made {} with a new mod.json and LICENSE.", o.dir.display()),
+                    false => format!("Opened {}.", o.dir.display()),
+                };
+                self.install(p, status);
+                self.opened += 1;
+                if o.from_form {
+                    self.new_form = None;
+                }
+            }
+            Err(e) => self.status = e,
+        }
+        true
     }
 
     /// Makes the mod the form describes (id, author and licence as chosen) and opens it, like [`State::open`] with `create`.
@@ -199,6 +267,7 @@ impl State {
 
     /// Called every frame: about once a second looks at the files on disk, and takes in a finished check.
     pub fn tick(&mut self, dt: f32) {
+        self.poll_opening();
         if let Some(found) = self.checker.poll() {
             self.findings = found;
         }
@@ -330,6 +399,29 @@ pub struct BarAction {
     pub show_mod_tab: bool,
 }
 
+/// While a mod is opened in the background ([`State::open_in_background`]): a modal with a spinner, the folder and the seconds so
+/// far, so a long open does not look like a hang. The modal blocks the panels behind it; the window keeps drawing.
+pub fn opening_window(ctx: &egui::Context, st: &State) {
+    let Some(o) = &st.opening else { return };
+    let name = o.dir.file_name().map_or_else(|| o.dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let secs = o.since.elapsed().as_secs();
+    egui::Modal::new(egui::Id::new("opening-mod")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.strong(format!("Opening {name}..."));
+        });
+        ui.weak(o.dir.display().to_string());
+        ui.add_space(4.0);
+        ui.label("Merging the mod over your imported game files. A large mod or import can take a little while; the editor is still working.");
+        if secs >= 1 {
+            ui.weak(format!("{secs} s"));
+        }
+    });
+    // keep the spinner and the seconds moving while nothing else asks for a frame
+    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+}
+
 /// The mod bar across the top of the window: the open mod (a menu to open, make or close one), its unsaved count, Save, Undo and
 /// Redo, then the problem counts (they show or hide the problems drawer) and Check. Every global action of the editor is here and
 /// nowhere else.
@@ -343,13 +435,13 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
         if std::mem::take(&mut st.open_asked)
             && let Some(dir) = rfd::FileDialog::new().pick_folder()
         {
-            st.open(&dir, import.map(Path::to_path_buf), false);
+            st.open_in_background(&dir, import.map(Path::to_path_buf), false);
         }
         ui.menu_button(egui::RichText::new(format!("Mod: {title}")).strong(), |ui| {
             if ui.button("Open mod...").clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
-                st.open(&dir, import.map(Path::to_path_buf), false);
+                st.open_in_background(&dir, import.map(Path::to_path_buf), false);
             }
             if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them").clicked() {
                 st.new_form = Some(crate::new_mod::NewForm::default());
@@ -435,7 +527,7 @@ pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>
     } else {
         st.new_form = Some(form.clone());
         if make {
-            st.make_new(&form, import.map(Path::to_path_buf)); // clears the form when the mod was made
+            st.make_new_in_background(&form, import.map(Path::to_path_buf)); // clears the form once the mod is made
         }
     }
 }
@@ -516,18 +608,24 @@ fn files_section(ui: &mut egui::Ui, st: &mut State) {
         if rows.is_empty() {
             ui.label("The mod has no files yet.");
         }
-        for r in &rows {
-            let color = match r.kind {
-                LayerKind::Skipped => crate::theme::DANGER,
-                LayerKind::Unsaved => crate::theme::UNSAVED,
-                _ => ui.visuals().text_color(),
-            };
-            let text = if r.note.is_empty() { format!("{}: {}", r.kind.label(), r.file) } else { format!("{}: {} ({})", r.kind.label(), r.file, r.note) };
-            let can = matches!(r.kind, LayerKind::Extends | LayerKind::Merged | LayerKind::Unsaved) && p.open_doc(&r.file).is_ok_and(|i| p.docs[i].can_revert());
-            if layer_row(ui, color, &text, can) {
-                revert = Some(r.file.clone());
+        // only the rows in view are drawn: a large mod has thousands of files
+        let row_h = ui.spacing().interact_size.y; // without the spacing, as show_rows wants
+        egui::ScrollArea::vertical().id_salt("mod-layers").max_height(360.0).show_rows(ui, row_h, rows.len(), |ui, range| {
+            for r in &rows[range] {
+                let color = match r.kind {
+                    LayerKind::Skipped => crate::theme::DANGER,
+                    LayerKind::Unsaved => crate::theme::UNSAVED,
+                    _ => ui.visuals().text_color(),
+                };
+                let text = if r.note.is_empty() { format!("{}: {}", r.kind.label(), r.file) } else { format!("{}: {} ({})", r.kind.label(), r.file, r.note) };
+                // An open document says exactly; a file not opened yet is not read here (that would load every file of the mod):
+                // an extends or merged file has something below it, and a click that finds nothing to revert says so.
+                let can = matches!(r.kind, LayerKind::Extends | LayerKind::Merged | LayerKind::Unsaved) && p.doc(&r.file).is_none_or(|d| d.can_revert());
+                if layer_row(ui, color, &text, can) {
+                    revert = Some(r.file.clone());
+                }
             }
-        }
+        });
     });
     if let Some(rel) = revert
         && let Err(e) = p.revert_file(&rel)
@@ -543,8 +641,13 @@ fn files_section(ui: &mut egui::Ui, st: &mut State) {
 /// button. Returns whether the button was clicked.
 fn layer_row(ui: &mut egui::Ui, color: egui::Color32, text: &str, can_revert: bool) -> bool {
     let mut clicked = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap_mode(egui::TextWrapMode::Wrap));
+    // one line per row (the list draws only the rows in view, which needs a fixed height): a long name is cut, the button stays
+    ui.horizontal(|ui| {
+        let button_w = if can_revert { 90.0 } else { 0.0 };
+        let size = egui::vec2((ui.available_width() - button_w).max(40.0), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(text).color(color)).truncate()); // a cut name shows whole on hover
+        });
         clicked = can_revert
             && ui
                 .small_button("Revert file")
@@ -654,7 +757,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
         if ui.button("Open mod...").clicked()
             && let Some(dir) = rfd::FileDialog::new().pick_folder()
         {
-            st.open(&dir, import.map(Path::to_path_buf), false);
+            st.open_in_background(&dir, import.map(Path::to_path_buf), false);
         }
     });
     ui.add_space(8.0);
@@ -687,7 +790,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
         }
     }
     if let Some(dir) = open {
-        st.open(&dir, import.map(Path::to_path_buf), false);
+        st.open_in_background(&dir, import.map(Path::to_path_buf), false);
     }
     ui.add_space(8.0);
     ui.strong("Making a mod");
@@ -735,7 +838,10 @@ pub fn mod_schema() -> serde_json::Value {
 
 /// One of the engine's schemas by file name (`ship.schema.json`, `guns.schema.json`, ...); `Null` when the engine has no such schema.
 pub fn schema_named(name: &str) -> serde_json::Value {
-    openprocyon::authoring::schemas().into_iter().find(|(n, _)| *n == name).map(|(_, s)| s).unwrap_or_default()
+    // the engine builds and annotates every schema on each call; they never change while the editor runs (the Mod tab asks every frame)
+    static ALL: std::sync::OnceLock<Vec<(String, serde_json::Value)>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| openprocyon::authoring::schemas().into_iter().map(|(n, s)| (n.to_string(), s)).collect());
+    all.iter().find(|(n, _)| n == name).map(|(_, s)| s.clone()).unwrap_or_default()
 }
 
 /// The findings about file `rel` as form notes, located by JSON pointer (`edit::dotted_to_pointer`, PROVISIONAL until findings carry one).
@@ -750,6 +856,43 @@ pub fn notes_for(findings: &[Finding], rel: &str) -> Vec<crate::form::FieldNote>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticks until the background open is taken in (a few seconds at most).
+    fn wait_open(st: &mut State) {
+        let t = std::time::Instant::now();
+        while st.opening.is_some() && t.elapsed().as_secs() < 30 {
+            st.tick(0.0);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(st.opening.is_none(), "the open finished");
+    }
+
+    #[test]
+    fn a_mod_opens_in_the_background_and_a_failed_open_keeps_the_form_and_says_why() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-bgopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut st = State::default();
+        st.open_in_background(&dir.join("m"), None, true);
+        assert!(st.opening.is_some() && st.project.is_none(), "nothing is installed until the worker is done");
+        // a second request while one runs is ignored
+        st.open_in_background(&dir.join("other"), None, true);
+        wait_open(&mut st);
+        assert_eq!(st.project.as_ref().map(|p| p.dir.clone()), Some(std::path::absolute(dir.join("m")).unwrap()));
+        assert_eq!(st.opened, 1);
+        assert!(st.status.starts_with("Made ") && !dir.join("other").exists(), "{}", st.status);
+        // a folder that is not there: the open fails, the old mod stays and the status says why
+        st.open_in_background(&dir.join("missing"), None, false);
+        wait_open(&mut st);
+        assert!(st.status.contains("not a folder") && st.opened == 1 && st.project.is_some(), "{}", st.status);
+        // the New mod form closes only when the mod was made
+        let form = crate::new_mod::NewForm { dir: Some(dir.join("n")), id: "n".into(), ..Default::default() };
+        st.new_form = Some(form.clone());
+        st.make_new_in_background(&form, None);
+        wait_open(&mut st);
+        assert!(st.new_form.is_none() && dir.join("n/mod.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_new_mod_form_makes_the_mod_with_the_chosen_licence() {

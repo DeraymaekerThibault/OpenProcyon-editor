@@ -405,7 +405,7 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
     });
     let table = st.table;
     let rel = table.rel();
-    let Ok(doc) = openprocyon::authoring::read_merged(import, rel) else {
+    let Ok(doc) = crate::ships_panel::retail_file(import, rel) else {
         ui.label(format!("{rel} is not in the import."));
         return;
     };

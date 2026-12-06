@@ -89,7 +89,12 @@ put("assets/maps/test_map/map.json", json.dumps({"name": "Test", "world_half": 5
         {"type": "Test_Base", "id": 5, "scene": "Test_Base", "pos": [-150, -240, 0], "rot": [0, 1, 0, -1, 0, 0, 0, 0, 1]}],
     "ships": [{"id": 6, "type": "Ship_Test", "player": 0, "pos": [-60, 20, 0]}],
     "mines": [{"id": 7, "type": "Bullet_Test", "pos": [120, 40, 0]}, {"id": 8, "type": "Bullet_Test", "pos": [150, 70, 0]}],
-    "players": [{"name": "North", "team": 0, "start": [0, 330, 0], "forward": [0, -1, 0], "playable": True}, {"name": "South", "team": 1, "start": [0, -330, 0], "forward": [0, 1, 0], "playable": True}]}, indent=2))
+    "players": [{"name": "North", "team": 0, "start": [0, 330, 0], "forward": [0, -1, 0], "playable": True}, {"name": "South", "team": 1, "start": [0, -330, 0], "forward": [0, 1, 0], "playable": True}],
+    # an invented nebula: a cloud of two points and a storm of one, drawn as dotted spheres in the 3D view
+    "nebulae": [{"name": "Test_Fog", "groups": [], "polygon": [[200, -100], [380, -60], [400, -260], [230, -300]],
+        "cloud": {"effect": "Nebula", "points": [{"pos": [290, -150, 0], "magnitude": 70}, {"pos": [330, -240, 0], "magnitude": 45}], "drain": False, "occlusion": False},
+        "storm": {"effect": "SolarStorm", "points": [{"pos": [260, -230, 0], "magnitude": 35}], "lightning": False, "winds": False},
+        "meteors": {"effect": "EFFECT", "points": [], "on": False}, "sound_distance": 300}]}, indent=2))
 put("mymod/mod.json", json.dumps({"id": "mymod", "name": "Visual test mod", "version": "0.1.0", "description": "synthetic", "category": "Ships", "format": 1, "game_version": "0.2.0"}, indent=2))
 put("mymod/ships/Ship_Test/ship.json", json.dumps({"extends": "Ship_Test", "points": 120, "sigth": 300}, indent=2))
 print("ok", len(glb), "bytes glb")

@@ -73,6 +73,58 @@ pub fn list_ship_ids(root: &Path) -> Vec<String> {
     ids
 }
 
+/// Every ship id of the open project: [`list_ship_ids`] of the overlay and of the mod folder (a ship the mod gained since the
+/// overlay was built is listed too), sorted, no repeats. Memoised by the project's cache key ([`crate::memo`]): the tabs ask every
+/// frame, several times.
+pub fn project_ship_ids(project: &crate::project::Project) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| {
+        m.get(project.cache_key(), || {
+            let mut ids = list_ship_ids(&project.root);
+            ids.extend(list_ship_ids(&project.dir));
+            ids.sort();
+            ids.dedup();
+            ids
+        })
+    })
+}
+
+/// [`list_ship_ids`] of the mod folder alone, memoised as [`project_ship_ids`].
+pub fn mod_ship_ids(project: &crate::project::Project) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || list_ship_ids(&project.dir)))
+}
+
+/// [`list_ship_ids`] of the player's import (no mod open), memoised by its path: the editor never writes the import.
+pub fn import_ship_ids(import: &Path) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<PathBuf, Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| m.get(import.to_path_buf(), || list_ship_ids(import)))
+}
+
+/// The files [`retail_file`] keeps, by import and relative path.
+type RetailFiles = std::collections::HashMap<(PathBuf, String), Result<std::rc::Rc<Value>, String>>;
+
+/// A file of the player's import as the engine reads it (`read_merged`), memoised by path: the editor never writes the import, and
+/// with no mod open the tabs show it every frame.
+pub fn retail_file(import: &Path, rel: &str) -> Result<std::rc::Rc<Value>, String> {
+    thread_local! {
+        static FILES: std::cell::RefCell<RetailFiles> = Default::default();
+    }
+    FILES.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.len() > 64 {
+            f.clear();
+        }
+        f.entry((import.to_path_buf(), rel.to_string())).or_insert_with(|| read_merged(import, rel).map(std::rc::Rc::new).map_err(|e| e.to_string())).clone()
+    })
+}
+
 /// The guns table, relative to the mod folder.
 const GUNS_REL: &str = "data/weapons/guns.json";
 
@@ -340,12 +392,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         ui.label("No imported assets found: import your own copy of the game with the engine first.");
         return;
     };
-    let mut listing = list_ship_ids(&root);
-    if let Some(p) = &ps.project {
-        listing.extend(list_ship_ids(&p.dir));
-        listing.sort();
-        listing.dedup();
-    }
+    let listing = match &ps.project {
+        Some(p) => project_ship_ids(p),
+        None => import_ship_ids(&root),
+    };
     // The list on the left and the form on the right, each with its own scroll area at the height left in the window, so the form
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
@@ -405,16 +455,17 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let rel = ship_rel(&id);
     let scroll = |salt: &str| egui::ScrollArea::vertical().id_salt(salt.to_string()).max_height(height).auto_shrink([false, false]);
     let Some(project) = &mut ps.project else {
-        match read_merged(root, &rel) {
+        match retail_file(root, &rel) {
             Ok(v) => {
-                let guns = gun_names(&read_merged(root, GUNS_REL).unwrap_or(Value::Null));
+                let v = &*v;
+                let guns = gun_names(retail_file(root, GUNS_REL).as_deref().unwrap_or(&Value::Null));
                 project_panel::read_only_bar(ui, ps, "the game's own ship");
                 scroll("ship-detail-retail").show(ui, |ui| {
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(&v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
-                    crate::form::show(ui, schema, &v, &ctx, egui::Id::new(("ship form retail", &id)));
+                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
+                    crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
             Err(e) => {
@@ -433,7 +484,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     };
     // the guns a mount can name: the mod's guns table as edited (the import's guns and the mod's own)
     let guns = project.open_doc(GUNS_REL).map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
-    let ids: Vec<String> = list_ship_ids(&project.root).into_iter().chain(list_ship_ids(&project.dir)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let ids = project_ship_ids(project);
     let mut edits = vec![];
     let mut typing = false;
     let mut revert = false;

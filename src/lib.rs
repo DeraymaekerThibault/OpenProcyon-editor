@@ -14,6 +14,7 @@ pub mod map;
 pub mod map_edit;
 pub mod map_view;
 pub mod maps_panel;
+pub mod memo;
 pub mod mission;
 pub mod missions_panel;
 pub mod new_mod;

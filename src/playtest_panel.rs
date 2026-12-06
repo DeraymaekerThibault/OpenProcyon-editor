@@ -127,6 +127,19 @@ pub fn map_ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>) -> Vec<Stri
     ids_with_mod(root, mod_dir, map_ids)
 }
 
+/// The map and ship ids the tab's pickers offer ([`map_ids_with_mod`], [`ship_ids_with_mod`]) for the open project, else the
+/// import; memoised by the project's cache key, or by the import's path with no mod open ([`crate::memo`]).
+pub fn picker_ids(import: Option<&Path>, project: Option<&crate::project::Project>) -> (Vec<String>, Vec<String>) {
+    type Key = (Option<std::path::PathBuf>, Option<crate::project::CacheKey>);
+    thread_local! {
+        static MEMO: crate::memo::Memo<Key, (Vec<String>, Vec<String>)> = Default::default();
+    }
+    // the mod's overlay holds the import plus the mod
+    let root = project.map(|p| p.root.clone()).or_else(|| import.map(Path::to_path_buf)).filter(|d| d.is_dir());
+    let mod_dir = project.map(|p| p.dir.as_path());
+    MEMO.with(|m| m.get((root.clone(), project.map(|p| p.cache_key())), || (map_ids_with_mod(root.as_deref(), mod_dir), ship_ids_with_mod(root.as_deref(), mod_dir))))
+}
+
 fn ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>, ids_of: fn(&Path) -> Vec<String>) -> Vec<String> {
     let mut ids: Vec<String> = root.map(ids_of).unwrap_or_default();
     ids.extend(mod_dir.map(ids_of).unwrap_or_default());

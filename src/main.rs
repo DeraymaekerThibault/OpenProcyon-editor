@@ -302,6 +302,7 @@ fn panel(
     project_panel::forget_selection(&mut seen_opened, &project, &mut ships, &mut weapons, &mut ship, &mut link);
     let ctx = contexts.ctx_mut()?;
     project_panel::quit_dialog(ctx, &mut project);
+    project_panel::opening_window(ctx, &project);
     let mut root = egui::Ui::new(ctx.clone(), "root".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
     let import = assets.dir.as_deref().filter(|d| d.is_dir());
     // Every play-test runs the Play-test tab's way: a tab that asks for one (Maps, Missions) is sent there.
@@ -444,10 +445,8 @@ fn panel(
             Tab::Maps => {}
             Tab::Ship3d => {}
             Tab::Playtest => {
-                // The mod's maps and ships too, when a mod is open (its overlay holds the import plus the mod).
-                let root = project.project.as_ref().map(|p| p.root.clone()).or_else(|| assets.dir.clone()).filter(|d| d.is_dir());
-                let maps = playtest_panel::map_ids_with_mod(root.as_deref(), project.project.as_ref().map(|p| p.dir.as_path()));
-                let ships = playtest_panel::ship_ids_with_mod(root.as_deref(), project.project.as_ref().map(|p| p.dir.as_path()));
+                // The mod's maps and ships too, when a mod is open.
+                let (maps, ships) = playtest_panel::picker_ids(assets.dir.as_deref(), project.project.as_ref());
                 let unsaved = project.project.as_ref().map_or(0, |p| p.dirty_rels().len());
                 playtest_panel::show(ui, &mut playtest, project.project.as_ref().map(|p| p.dir.as_path()), unsaved, &maps, &ships);
             }

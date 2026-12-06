@@ -286,10 +286,16 @@ fn the_skirmish_sections_button_opens_the_script_in_the_missions_tab_without_the
     let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
     let has = |needle: &str| texts.iter().any(|t| t.contains(needle));
     assert!(has("skirmish script]"), "the picker says it is a script: {texts:?}");
+    assert!(has("Add volume"), "the plan is there: the first page is the rules and the plan");
+    assert!(!has("A skirmish script: its players"), "one page at a time");
+    // the ships page
+    rig.click_text("Ships and players");
+    let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
+    let has = |needle: &str| texts.iter().any(|t| t.contains(needle));
     assert!(has("A skirmish script: its players, teams and ships are the map's"));
     for gone in ["The human's start", "Add player", "Add ship"] {
         assert!(!has(gone), "{gone:?} is a mission's, not a script's");
     }
-    assert!(has("Add volume"), "the plan is there");
+    assert!(!has("Add volume"), "one page at a time");
     let _ = std::fs::remove_dir_all(&root);
 }
