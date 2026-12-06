@@ -367,21 +367,30 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
     }
-    ui.horizontal(|ui| {
-        ui.label("Filter");
-        ui.text_edit_singleline(&mut st.filter);
-    });
-    let rows = ship_rows(listing, entry, unsaved, &st.filter);
-    egui::ScrollArea::vertical().id_salt("ship-list").max_height((height - 120.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
-        for r in &rows {
-            let mark = if r.unsaved { format!("{} ", crate::theme::UNSAVED_MARK) } else { String::new() };
-            let text = format!("{mark}{}  [{}]", r.id, r.status.label());
-            if ui.selectable_label(st.selected.as_deref() == Some(r.id.as_str()), text).clicked() {
-                st.selected = Some(r.id.clone());
-                st.focus = None;
+    let rows = ship_rows(listing, entry, unsaved, "");
+    let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved }).collect();
+    let duplicate = ps.project.is_some().then_some("A new ship that extends this one (only what you change is saved)");
+    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 120.0).max(120.0), duplicate) {
+        Some(crate::entity_list::Act::Select(id)) => {
+            st.selected = Some(id);
+            st.focus = None;
+        }
+        Some(crate::entity_list::Act::Duplicate(from)) => {
+            if let Some(p) = &mut ps.project {
+                let taken: Vec<&str> = listing.iter().map(String::as_str).collect();
+                let id = crate::entity_list::copy_name(&from, "_", &taken);
+                match new_ship_extending(p, &id, &from) {
+                    Ok(()) => {
+                        st.selected = Some(id.clone());
+                        st.focus = None;
+                        st.status = format!("{id} extends {from}; nothing is written until you change something and save.");
+                    }
+                    Err(e) => st.status = e,
+                }
             }
         }
-    });
+        None => {}
+    }
     if ps.project.is_some() {
         new_ship_ui(ui, st, ps, listing);
     }

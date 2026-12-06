@@ -266,20 +266,29 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Filter");
-                ui.text_edit_singleline(&mut st.filter);
-            });
-            let rows = entry_rows(&project.docs[i], &st.filter);
-            egui::ScrollArea::vertical().id_salt("weapon-list").max_height((height - 200.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
-                for r in &rows {
-                    let mark = r.tag();
-                    if ui.selectable_label(st.selected.as_deref() == Some(r.name.as_str()), format!("{}  {mark}", r.name)).clicked() {
-                        st.selected = Some(r.name.clone());
-                        st.focus = None;
+            let rows = entry_rows(&project.docs[i], "");
+            let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false }).collect();
+            let hover = "A copy of this entry under a new name (a retail entry's copy carries the game's data: change what you need)";
+            match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), Some(hover)) {
+                Some(crate::entity_list::Act::Select(name)) => {
+                    st.selected = Some(name);
+                    st.focus = None;
+                }
+                Some(crate::entity_list::Act::Duplicate(from)) => {
+                    let taken: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+                    let name = crate::entity_list::copy_name(&from, " ", &taken);
+                    match duplicate_edits(&project.docs[i].edited, &from, &name) {
+                        Ok(e) => {
+                            edits = e;
+                            label = format!("Duplicate {from} as {name}");
+                            st.status = duplicate_warning(&project.docs[i], &from).unwrap_or_default();
+                            st.selected = Some(name);
+                        }
+                        Err(e) => st.status = e,
                     }
                 }
-            });
+                None => {}
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("New {}", table.word()));
                 ui.text_edit_singleline(st.new_name());
@@ -404,20 +413,15 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Filter");
-                ui.text_edit_singleline(&mut st.filter);
-            });
-            let filter = st.filter.trim().to_lowercase();
-            egui::ScrollArea::vertical().id_salt("weapon-list-retail").max_height((height - 40.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
-                for k in doc.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| !k.starts_with('$') && (filter.is_empty() || k.to_lowercase().contains(&filter))) {
-                    // every entry of the import is retail
-                    if ui.selectable_label(st.selected.as_deref() == Some(k.as_str()), format!("{k}  [retail]")).clicked() {
-                        st.selected = Some(k.clone());
-                        st.focus = None;
-                    }
-                }
-            });
+            let names: Vec<&str> = doc.as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str).filter(|k| !k.starts_with('$')).collect();
+            // every entry of the import is retail
+            let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "retail", unsaved: false }).collect();
+            if let Some(crate::entity_list::Act::Select(name)) =
+                crate::entity_list::show(ui, "weapon-list-retail", &list, &mut st.filter, st.selected.as_deref(), (height - 40.0).max(120.0), None)
+            {
+                st.selected = Some(name);
+                st.focus = None;
+            }
         });
         ui.separator();
         let width = ui.available_width();

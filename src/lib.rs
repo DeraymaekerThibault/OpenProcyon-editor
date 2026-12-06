@@ -5,6 +5,7 @@ pub mod checks;
 pub mod compare;
 pub mod dotenv;
 pub mod edit;
+pub mod entity_list;
 pub mod export;
 pub mod form;
 pub mod launch;
