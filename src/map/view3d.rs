@@ -568,7 +568,7 @@ pub fn toolbar(ui: &mut egui::Ui, v3: &mut View3d) {
     if missing > 0 {
         let mut names: Vec<String> = v3.models.slots.iter().filter_map(|(k, s)| matches!(s, Slot::Failed(_)).then_some(k.clone())).collect();
         names.sort();
-        ui.colored_label(egui::Color32::YELLOW, format!("{missing} without a model (drawn as markers)")).on_hover_text(names.join("\n"));
+        ui.colored_label(crate::theme::WARNING, format!("{missing} without a model (drawn as markers)")).on_hover_text(names.join("\n"));
     }
     r.on_hover_text("Right drag orbits, middle drag pans, the wheel zooms. Click selects (shift adds, ctrl toggles); drag the blue arrow to change the height.");
 }

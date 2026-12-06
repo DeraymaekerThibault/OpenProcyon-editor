@@ -447,7 +447,7 @@ pub fn show(ui: &mut egui::Ui, t: &mut State) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!("Scenery points of {ty}"));
         match &t.retail {
-            Some(why) => ui.colored_label(egui::Color32::YELLOW, format!("{why}: points shown read-only")),
+            Some(why) => ui.colored_label(crate::theme::WARNING, format!("{why}: points shown read-only")),
             None => ui.label("a type of this mod"),
         };
     });

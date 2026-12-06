@@ -693,7 +693,7 @@ impl Panel {
     }
 }
 
-const RED: egui::Color32 = egui::Color32::LIGHT_RED;
+const RED: egui::Color32 = crate::theme::DANGER;
 
 /// A text box for a list-valued field: shows what is typed, writes what it parses to (`None` from `parse` is not written and shown
 /// red). Returns the new value when it changed.
@@ -1184,7 +1184,7 @@ fn play_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &s
             if let Some(child) = st.run(started) {
                 st.child = Some(child);
                 st.last_play.clear();
-                st.info = format!("Game started through the lobby on {id}. The lobby opens on the map.");
+                st.info = format!("Game started on {id} with the lobby settings above (points, fleet limit, computers).");
             }
         }
     }

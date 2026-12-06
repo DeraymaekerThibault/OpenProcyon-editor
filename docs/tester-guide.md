@@ -23,7 +23,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 ## 1. Make a new mod
 
 1. In the left panel, under "Mod", click "New mod...", pick an empty folder outside your import and outside this repository, set the
-   Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Make mod".
+   Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
 2. The status line says "Made <folder> with a new mod.json and LICENSE." The Mod tab shows `mod.json` as a form; the problems
    panel at the bottom starts checking.
 3. The same form appears in the dialog "Save this change into which mod?" (no mod open, first edit on the Ships or Weapons tab,
@@ -62,7 +62,7 @@ if you hit it, add the point again in the view instead.
 2. Type a name in the "New bullet" box, click "New bullet from scratch". The entry opens in a form.
 3. The form does not mark required fields; the Problems list at the bottom names any that are missing. The new entry is nearly empty: read the problems panel, which
    names what is missing, and fill those fields. Fill them from what you know of the game's data, or look at a retail bullet in
-   the same tab for the sort of values. Do not use "Duplicate selected under this name" on a retail entry: it shows a warning
+   the same tab for the sort of values. Do not use "Duplicate selected" on a retail entry: it shows a warning
    because the copy would carry the game's data.
 4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields the problems panel names. The bullet fields have
    a picker listing the bullet ids: pick yours. Click your bullet's name.

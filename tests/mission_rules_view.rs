@@ -48,7 +48,10 @@ impl Rig {
         let project = Project::open(&root, None).unwrap();
         Rig(common::Rig::new(SCREEN, St { project, st: State::default(), root }, |ui, s| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                rv::picker_with(ui, &mut s.project, &mut s.st);
+                // The picker's Save asks the caller to save (the editor saves through the mod's state, which reports and checks).
+                if rv::picker_with(ui, &mut s.project, &mut s.st) {
+                    s.project.save();
+                }
                 rv::show_with(ui, &mut s.project, &mut s.st);
             });
         }))

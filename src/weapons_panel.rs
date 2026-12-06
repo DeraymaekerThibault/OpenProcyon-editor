@@ -235,7 +235,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     let i = match project.open_doc(rel) {
         Ok(i) => i,
         Err(e) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(crate::theme::DANGER, e);
             return;
         }
     };
@@ -249,7 +249,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     if !project.docs[i].base.is_null() {
         // above the list, always drawn: it does not move when an entry is reverted
         if ui
-            .add_enabled(project.docs[i].can_revert(), egui::Button::new("Revert file to retail"))
+            .add_enabled(project.docs[i].can_revert(), egui::Button::new(format!("Revert all {}s to retail", table.word())))
             .on_hover_text("Take every change of the mod in this table back (one undo step); saving deletes the file when nothing is left")
             .clicked()
         {
@@ -292,7 +292,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Err(e) => st.status = e,
                     }
                 }
-                if ui.add_enabled(st.selected.is_some(), egui::Button::new("Duplicate selected under this name")).clicked()
+                if ui.add_enabled(st.selected.is_some(), egui::Button::new("Duplicate selected")).clicked()
                     && let Some(from) = st.selected.clone()
                 {
                     match duplicate_edits(&project.docs[i].edited, &from, &st.new_names[table as usize]) {

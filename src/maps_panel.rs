@@ -459,7 +459,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) -> bool {
 /// The status line (error or info), one line of height always ([`crate::layout::status_line`]).
 fn message(ui: &mut egui::Ui, st: &State) {
     let (text, colour) = match (&st.error, st.info.is_empty()) {
-        (Some(e), _) => (e.as_str(), Some(Color32::LIGHT_RED)),
+        (Some(e), _) => (e.as_str(), Some(crate::theme::DANGER)),
         (None, false) => (st.info.as_str(), None),
         _ => ("", None),
     };

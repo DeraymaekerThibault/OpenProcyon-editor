@@ -33,14 +33,14 @@ pub enum ShipStatus {
 }
 
 impl ShipStatus {
-    /// The word shown beside the ship.
+    /// The word shown beside the ship, in the layer words every list uses (retail, changed, added); "replaced" for a file that
+    /// replaces the retail ship whole rather than changing it.
     pub fn label(self) -> &'static str {
         match self {
             ShipStatus::Retail => "retail",
-            ShipStatus::Extends => "extends",
-            ShipStatus::Overrides => "overrides",
-            ShipStatus::Added => "added",
-            ShipStatus::New => "new",
+            ShipStatus::Extends => "changed",
+            ShipStatus::Overrides => "replaced",
+            ShipStatus::Added | ShipStatus::New => "added",
         }
     }
 }
@@ -375,7 +375,8 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     let rows = ship_rows(listing, entry, unsaved, &st.filter);
     egui::ScrollArea::vertical().id_salt("ship-list").max_height((height - 120.0).max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
         for r in &rows {
-            let text = format!("{}  [{}{}]", r.id, r.status.label(), if r.unsaved { ", unsaved" } else { "" });
+            let mark = if r.unsaved { format!("{} ", crate::theme::UNSAVED_MARK) } else { String::new() };
+            let text = format!("{mark}{}  [{}]", r.id, r.status.label());
             if ui.selectable_label(st.selected.as_deref() == Some(r.id.as_str()), text).clicked() {
                 st.selected = Some(r.id.clone());
                 st.focus = None;
@@ -415,7 +416,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 });
             }
             Err(e) => {
-                ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+                ui.colored_label(crate::theme::DANGER, e.to_string());
             }
         }
         return false;
@@ -424,7 +425,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let i = match project.open_doc(&rel) {
         Ok(i) => i,
         Err(e) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(crate::theme::DANGER, e);
             return false;
         }
     };
@@ -444,7 +445,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         }
         if doc.can_revert()
             && ui
-                .button(if doc.is_retail_layer() { "Revert file to retail" } else { "Revert file to its parent" })
+                .button(if doc.is_retail_layer() { "Revert to retail" } else { "Revert to parent" })
                 .on_hover_text("Take every change of the mod in this ship back (one undo step); saving deletes the mod's file when nothing is left")
                 .clicked()
         {
@@ -523,7 +524,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });
-            if ui.add_enabled(!st.new_parent.is_empty(), egui::Button::new("New ship from this one")).clicked()
+            if ui.add_enabled(!st.new_parent.is_empty(), egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
             {
                 let id = st.new_id.trim().to_string();

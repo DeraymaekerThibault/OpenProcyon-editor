@@ -40,6 +40,8 @@ pub struct State {
     version: Option<Result<String, String>>,
     plan: Option<Result<ExportPlan, String>>,
     confirmed: bool,
+    /// The last export's result, drawn under the Export section (next to its buttons, not above them).
+    export_status: String,
     /// Ids of the player's other enabled mods (read once; "Read the mod list again" clears it).
     others: Option<(Vec<String>, Option<PathBuf>)>,
 }
@@ -80,6 +82,7 @@ impl Default for State {
             version: None,
             plan: None,
             confirmed: false,
+            export_status: String::new(),
             others: None,
         }
     }
@@ -89,6 +92,8 @@ impl Default for State {
 enum Action {
     Play,
     Preview,
+    /// Plan the export zip (after saving: the zip holds the files on disk).
+    Export,
 }
 
 /// Folder names under `<import>/<kind>/` that hold `<file>`: map ids (`maps`, `map.json`) or ship ids (`ships`, `ship.json`), sorted.
@@ -205,6 +210,11 @@ impl State {
                 Ok(()) => self.status.clear(),
                 Err(e) => self.status = e,
             },
+            Action::Export => {
+                self.plan = Some(export::plan(dir));
+                self.confirmed = false;
+                self.export_status.clear();
+            }
         }
     }
 }
@@ -214,7 +224,7 @@ impl State {
 /// that asked for it starts on the next frame).
 pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, maps: &[String], ships: &[String]) {
     let Some(dir) = mod_dir else {
-        ui.label("Open a mod folder first (Mod tab).");
+        ui.label("No mod is open. Use \"Open mod...\" or \"New mod...\" in the left panel, then play-test it here.");
         return;
     };
     // An action waiting for the save to finish.
@@ -377,9 +387,21 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
 
     ui.separator();
     ui.heading("Export");
-    if ui.button("Export zip...").clicked() {
-        st.plan = Some(export::plan(dir));
-        st.confirmed = false;
+    // The zip holds the files on disk: unsaved edits are saved first, always, and a plan made before an edit is dropped.
+    if unsaved > 0 && !st.save_requested {
+        st.plan = None;
+    }
+    let export_hint = if unsaved > 0 { "Saves the unsaved documents first, then lists what goes into the zip" } else { "Lists what goes into the zip" };
+    if ui.button("Export zip...").on_hover_text(export_hint).clicked() {
+        if unsaved > 0 {
+            st.save_requested = true;
+            st.pending = Some(Action::Export);
+        } else {
+            st.run(dir, Action::Export);
+        }
+    }
+    if unsaved > 0 {
+        ui.weak(format!("{unsaved} unsaved document{} will be saved before the export.", if unsaved == 1 { "" } else { "s" }));
     }
     let mut finish = false;
     match &st.plan {
@@ -403,11 +425,14 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     if finish && let Some(Ok(plan)) = &st.plan {
         let out: Option<PathBuf> = rfd::FileDialog::new().set_file_name(format!("{}.zip", plan.id)).add_filter("zip", &["zip"]).save_file();
         if let Some(out) = out {
-            st.status = match export::write_zip(plan, &out) {
+            st.export_status = match export::write_zip(plan, &out) {
                 Ok(()) => format!("Exported {}", out.display()),
                 Err(e) => e,
             };
         }
+    }
+    if !st.export_status.is_empty() {
+        ui.label(&st.export_status);
     }
     // Last of the controls and results: ticking "Load only this mod" removes this notice, and nothing above it may move when it goes
     // (only the preview picture below it does).

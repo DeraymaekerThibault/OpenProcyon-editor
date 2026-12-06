@@ -16,11 +16,14 @@ pub fn tab(ui: &mut egui::Ui, ps: &mut project_panel::State) {
         ui.label("Open or make a mod folder in the left panel to edit its missions.");
         return;
     };
-    sections(ui, project);
+    if sections(ui, project) {
+        ps.save();
+    }
 }
 
-fn sections(ui: &mut egui::Ui, project: &mut Project) {
-    rules_view::picker(ui, project);
+/// Draws the sections; returns true when the picker's Save was clicked.
+fn sections(ui: &mut egui::Ui, project: &mut Project) -> bool {
+    let save = rules_view::picker(ui, project);
     retail_notice(ui, project);
     ui.separator();
     // Campaign works without a mission; the other sections need one.
@@ -28,7 +31,7 @@ fn sections(ui: &mut egui::Ui, project: &mut Project) {
         ui.label("Pick a mission above or make a new one.");
         ui.separator();
         section(ui, "Campaign", |ui| campaign::show(ui, project));
-        return;
+        return save;
     }
     section(ui, "Players, ships and groups", |ui| ships::show(ui, project));
     section(ui, "Tasks and the end", |ui| tasks::show(ui, project));
@@ -36,6 +39,7 @@ fn sections(ui: &mut egui::Ui, project: &mut Project) {
     section(ui, "Speech and messages", |ui| speech::show(ui, project));
     section(ui, "Campaign", |ui| campaign::show(ui, project));
     section(ui, "Play-test report", |ui| report::show(ui, project));
+    save
 }
 
 /// Width from which the rule list and the plan sit side by side; below it the plan is under the list. PROVISIONAL.
@@ -70,7 +74,7 @@ fn retail_notice(ui: &mut egui::Ui, project: &Project) {
     }
     egui::CollapsingHeader::new(format!("{id} extends a retail mission: what saves as a diff")).default_open(true).show(ui, |ui| {
         for n in notes {
-            ui.colored_label(egui::Color32::YELLOW, format!("- {n}"));
+            ui.colored_label(crate::theme::WARNING, format!("- {n}"));
         }
     });
 }

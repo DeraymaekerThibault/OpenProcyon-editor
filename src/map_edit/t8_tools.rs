@@ -170,7 +170,7 @@ pub fn toolbar(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str
     }
     t.form_h = form_h;
     let (text, colour) = match (&t.error, t.info.is_empty()) {
-        (Some(e), _) => (e.clone(), Some(Color32::LIGHT_RED)),
+        (Some(e), _) => (e.clone(), Some(crate::theme::DANGER)),
         (None, false) => (t.info.clone(), None),
         _ => (String::new(), None),
     };

@@ -48,6 +48,25 @@ pub fn reserved(ui: &mut egui::Ui, height: &mut f32, show: bool, add: impl FnOnc
     *height = height.max(r.response.rect.height());
 }
 
+/// A button with a fixed id, so tests and focus code can find it again across frames. It is drawn like egui's own button (padding,
+/// height, fill, hover outline, corner radius from the style); `selected` draws it like a selected `Button::selectable`, and
+/// `text_color` overrides the text (a refused action is drawn in the weak text colour, with its reason as hover text).
+pub fn id_button(ui: &mut egui::Ui, id: egui::Id, text: &str, selected: bool, text_color: Option<Color32>) -> egui::Response {
+    let pad = ui.spacing().button_padding;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+    let size = (galley.size() + pad * 2.0).max(egui::vec2(0.0, ui.spacing().interact_size.y));
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let v = ui.style().interact_selectable(&resp, selected);
+        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, egui::StrokeKind::Inside);
+        let col = text_color.unwrap_or(v.text_color());
+        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, col);
+    }
+    resp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

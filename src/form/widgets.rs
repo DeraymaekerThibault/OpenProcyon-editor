@@ -51,8 +51,8 @@ impl Choice<'_> {
     }
 }
 
-const ERROR: Color32 = Color32::from_rgb(230, 90, 90);
-const WARNING: Color32 = Color32::from_rgb(225, 185, 60);
+const ERROR: Color32 = crate::theme::DANGER;
+const WARNING: Color32 = crate::theme::WARNING;
 
 /// Where a row sits, which decides its extra buttons.
 #[derive(Clone, Copy)]
@@ -170,7 +170,7 @@ impl<'a> St<'a> {
     /// Outline the focused field and scroll it into view the first frame.
     fn mark(&self, ui: &egui::Ui, rect: egui::Rect, ptr: &str) {
         if self.is_focus(ptr) {
-            ui.painter().rect_stroke(rect.expand(2.0), 3.0, Stroke::new(1.5, WARNING), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(rect.expand(2.0), 3.0, Stroke::new(1.5, crate::theme::FOCUS), egui::StrokeKind::Outside);
             if self.fresh {
                 ui.scroll_to_rect(rect, Some(Align::Center));
             }
@@ -194,8 +194,8 @@ impl<'a> St<'a> {
         let o = self.origin(ptr)?;
         let color = match o {
             Origin::Inherited => ui.visuals().weak_text_color(),
-            Origin::Overridden => Color32::from_rgb(110, 170, 240),
-            Origin::Added => Color32::from_rgb(110, 200, 130),
+            Origin::Overridden => crate::theme::LAYER_OVERRIDDEN,
+            Origin::Added => crate::theme::LAYER_ADDED,
         };
         let hover = match (o, self.base_at(ptr)) {
             (Origin::Inherited, Some(b)) => format!("Same as the parent: {}", long(b)),

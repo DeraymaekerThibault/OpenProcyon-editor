@@ -9,12 +9,47 @@ use std::path::{Path, PathBuf};
 use crate::project::layers::LayerKind;
 use crate::project::problems::{self, Checker};
 use crate::project::{NewMod, Notice, Project};
+#[cfg(test)]
+use egui_kittest::kittest::Queryable;
 
 /// What the user clicked in the problems list: later packages open the file and the field. `path` is the finding's dotted path.
 #[derive(Resource, Default, Clone, Debug, PartialEq, Eq)]
 pub struct Focus {
     pub rel: String,
     pub path: String,
+}
+
+/// Which tab edits the file a problem names, and what to open there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Destination {
+    /// The Mod tab's `mod.json` form.
+    ModJson,
+    /// The Ships tab (it selects the ship and the field itself).
+    Ships,
+    /// The Weapons tab (it selects the entry and the field itself).
+    Weapons,
+    /// The Maps tab, showing map `id` (`maps/<id>/map.json`).
+    Map(String),
+    /// The Missions tab, with mission or skirmish script `id` open (any other file under `maps/<id>/`).
+    Mission(String),
+}
+
+/// Where a click on a problem in file `rel` leads; `None` for a file no tab edits.
+pub fn destination(rel: &str) -> Option<Destination> {
+    if rel == "mod.json" {
+        return Some(Destination::ModJson);
+    }
+    if crate::ships_panel::ship_id_of(rel).is_some() {
+        return Some(Destination::Ships);
+    }
+    if crate::weapons_panel::Table::of_file(rel).is_some() {
+        return Some(Destination::Weapons);
+    }
+    let (id, file) = rel.strip_prefix("maps/")?.split_once('/')?;
+    if id.is_empty() || file.is_empty() {
+        return None;
+    }
+    Some(if file == crate::map::doc::MAP_FILE { Destination::Map(id.into()) } else { Destination::Mission(id.into()) })
 }
 
 /// The open mod, its problems and the messages to show.
@@ -37,9 +72,34 @@ pub struct State {
     save_row_y: f32,
     /// Ctrl+S was pressed in a text field: the save waits one frame so the field's own commit (on losing focus) is in it.
     save_after: bool,
+    /// The window's close button was pressed with unsaved documents: [`quit_dialog`] asks what to do.
+    pub quit_asked: bool,
+    /// The user chose to quit: the app exits on the next frame.
+    pub quit_now: bool,
+    /// A click in the problems list named a field of `mod.json`: the Mod tab outlines it and scrolls to it (a JSON pointer).
+    pub mod_focus: Option<String>,
 }
 
 impl State {
+    /// Shows `text` as the mod's status message.
+    pub fn set_status(&mut self, text: String) {
+        self.status = text;
+    }
+
+    /// The number of documents with unsaved edits (0 with no mod open).
+    pub fn unsaved(&self) -> usize {
+        self.project.as_ref().map_or(0, |p| p.dirty_rels().len())
+    }
+
+    /// The window's close button was pressed: quit at once when nothing is unsaved, else ask first.
+    pub fn close_requested(&mut self) {
+        if self.unsaved() == 0 {
+            self.quit_now = true;
+        } else {
+            self.quit_asked = true;
+        }
+    }
+
     /// Opens the mod folder `dir` (or makes one of it with `create`).
     pub fn open(&mut self, dir: &Path, import: Option<PathBuf>, create: bool) {
         let made = if create { Project::create(dir, import) } else { Project::open(dir, import).map(|p| (p, false)) };
@@ -193,6 +253,48 @@ pub fn shortcuts(ctx: &egui::Context, st: &mut State) {
     }
 }
 
+/// The window's title: the editor, then the open mod's name and `●` while it has unsaved documents.
+pub fn window_title(st: &State) -> String {
+    match &st.project {
+        None => "OpenProcyon Editor".into(),
+        Some(p) if st.unsaved() > 0 => format!("OpenProcyon Editor — {} {}", p.name(), crate::theme::UNSAVED_MARK),
+        Some(p) => format!("OpenProcyon Editor — {}", p.name()),
+    }
+}
+
+/// Asks what to do with unsaved edits when the window is being closed: save and quit, quit without saving, or cancel. A save that
+/// fails keeps the window open and shows why.
+pub fn quit_dialog(ctx: &egui::Context, st: &mut State) {
+    if !st.quit_asked {
+        return;
+    }
+    let n = st.unsaved();
+    egui::Modal::new(egui::Id::new("quit-unsaved")).show(ctx, |ui| {
+        ui.set_width(360.0);
+        ui.heading("Quit with unsaved changes?");
+        let name = st.project.as_ref().map(|p| p.name()).unwrap_or_default();
+        ui.label(format!("{name} has {n} unsaved file{}. Changes you do not save are lost.", if n == 1 { "" } else { "s" }));
+        if !st.status.is_empty() && n > 0 {
+            ui.colored_label(crate::theme::DANGER, &st.status);
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Save and quit").clicked() {
+                st.save();
+                if st.unsaved() == 0 {
+                    st.quit_now = true;
+                }
+            }
+            if ui.button("Quit without saving").clicked() {
+                st.quit_now = true;
+            }
+            if ui.button("Cancel").clicked() {
+                st.quit_asked = false;
+            }
+        });
+    });
+}
+
 /// The left panel's mod section.
 pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
     ui.separator();
@@ -211,7 +313,7 @@ pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
         crate::which_mod::new_form_fields(ui, &mut form, "side-new-mod-licence");
         let (mut make, mut cancel) = (false, false);
         ui.horizontal(|ui| {
-            make = ui.add_enabled(form.ready(), egui::Button::new("Make mod")).clicked();
+            make = ui.add_enabled(form.ready(), egui::Button::new("Create mod")).clicked();
             cancel = ui.button("Cancel").clicked();
         });
         if cancel {
@@ -254,7 +356,7 @@ pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
     let conflicts: Vec<String> = p.docs.iter().filter(|d| d.conflict.is_some()).map(|d| d.rel.clone()).collect();
     let mut resolve: Option<(String, bool)> = None;
     for rel in &conflicts {
-        ui.colored_label(egui::Color32::YELLOW, format!("{rel} changed on disk and has unsaved edits"));
+        ui.colored_label(crate::theme::WARNING, format!("{rel} changed on disk and has unsaved edits"));
         ui.horizontal(|ui| {
             if ui.button("Reload from disk").clicked() {
                 resolve = Some((rel.clone(), true));
@@ -277,7 +379,7 @@ pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
     for (i, n) in st.notices.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             ui.label(&n.text);
-            if ui.small_button("x").clicked() {
+            if ui.small_button("Dismiss").clicked() {
                 dismiss = Some(i);
             }
         });
@@ -294,8 +396,8 @@ pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
         egui::ScrollArea::vertical().id_salt("mod-layers").auto_shrink([false, true]).show(ui, |ui| {
             for r in &rows {
                 let color = match r.kind {
-                    LayerKind::Skipped => egui::Color32::LIGHT_RED,
-                    LayerKind::Unsaved => egui::Color32::YELLOW,
+                    LayerKind::Skipped => crate::theme::DANGER,
+                    LayerKind::Unsaved => crate::theme::UNSAVED,
                     _ => ui.visuals().text_color(),
                 };
                 let text = if r.note.is_empty() { format!("{}: {}", r.kind.label(), r.file) } else { format!("{}: {} ({})", r.kind.label(), r.file, r.note) };
@@ -360,7 +462,7 @@ pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
 }
 
 fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus) {
-    let color = if f.level == Level::Error { egui::Color32::LIGHT_RED } else { egui::Color32::YELLOW };
+    let color = if f.level == Level::Error { crate::theme::DANGER } else { crate::theme::WARNING };
     let place = match (f.file.is_empty(), f.path.is_empty()) {
         (true, _) => String::new(),
         (false, true) => format!("{}: ", f.file),
@@ -397,11 +499,12 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
             ui.label(format!("{}/mod.json{}", p.dir.display(), if p.docs[i].dirty { " (unsaved)" } else { "" }));
             let schema = mod_schema();
             let notes = notes_for(&st.findings, "mod.json");
+            let focus = st.mod_focus.take();
             let (edits, typing) = crate::form::show_typed(
                 ui,
                 &schema,
                 &p.docs[i].edited,
-                &crate::form::FormCtx { base: None, findings: &notes, focus: None, hidden: &[], choices: &[] },
+                &crate::form::FormCtx { base: None, findings: &notes, focus: focus.as_deref(), hidden: &[], choices: &[] },
                 egui::Id::new("mod.json form"),
             );
             if !edits.is_empty()
@@ -411,7 +514,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
             }
         }
         Err(e) => {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(crate::theme::DANGER, e);
         }
     }
 }
@@ -575,6 +678,70 @@ mod tests {
     }
 
     #[test]
+    fn the_window_title_names_the_mod_and_marks_unsaved_work() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-title-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::default();
+        assert_eq!(window_title(&st), "OpenProcyon Editor");
+        st.open(&dir.join("m"), None, true);
+        let name = st.project.as_ref().unwrap().name();
+        assert_eq!(window_title(&st), format!("OpenProcyon Editor — {name}"));
+        let edit = crate::edit::Edit::set("/description", serde_json::json!("changed"));
+        st.project.as_mut().unwrap().apply_form("mod.json", "Edit mod.json", vec![edit], false).unwrap();
+        assert_eq!(window_title(&st), format!("OpenProcyon Editor — {name} ●"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_asks_only_when_something_is_unsaved_and_each_answer_does_what_it_says() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-quit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::default();
+        st.close_requested();
+        assert!(st.quit_now && !st.quit_asked, "no mod: quits at once");
+        let mut st = State::default();
+        st.open(&dir.join("m"), None, true);
+        st.close_requested();
+        assert!(st.quit_now && !st.quit_asked, "nothing unsaved: quits at once");
+        let edit = || vec![crate::edit::Edit::set("/description", serde_json::json!("changed"))];
+        // An unsaved mod with the question open; then the dialog's button `label` is clicked.
+        let answer = |name: &str, label: &str| -> State {
+            let mut st = State::default();
+            st.open(&dir.join(name), None, true);
+            st.project.as_mut().unwrap().apply_form("mod.json", "Edit mod.json", edit(), false).unwrap();
+            st.close_requested();
+            assert!(st.quit_asked && !st.quit_now, "unsaved: asks first");
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(800.0, 600.0)).build_ui_state(|ui, st: &mut State| quit_dialog(ui.ctx(), st), st);
+            h.run();
+            h.get_by_label(label).click();
+            h.run();
+            std::mem::take(h.state_mut())
+        };
+        let st = answer("cancel", "Cancel");
+        assert!(!st.quit_asked && !st.quit_now && st.unsaved() == 1, "Cancel keeps the edits and the window");
+        let st = answer("discard", "Quit without saving");
+        assert!(st.quit_now && st.unsaved() == 1, "quits, nothing written");
+        let st = answer("save", "Save and quit");
+        assert!(st.quit_now && st.unsaved() == 0, "saved, then quits: {}", st.status);
+        assert!(std::fs::read_to_string(dir.join("save/mod.json")).unwrap().contains("changed"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_file_a_problem_can_name_leads_to_the_tab_that_edits_it() {
+        use Destination::*;
+        assert_eq!(destination("mod.json"), Some(ModJson));
+        assert_eq!(destination("ships/Ship_A/ship.json"), Some(Ships));
+        assert_eq!(destination(crate::weapons_panel::Table::Guns.rel()), Some(Weapons));
+        assert_eq!(destination("maps/isles/map.json"), Some(Map("isles".into())));
+        assert_eq!(destination("maps/m1/mission.json"), Some(Mission("m1".into())));
+        assert_eq!(destination("maps/m1/script.json"), Some(Mission("m1".into())));
+        assert_eq!(destination("maps/m1/speech/intro.wav"), Some(Mission("m1".into())));
+        assert_eq!(destination("LICENSE"), None);
+        assert_eq!(destination("maps/"), None);
+    }
+
+    #[test]
     fn did_you_mean_is_printed_once() {
         let mut f = Finding::new(Level::Error, "", "", "", "gun 'Gunn' is not in guns.json (did you mean 'Gun'?)");
         f.suggestion = Some("Gun".into());
@@ -594,7 +761,7 @@ mod tests {
                 egui::Frame::NONE.show(ui, |ui| {
                     ui.set_max_width(280.0);
                     let r = ui.scope(|ui| {
-                        layer_row(ui, egui::Color32::YELLOW, "unsaved: ships/Ship_With_A_Rather_Long_Identifier/ship.json", true);
+                        layer_row(ui, crate::theme::UNSAVED, "unsaved: ships/Ship_With_A_Rather_Long_Identifier/ship.json", true);
                         layer_row(ui, egui::Color32::WHITE, "merged: data/weapons/bullets.json", false);
                     });
                     widest = r.response.rect.width();

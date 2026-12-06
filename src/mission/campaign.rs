@@ -155,10 +155,10 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
             match row.status {
                 Status::Ok => {}
                 Status::Missing => {
-                    ui.colored_label(egui::Color32::YELLOW, "no mission.json for this id");
+                    ui.colored_label(crate::theme::WARNING, "no mission.json for this id");
                 }
                 Status::Retail => {
-                    ui.colored_label(egui::Color32::YELLOW, "replaces the retail mission, not listed");
+                    ui.colored_label(crate::theme::WARNING, "replaces the retail mission, not listed");
                 }
             }
             if ui.add_enabled(i > 0, egui::Button::new("Up").small()).clicked() {
@@ -200,6 +200,6 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         }
     });
     if let Some(e) = ui.data(|d| d.get_temp::<String>(root.with("error"))) {
-        ui.colored_label(egui::Color32::LIGHT_RED, e);
+        ui.colored_label(crate::theme::DANGER, e);
     }
 }

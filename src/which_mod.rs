@@ -150,7 +150,7 @@ pub fn window(ctx: &egui::Context, st: &mut State, import: Option<&Path>) {
             Some(f) => {
                 new_form_fields(ui, f, "which-mod-licence");
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(f.ready(), egui::Button::new("Make mod")).clicked()
+                    if ui.add_enabled(f.ready(), egui::Button::new("Create mod")).clicked()
                         && let Some(dir) = f.dir.clone()
                     {
                         answer = Some(Choice::New { dir, id: f.id.clone(), licence: f.licence, author: f.author.clone() });

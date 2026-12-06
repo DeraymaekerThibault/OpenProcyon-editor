@@ -69,7 +69,12 @@ fn main() {
         .init_resource::<weapons_panel::State>()
         // The egui context belongs to the 2D camera, whichever camera spawns first (the 3D ship view has its own, below it).
         .insert_resource(EguiGlobalSettings { auto_create_primary_context: false, ..default() })
-        .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(Window { title: "OpenProcyon Editor".into(), ..default() }), ..default() }))
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window { title: "OpenProcyon Editor".into(), ..default() }),
+            // The close button asks first when there are unsaved edits (`quit_guard`).
+            close_when_requested: false,
+            ..default()
+        }))
         .add_plugins(EguiPlugin::default())
         .add_plugins(ship_view::scene::plugin)
         .add_plugins(openprocyon_editor::map::view3d::plugin) // T9
@@ -80,6 +85,7 @@ fn main() {
         .add_systems(Update, screenshot_and_exit)
         .add_systems(EguiPrimaryContextPass, panel)
         .add_systems(Update, project_panel::poll_system)
+        .add_systems(Update, (quit_guard, window_title))
         // After the 3D view's own Update systems: its edits go to the undo stack, undo and redo show in the view.
         .add_systems(PostUpdate, ships_panel::sync_system)
         .run();
@@ -135,6 +141,27 @@ fn apply_flags(
     }
 }
 
+/// The close button: quits at once with nothing unsaved, else the Save / Quit without saving / Cancel question (drawn by `panel`)
+/// decides; `quit_now` set by either ends the app.
+fn quit_guard(mut requests: MessageReader<bevy::window::WindowCloseRequested>, mut project: ResMut<project_panel::State>, mut exit: MessageWriter<AppExit>) {
+    if requests.read().count() > 0 {
+        project.close_requested();
+    }
+    if project.quit_now {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// Keeps the window title on the open mod and its unsaved mark.
+fn window_title(project: Res<project_panel::State>, mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    let title = project_panel::window_title(&project);
+    for mut w in &mut windows {
+        if w.title != title {
+            w.title = title.clone();
+        }
+    }
+}
+
 /// `--screenshot <file> [--frame N]`: saves the window at frame N, then exits a few frames later (once the picture is written).
 fn screenshot_and_exit(flags: Res<Flags>, mut frame: Local<u32>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
     let Some(path) = flags.0.screenshot.clone() else { return };
@@ -185,10 +212,15 @@ fn panel(
     mut weapons: ResMut<weapons_panel::State>,
     mut playtest: ResMut<playtest_panel::State>,
     mut seen_opened: Local<u64>,
+    mut themed: Local<bool>,
 ) -> Result {
+    if !std::mem::replace(&mut *themed, true) {
+        openprocyon_editor::theme::apply(contexts.ctx_mut()?);
+    }
     project_panel::shortcuts(contexts.ctx_mut()?, &mut project);
     project_panel::forget_selection(&mut seen_opened, &project, &mut ships, &mut weapons, &mut ship, &mut link);
     let ctx = contexts.ctx_mut()?;
+    project_panel::quit_dialog(ctx, &mut project);
     let mut root = egui::Ui::new(ctx.clone(), "root".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
     egui::Panel::left("side").resizable(true).default_size(300.0).size_range(260.0..=420.0).show(&mut root, |ui| {
         ui.heading("OpenProcyon Editor");
@@ -211,12 +243,35 @@ fn panel(
     egui::Panel::bottom("problems").resizable(true).show(&mut root, |ui| {
         project_panel::problems_panel(ui, &mut project, &mut focus);
     });
-    // A click in the problems list names a file: show the tab that edits it (the tab then selects the ship or entry and the field).
+    // A click in the problems list names a file: show the tab that edits it. Ships and Weapons select the entry and the field
+    // themselves (they take `focus`); the others are opened here.
     if !focus.rel.is_empty() {
-        if ships_panel::ship_id_of(&focus.rel).is_some() {
-            *tab = Tab::Ships;
-        } else if weapons_panel::Table::of_file(&focus.rel).is_some() {
-            *tab = Tab::Weapons;
+        use project_panel::Destination;
+        match project_panel::destination(&focus.rel) {
+            Some(Destination::Ships) => *tab = Tab::Ships,
+            Some(Destination::Weapons) => *tab = Tab::Weapons,
+            Some(Destination::ModJson) => {
+                *tab = Tab::Project;
+                project.mod_focus = Some(openprocyon_editor::edit::dotted_to_pointer(&focus.path));
+                *focus = Default::default();
+            }
+            Some(Destination::Map(id)) => {
+                *tab = Tab::Map;
+                if let Some(p) = &mut project.project {
+                    map.show_map(p, &id);
+                }
+                *focus = Default::default();
+            }
+            Some(Destination::Mission(id)) => {
+                // Asks for the Missions tab itself (`take_tab_request` below).
+                if let Some(p) = &mut project.project
+                    && let Err(e) = openprocyon_editor::mission::rules_view::open_from_elsewhere(ctx, p, &id)
+                {
+                    project.set_status(e);
+                }
+                *focus = Default::default();
+            }
+            None => *focus = Default::default(),
         }
     }
     // The Maps tab's "Edit in the Missions tab" (a skirmish script) asked for the Missions tab.
