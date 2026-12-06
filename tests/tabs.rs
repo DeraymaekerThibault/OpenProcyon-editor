@@ -285,7 +285,7 @@ fn the_skirmish_sections_button_opens_the_script_in_the_missions_tab_without_the
     rig.settle();
     let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
     let has = |needle: &str| texts.iter().any(|t| t.contains(needle));
-    assert!(has("(skirmish script)"), "the picker says it is a script: {texts:?}");
+    assert!(has("skirmish script]"), "the picker says it is a script: {texts:?}");
     assert!(has("A skirmish script: its players, teams and ships are the map's"));
     for gone in ["The human's start", "Add player", "Add ship"] {
         assert!(!has(gone), "{gone:?} is a mission's, not a script's");

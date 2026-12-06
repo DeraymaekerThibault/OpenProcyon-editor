@@ -23,6 +23,16 @@ pub fn fixed_width<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui:
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), add).inner
 }
 
+/// Draws `add` in all of the space `ui` has left, at that width exactly: a row that does not wrap is cut at the edge instead of
+/// widening `ui` (a side panel grows to fit what it holds, which would narrow what is beside it and move it).
+pub fn fixed_column<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let rect = ui.available_rect_before_wrap();
+    ui.allocate_rect(rect, egui::Sense::hover());
+    let mut col = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+    col.set_clip_rect(rect.intersect(ui.clip_rect()));
+    add(&mut col)
+}
+
 /// Whether Enter was pressed in the text field `r` this frame (the field lost focus to Enter). A "new name" box adds its entry on it.
 pub fn entered(ui: &egui::Ui, r: &egui::Response) -> bool {
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))

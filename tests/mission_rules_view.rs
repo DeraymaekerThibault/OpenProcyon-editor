@@ -48,10 +48,7 @@ impl Rig {
         let project = Project::open(&root, None).unwrap();
         Rig(common::Rig::new(SCREEN, St { project, st: State::default(), root }, |ui, s| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                // The picker's Save asks the caller to save (the editor saves through the mod's state, which reports and checks).
-                if rv::picker_with(ui, &mut s.project, &mut s.st) {
-                    s.project.save();
-                }
+                rv::picker_with(ui, &mut s.project, &mut s.st);
                 rv::show_with(ui, &mut s.project, &mut s.st);
             });
         }))
@@ -303,7 +300,7 @@ fn save_writes_the_mission_files() {
     let mut r = Rig::new("save");
     r.open_mission();
     r.click(wid("add-rule"));
-    r.click(wid("save"));
+    r.project.save(); // the mod bar's Save
     let written: Value = serde_json::from_slice(&std::fs::read(r.root.join("maps/tst/mission.json")).unwrap()).unwrap();
     assert_eq!(mdoc::rules(&written).len(), 1);
     assert!(r.root.join("maps/tst/media.json").is_file() && r.root.join("maps/tst/map.json").is_file());

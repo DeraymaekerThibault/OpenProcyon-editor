@@ -107,6 +107,8 @@ pub struct State {
     pub only_problems: bool,
     /// The id typed in "New mission".
     pub new_id: String,
+    /// The mission list's filter.
+    pub list_filter: String,
     /// The last thing that was refused or done, shown under the picker.
     pub status: String,
     /// The text of the rename box of the selected rule, while it is being typed.
@@ -169,7 +171,6 @@ fn action(ui: &mut egui::Ui, id: egui::Id, text: &str, refusal: &Option<String>)
 enum Act {
     Open(String),
     NewMission(String),
-    Save,
     Select(usize),
     AddRule,
     ToggleTemplates,
@@ -197,19 +198,17 @@ fn report<T>(st: &mut State, r: Result<T, String>) -> Option<T> {
 
 // ---- the mission picker ----
 
-/// The top of the tab: the missions of the mod and the import, a "New mission" box, Save. Opening one makes it the selected mission
-/// ([`selected_mission`]). Returns true when Save was clicked: the caller saves through the mod's state, so the save is reported and
-/// the mod checked again like every other save.
-pub fn picker(ui: &mut egui::Ui, project: &mut Project) -> bool {
+/// The top of the tab: the missions of the mod and the import (the shared entity list) and a "New mission" box. Opening one makes it
+/// the selected mission ([`selected_mission`]). Save is the mod bar's.
+pub fn picker(ui: &mut egui::Ui, project: &mut Project) {
     let st = state(ui.ctx());
-    let Ok(mut st) = st.lock() else { return false };
-    picker_with(ui, project, &mut st)
+    let Ok(mut st) = st.lock() else { return };
+    picker_with(ui, project, &mut st);
 }
 
 /// [`picker`] with the state given.
-pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) -> bool {
+pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     let mut acts = vec![];
-    let mut save = false;
     let missions = mproject::list_missions(project);
     // another mod was opened since: forget the mission of the one before
     if st.mission.as_ref().is_some_and(|id| !missions.iter().any(|m| &m.id == id)) {
@@ -225,34 +224,35 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) -> 
             open(st, project, &only.id);
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.strong("Mission");
-        if missions.is_empty() {
-            ui.weak("none yet: make one below");
-        }
-        for m in &missions {
-            let badge = match m.origin {
-                Origin::Mod => "",
-                Origin::Retail => " (retail)",
-                Origin::RetailChanged => " (retail, changed)",
+    ui.strong("Missions");
+    let dirty = project.dirty_rels();
+    let rows: Vec<(String, String, bool)> = missions
+        .iter()
+        .map(|m| {
+            let origin = match m.origin {
+                Origin::Mod => "added",
+                Origin::Retail => "retail",
+                Origin::RetailChanged => "changed",
             };
-            let badge = if m.script { format!(" (skirmish script){badge}") } else { badge.to_string() };
-            let title = m.name.as_deref().filter(|n| *n != m.id).map_or(String::new(), |n| format!(" {n}"));
-            let on = st.mission.as_deref() == Some(m.id.as_str());
-            if crate::layout::id_button(ui, wid(("mission", &m.id)), &format!("{}{title}{badge}", m.id), on, None).clicked() {
-                acts.push(Act::Open(m.id.clone()));
-            }
-        }
-    });
+            let tag = if m.script { format!("{origin}, skirmish script") } else { origin.to_string() };
+            let prefix = format!("maps/{}/", m.id);
+            (m.id.clone(), tag, dirty.iter().any(|r| r.starts_with(&prefix)))
+        })
+        .collect();
+    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();
+    if let Some(crate::entity_list::Act::Select(id)) =
+        crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), None)
+    {
+        acts.push(Act::Open(id));
+    }
+    if let Some(name) = st.mission.as_ref().and_then(|id| missions.iter().find(|m| &m.id == id)).and_then(|m| m.name.as_deref()) {
+        ui.weak(format!("Open: {name}"));
+    }
     ui.horizontal(|ui| {
         ui.label("New mission");
         let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id(wid("new-id")).hint_text("id, for example my_mission").desired_width(160.0));
         if crate::layout::id_button(ui, wid("new-mission"), "Create", false, None).clicked() || crate::layout::entered(ui, &r) {
             acts.push(Act::NewMission(st.new_id.trim().to_string()));
-        }
-        let dirty = !project.dirty_rels().is_empty();
-        if crate::layout::id_button(ui, wid("save"), "Save", dirty, None).on_hover_text("Writes what changed as a diff over the import").clicked() {
-            acts.push(Act::Save);
         }
     });
     if !st.status.is_empty() {
@@ -269,11 +269,9 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) -> 
                     open(st, project, &id);
                 }
             }
-            Act::Save => save = true,
             _ => {}
         }
     }
-    save
 }
 
 impl State {
@@ -587,7 +585,7 @@ fn apply(st: &mut State, project: &mut Project, id: &str, rel: &str, acts: Vec<A
     let mut changed = false;
     for a in acts {
         let r: Result<(), String> = match a {
-            Act::Open(_) | Act::NewMission(_) | Act::Save => Ok(()),
+            Act::Open(_) | Act::NewMission(_) => Ok(()),
             Act::Select(i) => {
                 st.rule = i;
                 st.menu = None;
