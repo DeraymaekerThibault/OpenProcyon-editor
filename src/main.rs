@@ -2,7 +2,7 @@
 //! It ships no game content and reads only what the player imported with the engine (docs/roadmap.md).
 
 use openprocyon_editor::ship_view::{self, ShipView};
-use openprocyon_editor::{maps_panel, missions_panel, playtest_panel, project_panel, ships_panel, startup, weapons_panel, which_mod};
+use openprocyon_editor::{maps_panel, missions_panel, playtest_panel, project_panel, ships_panel, startup, weapons_panel};
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext, egui};
@@ -410,7 +410,6 @@ fn panel(
             central = central.frame(egui::Frame::central_panel(&ctx.global_style()).fill(egui::Color32::TRANSPARENT));
         }
         central.show(&mut root, |ui| maps_panel::tab(ui, &mut map, &mut project));
-        which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
         return Ok(());
     }
     egui::CentralPanel::default().show(&mut root, |ui| {
@@ -453,7 +452,7 @@ fn panel(
     if std::mem::take(&mut playtest.save_requested) {
         project.save();
     }
-    which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
+
     Ok(())
 }
 

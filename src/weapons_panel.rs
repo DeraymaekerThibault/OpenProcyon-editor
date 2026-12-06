@@ -352,7 +352,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     let pointer = st.focus.take();
                     let inherited = doc.base.get(&name);
                     let hidden = hidden_fields(table, entry);
-                    let ctx = crate::form::FormCtx { base: inherited, findings: &entry_notes(&notes, &name), focus: pointer.as_deref(), hidden: &hidden, choices: &[] };
+                    let ctx =
+                        crate::form::FormCtx { base: inherited, findings: &entry_notes(&notes, &name), focus: pointer.as_deref(), hidden: &hidden, choices: &[], read_only: false };
                     let schema = &schemas[table as usize];
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
                     if !shown.is_empty() {
@@ -382,13 +383,13 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     }
 }
 
-/// The tab with no mod open: the import's table, editable; the first edit asks "which mod?" (see [`crate::which_mod`]).
+/// The tab with no mod open: the import's table, read-only (a change needs a mod to be saved in).
 fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, import: Option<&std::path::Path>, schemas: &[Value; 2]) {
     let Some(import) = import else {
         ui.label("No imported assets found: import your own copy of the game with the engine first.");
         return;
     };
-    ui.label("No mod open: your first change asks which mod to save it in (the game's own files are never changed).");
+    project_panel::read_only_bar(ui, ps, "the game's own guns and bullets");
     ui.horizontal(|ui| {
         ui.selectable_value(&mut st.table, Table::Guns, "Guns");
         ui.selectable_value(&mut st.table, Table::Bullets, "Bullets");
@@ -399,7 +400,6 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
         ui.label(format!("{rel} is not in the import."));
         return;
     };
-    let mut shown = vec![];
     let height = (crate::ships_panel::remaining_height(ui) - 8.0).max(300.0);
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
@@ -429,17 +429,12 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
             egui::ScrollArea::vertical().id_salt("weapon-detail-retail").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 ui.strong(&name);
                 let pointer = st.focus.take();
-                // no mod: the retail entry is both the base and what is edited, so every field reads "inherited"
-                let ctx = crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[] };
-                shown = crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
+                // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"
+                let ctx = crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[], read_only: true };
+                crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
             });
         });
     });
-    if !shown.is_empty()
-        && let Some(name) = st.selected.clone()
-    {
-        crate::which_mod::propose(ps, crate::which_mod::Pending { rel: rel.to_string(), label: format!("Edit {name}"), edits: prefix_edits(&name, shown) });
-    }
 }
 
 /// The tab's edits applied through the project, for tests and scripts: `edits` relative to entry `name` of `table`.

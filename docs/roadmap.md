@@ -339,8 +339,9 @@ diff. A mod holding full copies of retail files is not the way to get this: it w
 read, and frozen against later importer fixes and format migrations. A diff already leaves retail untouched, because the engine lays
 mods over the import in a separate overlay folder; switching the mod off gives pure retail back. Phase 3.
 
-- Every edit lands in a mod. Editing a retail ship, gun, map or mission with no mod open asks "which mod?", with "new mod" as one
-  answer, which creates a complete mod folder (`mod.json`, `LICENSE`, the folders the change needs) and copies no retail file.
+- Every edit lands in a mod. With no mod open the retail ships and weapons are shown read-only, with "New mod..." and "Open mod..."
+  beside them (UI wave 3; until then the first edit asked "which mod?"). A new mod is a complete folder (`mod.json`, `LICENSE`) and
+  copies no retail file.
 - The editor never writes into the import. Every save goes through one function that refuses a path inside the import folder
   (`PROCYON_ASSETS` or the engine's per-user folder), with a unit test. This also enforces hard rule 2.
 - Compare and revert. Each file and each field can show the retail value next to the mod's, and "revert to retail" removes the

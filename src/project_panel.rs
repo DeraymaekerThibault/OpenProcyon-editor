@@ -67,14 +67,14 @@ pub struct State {
     notices: Vec<Notice>,
     pub(crate) status: String,
     seconds: f32,
-    /// A change made with no mod open, waiting for the answer to "which mod?" (see [`crate::which_mod`]).
-    pub ask: crate::which_mod::Asking,
     /// Counts the times the user opened or made a mod folder; the tabs forget their selection when it changes ([`forget_selection`]).
     pub opened: u64,
     /// The mod bar's "New mod" window while it is open (folder, id, author, licence).
-    pub new_form: Option<crate::which_mod::NewForm>,
+    pub new_form: Option<crate::new_mod::NewForm>,
     /// The problems drawer is hidden (the problem counts in the mod bar show it again).
     pub problems_hidden: bool,
+    /// "Open mod..." was pressed outside the mod bar (the read-only bar): the mod bar shows the folder picker, as it knows the import.
+    pub open_asked: bool,
     /// Where the recently opened mods are kept ([`crate::recent`]); `None` keeps no list (tests).
     pub recent_file: Option<PathBuf>,
     /// The recently opened mods, newest first.
@@ -141,7 +141,7 @@ impl State {
 
     /// Makes the mod the form describes (id, author and licence as chosen) and opens it, like [`State::open`] with `create`.
     /// The form stays open when it fails, so another folder can be tried.
-    pub fn make_new(&mut self, form: &crate::which_mod::NewForm, import: Option<PathBuf>) {
+    pub fn make_new(&mut self, form: &crate::new_mod::NewForm, import: Option<PathBuf>) {
         let Some(dir) = form.dir.as_deref().filter(|_| form.ready()) else { return };
         let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
         match Project::create_with(dir, import, &new) {
@@ -218,8 +218,7 @@ impl State {
 }
 
 /// After another mod folder was opened: the ships, weapons and 3D selections belong to the old project, so they are cleared.
-/// `seen` is the caller's last [`State::opened`]; returns whether it cleared. (Choosing a mod for a first edit made with none open
-/// does not count: the selection is what the user is editing.)
+/// `seen` is the caller's last [`State::opened`]; returns whether it cleared. ([`State::install`] alone does not count.)
 pub fn forget_selection(
     seen: &mut u64,
     project: &State,
@@ -341,6 +340,11 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
     ui.horizontal(|ui| {
         let title = st.project.as_ref().map_or("No mod open".to_string(), |p| p.name());
         let mut close = false;
+        if std::mem::take(&mut st.open_asked)
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            st.open(&dir, import.map(Path::to_path_buf), false);
+        }
         ui.menu_button(egui::RichText::new(format!("Mod: {title}")).strong(), |ui| {
             if ui.button("Open mod...").clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
@@ -348,7 +352,7 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
                 st.open(&dir, import.map(Path::to_path_buf), false);
             }
             if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them").clicked() {
-                st.new_form = Some(crate::which_mod::NewForm::default());
+                st.new_form = Some(crate::new_mod::NewForm::default());
             }
             close = ui
                 .add_enabled(st.project.is_some() && unsaved == 0, egui::Button::new("Close mod"))
@@ -420,7 +424,7 @@ pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>
     let Some(mut form) = st.new_form.clone() else { return };
     let (mut make, mut cancel) = (false, false);
     egui::Window::new("New mod").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-        crate::which_mod::new_form_fields(ui, &mut form, "bar-new-mod-licence");
+        crate::new_mod::new_form_fields(ui, &mut form, "bar-new-mod-licence");
         ui.horizontal(|ui| {
             make = ui.add_enabled(form.ready(), egui::Button::new("Create mod")).clicked();
             cancel = ui.button("Cancel").clicked();
@@ -602,6 +606,20 @@ pub fn suggestion_line(f: &Finding) -> Option<String> {
     (!f.message.contains("did you mean")).then(|| format!("    did you mean \"{s}\"?"))
 }
 
+/// The line above a tab's form with no mod open: what is shown is the game's own and cannot be changed until a mod is open (a change
+/// is always saved in a mod, as a difference; the game's files are never written).
+pub fn read_only_bar(ui: &mut egui::Ui, st: &mut State, what: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(crate::theme::WARNING, format!("Read-only: {what}. Make or open a mod to change it (the change is saved in the mod)."));
+        if ui.button("New mod...").clicked() {
+            st.new_form = Some(crate::new_mod::NewForm::default());
+        }
+        if ui.button("Open mod...").clicked() {
+            st.open_asked = true;
+        }
+    });
+}
+
 /// One line of the Start screen's setup checks: what is ready and what is not, with what to do about it.
 pub struct SetupCheck {
     pub ok: bool,
@@ -631,7 +649,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there").clicked() {
-            st.new_form = Some(crate::which_mod::NewForm::default());
+            st.new_form = Some(crate::new_mod::NewForm::default());
         }
         if ui.button("Open mod...").clicked()
             && let Some(dir) = rfd::FileDialog::new().pick_folder()
@@ -677,6 +695,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
     ui.label("2. Add or change ships and weapons.");
     ui.label("3. Build a map or a mission.");
     ui.label("4. Test it on the \"Play-test\" tab, then export it from the Mod tab.");
+    ui.weak("Without a mod the Ships and Weapons tabs show the game's own files, read-only.");
 }
 
 /// The "Mod" tab with a mod open: files changed on disk, notices, Layers and `mod.json` (with no mod, [`start_screen`]).
@@ -694,7 +713,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
                 ui,
                 &schema,
                 &p.docs[i].edited,
-                &crate::form::FormCtx { base: None, findings: &notes, focus: focus.as_deref(), hidden: &[], choices: &[] },
+                &crate::form::FormCtx { base: None, findings: &notes, focus: focus.as_deref(), hidden: &[], choices: &[], read_only: false },
                 egui::Id::new("mod.json form"),
             );
             if !edits.is_empty()
@@ -734,8 +753,8 @@ mod tests {
 
     #[test]
     fn the_new_mod_form_makes_the_mod_with_the_chosen_licence() {
+        use crate::new_mod::NewForm;
         use crate::project::licence::Licence;
-        use crate::which_mod::NewForm;
         let dir = std::env::temp_dir().join(format!("procyon-editor-sidenew-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut st = State::default();
@@ -944,7 +963,7 @@ mod tests {
         assert!(st.project.is_some());
         assert!(forget_selection(&mut seen, &st, &mut ships, &mut weapons, &mut view, &mut link));
         assert!((ships.selected.is_none(), weapons.selected.is_none(), view.ship_id.is_empty()) == (true, true, true));
-        // `install` (the which-mod answer) leaves the selection alone
+        // `install` alone leaves the selection alone
         ships.selected = Some("Ship_B".into());
         let (p, _) = Project::create(&dir.join("two"), None).unwrap();
         st.install(p, String::new());

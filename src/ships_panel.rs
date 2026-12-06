@@ -365,7 +365,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
 /// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
 fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], height: f32) {
     if ps.project.is_none() {
-        ui.weak("No mod open: your first change asks which mod to save it in (the game's own files are never changed).");
+        ui.weak("No mod open: the game's own ships, read-only.");
     }
     ui.horizontal(|ui| {
         ui.label("Filter");
@@ -399,15 +399,13 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         match read_merged(root, &rel) {
             Ok(v) => {
                 let guns = gun_names(&read_merged(root, GUNS_REL).unwrap_or(Value::Null));
+                project_panel::read_only_bar(ui, ps, "the game's own ship");
                 scroll("ship-detail-retail").show(ui, |ui| {
                     ui.strong(&id);
-                    // no mod: the retail file is both the base and what is edited, so every field reads "inherited"
+                    // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(&v), findings: &[], focus: None, hidden: &[], choices: &choices };
-                    let edits = crate::form::show(ui, schema, &v, &ctx, egui::Id::new(("ship form retail", &id)));
-                    if !edits.is_empty() {
-                        crate::which_mod::propose(ps, crate::which_mod::Pending { rel: rel.clone(), label: format!("Edit {id}"), edits });
-                    }
+                    let ctx = crate::form::FormCtx { base: Some(&v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
+                    crate::form::show(ui, schema, &v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
             Err(e) => {
@@ -446,7 +444,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         let pointer = st.focus.take();
         let inherited = (!doc.base.is_null()).then_some(&doc.base);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &[], choices: &choices };
+        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &[], choices: &choices, read_only: false };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
     if !edits.is_empty()

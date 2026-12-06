@@ -26,8 +26,8 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
 2. The status line says "Made <folder> with a new mod.json and LICENSE." The Mod tab shows `mod.json` as a form; the problems
    panel at the bottom starts checking.
-3. The same form appears in the dialog "Save this change into which mod?" (no mod open, first edit on the Ships or Weapons tab,
-   "New mod..."). Either way the `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
+3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
+   button. The `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
 
 ## 2. New ship from your GLB
 
