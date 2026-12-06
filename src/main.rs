@@ -304,6 +304,17 @@ fn panel(
     project_panel::quit_dialog(ctx, &mut project);
     let mut root = egui::Ui::new(ctx.clone(), "root".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
     let import = assets.dir.as_deref().filter(|d| d.is_dir());
+    // Every play-test runs the Play-test tab's way: a tab that asks for one (Maps, Missions) is sent there.
+    if let Some(r) = playtest_panel::take_request(ctx) {
+        match playtest_panel::play_from(&mut playtest, r, project.unsaved()) {
+            Ok(()) => *tab = Tab::Playtest,
+            Err(e) => project.set_status(e),
+        }
+    }
+    // Play, Check and Export ask for a save first (on the frame before); the action starts once it is done.
+    if std::mem::take(&mut playtest.save_requested) {
+        project.save();
+    }
     playtest_panel::run_pending(&mut playtest, project.project.as_ref().map(|p| p.dir.as_path()));
     // Panels in order: the first takes its edge of the window, full width.
     egui::Panel::top("modbar").show(&mut root, |ui| {
@@ -447,10 +458,6 @@ fn panel(
         if !status.is_empty() {
             project.set_status(std::mem::take(status));
         }
-    }
-    // Play, Check and Export ask for a save first; the action starts on the next frame (`run_pending`).
-    if std::mem::take(&mut playtest.save_requested) {
-        project.save();
     }
 
     Ok(())

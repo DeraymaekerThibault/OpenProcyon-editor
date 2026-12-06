@@ -89,7 +89,7 @@ impl Default for State {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Play,
     Preview,
@@ -218,6 +218,53 @@ impl State {
             }
         }
     }
+}
+
+/// A play-test asked for by another tab (the Maps tab's lobby play, the Missions tab's mission): the Play-test tab runs it the one
+/// way every play-test runs (save if asked, check the mod, launch) and shows its outcome and rule report.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayRequest {
+    pub map: String,
+    pub ship: Option<String>,
+    /// Through the skirmish lobby, with these settings.
+    pub lobby: Option<Lobby>,
+}
+
+fn request_id() -> egui::Id {
+    egui::Id::new("playtest_request")
+}
+
+/// Asks for a play-test from anywhere that has the egui context; the editor hands it to [`play_from`] and shows the Play-test tab.
+pub fn request(ctx: &egui::Context, r: PlayRequest) {
+    ctx.data_mut(|d| d.insert_temp(request_id(), r));
+}
+
+/// The play-test asked for since the last call, if any.
+pub fn take_request(ctx: &egui::Context) -> Option<PlayRequest> {
+    ctx.data_mut(|d| {
+        let r = d.get_temp::<PlayRequest>(request_id());
+        d.remove::<PlayRequest>(request_id());
+        r
+    })
+}
+
+/// Sets the tab up for `r` and starts it as the tab's own Play-test button does (saving first when "Save unsaved documents before
+/// launching" is ticked and something is unsaved). Refused while a game started from the editor runs or the mod is being checked.
+pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), String> {
+    if st.child.is_some() || st.check_job.is_some() || st.pending.is_some() {
+        return Err("A play-test is already running: close the game, or press Stop on the Play-test tab, first.".into());
+    }
+    st.map = r.map;
+    if let Some(ship) = r.ship {
+        st.ship = ship;
+    }
+    st.lobby = r.lobby.is_some();
+    if let Some(l) = r.lobby {
+        st.lobby_set = l;
+    }
+    st.save_requested = st.save_first && unsaved > 0;
+    st.pending = Some(Action::Play);
+    Ok(())
 }
 
 /// `<game> --version`, run once and kept (the Play-test tab and the Start screen's setup checks).
@@ -495,6 +542,20 @@ fn inherited_group(ui: &mut egui::Ui, c: &ModCheck) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_play_test_asked_for_elsewhere_is_set_up_and_queued_like_the_tabs_own() {
+        let mut st = State::default();
+        let lobby = Lobby { points: 2000, limit: 5, computers: 2, seed: None };
+        play_from(&mut st, PlayRequest { map: "duel".into(), ship: None, lobby: Some(lobby.clone()) }, 3).unwrap();
+        assert_eq!((st.map.as_str(), st.lobby, &st.lobby_set), ("duel", true, &lobby));
+        assert!(st.save_requested, "unsaved documents are saved first (the default)");
+        assert_eq!(st.pending, Some(Action::Play));
+        assert!(play_from(&mut st, PlayRequest { map: "m".into(), ship: None, lobby: None }, 0).is_err(), "one play-test at a time");
+        let mut st = State { save_first: false, ..State::default() };
+        play_from(&mut st, PlayRequest { map: "m1".into(), ship: Some("Ship_X".into()), lobby: None }, 3).unwrap();
+        assert!(!st.lobby && !st.save_requested && st.ship == "Ship_X");
+    }
 
     #[test]
     fn ids_are_the_sorted_folders_that_hold_the_file() {

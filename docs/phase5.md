@@ -183,7 +183,7 @@ reference walk of P3; the author can untick them); "start here" on the plan sets
 of an unattended autoplay run (`PROCYON_AUTOPLAY=<seconds>` with `--script mission`, `smoke/mod.rs:259-295`: `autoplay end
 outcome=.. never_fired=[..]`) and in the console's `rules` command. Since requirement 5 (done, OpenProcyon#638) the editor passes `--rule-report <temp file>` to the game and reads
 the file after the game exits (`authoring::RuleReport`): outcome, play time, and per rule fired / runs / first and last run / active,
-never-fired rules highlighted, in the "Play-test report" section of the Missions tab and under the Play-test tab's buttons. No file
+never-fired rules highlighted, under the Play-test tab's buttons (the Missions tab's "Play-test this mission" plays it there: UI wave 3, one play-test path). No file
 (the game was closed before a battle with mission rules ended, or crashed) is said so; the log parser it replaced is removed.
 Engine needs: 5.
 

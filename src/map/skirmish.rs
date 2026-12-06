@@ -29,7 +29,7 @@ use super::doc;
 use super::project as maps;
 use crate::checks::Finding;
 use crate::edit::{Edit, pointer};
-use crate::launch::{self, Launch, Lobby};
+use crate::launch::{Launch, Lobby};
 use crate::mission::doc as mdoc;
 use crate::mission::media;
 use crate::mission::rules::{self, Target, unique_name};
@@ -603,9 +603,6 @@ pub struct Panel {
     buffers: HashMap<String, String>,
     new_key: String,
     lobby: Lobby,
-    child: Option<launch::Game>,
-    /// How the last play-test ended, from its rule report ([`Panel::ended`]); shown at the top of the section.
-    last_play: String,
     info: String,
     error: Option<String>,
     cache: Option<(Value, Value, Value, Vec<Finding>)>,
@@ -640,28 +637,6 @@ impl Panel {
         }
     }
 
-    /// A play-test ended: `exit` is the game's own failure message (`None` after a clean exit) and `report` what its rule report held.
-    /// The outcome is kept for the top of the section, where it shows without scrolling.
-    /// `scripted`: the map has a skirmish script (`script.json`). The game writes a rule report only for a battle with rules, so a map
-    /// without one never has an outcome here (round 5, step 19; PROVISIONAL until the engine reports a plain skirmish's end too).
-    pub fn ended(&mut self, report: &Result<Option<openprocyon::authoring::RuleReport>, String>, exit: Option<String>, scripted: bool) {
-        self.last_play = match report {
-            Ok(None) if !scripted => {
-                "no outcome here: the game reports one only for a map with a skirmish script, and this map has none (the game's Game Summary showed it)".into()
-            }
-            _ => crate::mission::report::end_text(report),
-        };
-        match exit {
-            Some(e) => self.error = Some(e),
-            None => self.info = "The game ended.".into(),
-        }
-    }
-
-    /// How the last play-test ended (empty before the first one ended).
-    pub fn last_play(&self) -> &str {
-        &self.last_play
-    }
-
     fn findings(&mut self, script: &Value, map: &Value, media: &Value) -> &[Finding] {
         if self.cache.as_ref().is_none_or(|(s, m, d, _)| s != script || m != map || d != media) {
             self.cache = Some((script.clone(), map.clone(), media.clone(), if script.is_null() { vec![] } else { check_script(script, map, media) }));
@@ -687,7 +662,7 @@ fn parsed_text(ui: &mut egui::Ui, buffers: &mut HashMap<String, String>, key: &s
 }
 
 /// The section's contents. `id` is the map shown (open in `project`). Everything it changes is a step of the project; nothing is
-/// written to disk (Save does that, and "Play in lobby" plays a copy of the unsaved mod).
+/// written to disk (Save does that; "Play in lobby" plays through the Play-test tab, which saves first when it is set to).
 pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) {
     let opened = open_documents(project, id);
     st.run(opened);
@@ -695,10 +670,6 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) 
     let script = script_of(project, id).cloned().unwrap_or(Value::Null);
     let media = media_of(project, id).cloned().unwrap_or(Value::Null);
 
-    if !st.last_play.is_empty() {
-        ui.strong(format!("Last play-test: {}", st.last_play));
-        ui.separator();
-    }
     lobby_listing(ui, st, project, id, &map);
     ui.separator();
     victory_section(ui, st, project, id, &map, &script);
@@ -707,7 +678,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) 
     ui.separator();
     media_section(ui, st, project, id, &media);
     ui.separator();
-    play_section(ui, st, project, id, &map);
+    play_section(ui, st, id, &map);
     if let Some(e) = &st.error {
         ui.colored_label(RED, e);
     } else if !st.info.is_empty() {
@@ -1037,17 +1008,8 @@ fn media_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
     }
 }
 
-fn play_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value) {
+fn play_section(ui: &mut egui::Ui, st: &mut Panel, id: &str, map: &Value) {
     ui.strong("Play");
-    if let Some(g) = st.child.as_mut()
-        && let launch::GameState::Ended(exit) = g.poll()
-    {
-        let report = g.report();
-        st.child = None;
-        let scripted = script_of(project, id).is_some_and(|s| !s.is_null());
-        st.ended(&report, exit, scripted);
-    }
-    let running = st.child.is_some();
     ui.horizontal_wrapped(|ui| {
         ui.label("Computers");
         ui.add(egui::DragValue::new(&mut st.lobby.computers).update_while_editing(false).range(1..=7));
@@ -1057,39 +1019,16 @@ fn play_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &s
         ui.add(egui::DragValue::new(&mut st.lobby.limit).update_while_editing(false).range(1..=100));
     });
     let ready = lists_and_starts(map);
-    let tip = if running {
-        "A game started from here is still running: close it, or press Stop, before starting another.".to_string()
-    } else if ready {
-        format!(
-            "Goes straight into the battle with these settings (the lobby screen itself is skipped). Runs {} --mod <a copy of the mod with your unsaved edits> --lobby ...",
-            launch::game_bin().display()
-        )
+    let tip = if ready {
+        "Opens the Play-test tab and plays this map there through the lobby with these settings (the lobby screen itself is skipped); the outcome shows there"
     } else {
-        "the lobby checklist above has something missing".into()
+        "the lobby checklist above has something missing"
     };
-    if ui.add_enabled(!running, egui::Button::new("Play in lobby")).on_hover_text(tip).clicked() {
-        if !ready {
-            st.error = Some("The map would not list or start in the lobby yet: see the checklist.".into());
+    if ui.button("Play in lobby").on_hover_text(tip).clicked() {
+        if ready {
+            crate::playtest_panel::request(ui.ctx(), crate::playtest_panel::PlayRequest { map: id.to_string(), ship: None, lobby: Some(st.lobby.clone()) });
         } else {
-            let started = project.check_dir().and_then(|dir| {
-                launch::Game::spawn(&lobby_launch(&dir, id, &st.lobby)).map_err(|e| format!("cannot start {}: {e} (set PROCYON_GAME_BIN)", launch::game_bin().display()))
-            });
-            if let Some(child) = st.run(started) {
-                st.child = Some(child);
-                st.last_play.clear();
-                st.info = format!("Game started on {id} with the lobby settings above (points, fleet limit, computers).");
-            }
+            st.error = Some("The map would not list or start in the lobby yet: see the checklist.".into());
         }
-    }
-    if running {
-        ui.horizontal(|ui| {
-            ui.label("game running (the button is off until it ends)");
-            if ui.small_button("Stop").clicked()
-                && let Some(mut g) = st.child.take()
-            {
-                g.stop();
-                st.info = "The game was stopped.".into();
-            }
-        });
     }
 }

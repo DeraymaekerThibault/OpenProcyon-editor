@@ -425,29 +425,18 @@ fn the_checklist_flags_a_team_without_race_as_a_hint_and_new_teams_get_one() {
 // ---- the outcome of a play-test (round 4, step 9) ----
 
 #[test]
-fn a_play_test_that_ended_shows_its_outcome_from_the_rule_report_at_the_top_of_the_section() {
-    let (root, assets, m) = setup("outcome");
+fn play_in_lobby_asks_the_play_test_tab_for_the_map_with_the_lobby_settings() {
+    let (root, assets, m) = setup("playreq");
     let mut p = open(&assets, &m);
-    open_map(&mut p, "red").unwrap();
-    let mut rig = section(p, 300.0);
-    assert!(rig.state().1.last_play().is_empty() && !rig.texts().iter().any(|d| d.text.contains("Last play-test")));
-    let report = openprocyon_editor::launch::parse_rule_report(
-        r#"{"mission":"red","outcome":"victory","play_time":75.0,"rules":[{"name":"A","fired":true,"runs":1,"first_run":1.0,"last_run":1.0,"active":true},{"name":"B","fired":false,"runs":0,"active":false}]}"#,
-    );
-    rig.state_mut().1.ended(&Ok(Some(report.unwrap())), None, true);
-    assert_eq!(rig.state().1.last_play(), "red: Victory after 1:15; 1 of 2 rules fired, 1 never");
-    rig.frame();
-    let text = rig.texts();
-    let at = text.iter().find(|d| d.text.starts_with("Last play-test: red: Victory")).map(|d| d.rect.min.y).expect("the outcome is drawn");
-    let first_section = text.iter().find(|d| d.text.contains("Lobby listing")).map(|d| d.rect.min.y).expect("the section is drawn");
-    assert!(at < first_section && at < 60.0, "the outcome is the first thing of the section: {at} before {first_section}");
-    // no report, a broken one, and a game that failed
-    let st = &mut rig.state_mut().1;
-    st.ended(&Ok(None), None, true);
-    assert!(st.last_play().contains("no rule report"), "{}", st.last_play());
-    st.ended(&Ok(None), None, false);
-    assert!(st.last_play().contains("only for a map with a skirmish script"), "a map without a script says why: {}", st.last_play());
-    st.ended(&Err("cut".into()), Some("The game exited with code 1".into()), true);
-    assert!(st.last_play().contains("cut") && st.error() == Some("The game exited with code 1"));
+    build_duel(&mut p);
+    let mut rig = common::Rig::new((700.0, 3000.0), (p, sk::Panel::default()), |ui, (p, st)| {
+        egui::ScrollArea::vertical().show(ui, |ui| sk::show(ui, st, p, "duel"));
+    });
+    rig.settle();
+    assert!(openprocyon_editor::playtest_panel::take_request(rig.ctx()).is_none());
+    rig.click_text("Play in lobby");
+    let r = openprocyon_editor::playtest_panel::take_request(rig.ctx()).expect("a play-test is asked for");
+    assert_eq!((r.map.as_str(), r.ship.as_deref(), r.lobby), ("duel", None, Some(openprocyon_editor::launch::Lobby::default())));
+    assert!(openprocyon_editor::playtest_panel::take_request(rig.ctx()).is_none(), "taken once");
     let _ = std::fs::remove_dir_all(&root);
 }

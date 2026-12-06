@@ -1,109 +1,21 @@
-//! The "Missions" tab section: the play-test report (docs/phase5.md P10, T13). The game is started from here with
-//! `--rule-report <file>`; when it has ended the file is read with `openprocyon::authoring::RuleReport` and shown: how the play
-//! ended, for how long, and per rule whether it fired and how often. Rules that never fired are highlighted.
-//! A game that wrote no file (it was closed before a battle with mission rules ended, or it crashed) has no report: the section
-//! says so, with the game's own exit message when it has one. The autoplay log line is no longer read.
-
-use std::sync::{Arc, Mutex};
+//! The rule report of a play-test (docs/phase5.md P10, T13): how the play ended, for how long, and per rule whether it fired and how
+//! often (rules that never fired are highlighted). The game writes it with `--rule-report <file>`; the Play-test tab runs every
+//! play-test and draws the report ([`draw`]). The Missions tab's section here only asks for the play-test of the open mission.
 
 use bevy_egui::egui;
 use openprocyon::authoring::{RuleReport, RuleReportOutcome};
 
 use super::rules_view;
-use crate::launch::{self, Game, GameState, Launch};
-use crate::project::Project;
 
-/// What the section keeps between frames (in egui memory, like the rule list's state).
-#[derive(Default)]
-struct State {
-    game: Option<Game>,
-    /// The mission the running or last game played.
-    mission: String,
-    /// The game's own exit message when it failed, else a status line.
-    status: String,
-    failed: bool,
-    /// The last run's report: `Ok(None)` when the game wrote none.
-    report: Option<Result<Option<RuleReport>, String>>,
-}
-
-fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
-    let id = egui::Id::new("mission_playtest_report");
-    ctx.data_mut(|d| d.get_temp_mut_or_insert_with::<Arc<Mutex<State>>>(id, Default::default).clone())
-}
-
-/// Draws the section: the play-test button of the open mission and the last report.
-pub fn show(ui: &mut egui::Ui, project: &mut Project) {
-    let st = state(ui.ctx());
-    let Ok(mut st) = st.lock() else { return };
-    if let Some(g) = st.game.as_mut()
-        && let GameState::Ended(exit) = g.poll()
-    {
-        let report = g.report();
-        st.failed = exit.is_some();
-        st.status = exit.unwrap_or_else(|| "The game ended.".into());
-        st.report = Some(report);
-        st.game = None;
-    }
-    if st.game.is_some() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
-    }
+/// The Missions tab's "Play-test" section: plays the open mission through the Play-test tab (saving first when that tab says so),
+/// which then shows how it ended and which rules fired.
+pub fn show(ui: &mut egui::Ui) {
     let id = rules_view::selected_mission(ui.ctx());
-    let dirty = !project.dirty_rels().is_empty();
-    ui.horizontal(|ui| {
-        let ready = id.is_some() && !dirty && st.game.is_none();
-        let tip = if st.game.is_some() {
-            "A game started from here is still running.".to_string()
-        } else if id.is_none() {
-            "Choose a mission above.".to_string()
-        } else if dirty {
-            "The game reads the files on disk: save the mod first.".to_string()
-        } else {
-            format!("runs {} --mod <the mod> --map <mission> --rule-report <file>", launch::game_bin().display())
-        };
-        if ui.add_enabled(ready, egui::Button::new("Play-test this mission")).on_hover_text(tip).clicked()
-            && let Some(id) = &id
-        {
-            st.failed = false;
-            st.report = None;
-            st.mission = id.clone();
-            match Game::spawn(&Launch::new(&project.dir, id)) {
-                Ok(g) => {
-                    st.game = Some(g);
-                    st.status = format!("Game started on {id}. Play until the mission ends, then close the game to see the report.");
-                }
-                Err(e) => {
-                    st.failed = true;
-                    st.status = format!("cannot start {}: {e} (set PROCYON_GAME_BIN)", launch::game_bin().display());
-                }
-            }
-        }
-        if st.game.is_some() && ui.button("Stop").clicked() {
-            if let Some(mut g) = st.game.take() {
-                g.stop();
-            }
-            st.status = "The game was stopped.".into();
-        }
-    });
-    if dirty {
-        ui.weak("Unsaved edits: save the mod to play-test them.");
-    }
-    if !st.status.is_empty() {
-        if st.failed {
-            ui.colored_label(ui.visuals().error_fg_color, &st.status);
-        } else {
-            ui.label(&st.status);
-        }
-    }
-    match &st.report {
-        None => {}
-        Some(Ok(Some(r))) => draw(ui, r),
-        Some(Ok(None)) if st.game.is_none() => {
-            ui.weak("The game wrote no rule report: it ended before a battle with mission rules did, or it did not finish.");
-        }
-        Some(Ok(None)) => {}
-        Some(Err(e)) => {
-            ui.colored_label(ui.visuals().warn_fg_color, e);
-        }
+    let tip = if id.is_some() { "Opens the Play-test tab and plays this mission there; the report shows when the game ends" } else { "Choose a mission above." };
+    if ui.add_enabled(id.is_some(), egui::Button::new("Play-test this mission")).on_hover_text(tip).clicked()
+        && let Some(id) = id
+    {
+        crate::playtest_panel::request(ui.ctx(), crate::playtest_panel::PlayRequest { map: id, ship: None, lobby: None });
     }
 }
 

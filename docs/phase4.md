@@ -232,7 +232,8 @@ This closes engine requirement 12.
   edits them in the Missions tab (below; UI wave 3 removed the Maps tab's own rule editor, so there is one). Not carried over yet:
   the "stored, not carried out" warning on attack and ram orders, border zones and `OP Follow Group` (`skirmish::STORED_ONLY`,
   PROVISIONAL, engine doc). `media.json` has `speech`, `messages` and `ship_names` tables as text rows.
-- **Play in lobby** runs the T11 lobby launch on a copy of the mod that holds the unsaved edits (`Project::check_dir`).
+- **Play in lobby** asks the Play-test tab for the T11 lobby launch with the section's settings (UI wave 3: one play-test path; the
+  tab saves first when set to, checks the mod, launches and shows the outcome and rule report).
 - **The rest of a script is edited in the Missions tab** (Dec 4, 2026; `tests/mission_script.rs`, `tests/tabs.rs`). A script has the
   `mission.json` layout (`script.schema.json`), so "Edit in the Missions tab" makes the script when there is none and opens the map
   there: the tab edits the map's rules file as the engine picks it (`mission::project::rules_rel`, held to `rules::cli::rules_file`:

@@ -38,7 +38,7 @@ fn sections(ui: &mut egui::Ui, project: &mut Project) -> bool {
     section(ui, "Rules and plan", |ui| rules_and_plan(ui, project));
     section(ui, "Speech and messages", |ui| speech::show(ui, project));
     section(ui, "Campaign", |ui| campaign::show(ui, project));
-    section(ui, "Play-test report", |ui| report::show(ui, project));
+    section(ui, "Play-test", report::show);
     save
 }
 
