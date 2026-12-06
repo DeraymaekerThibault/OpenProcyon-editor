@@ -34,7 +34,7 @@ use crate::mission::doc as mdoc;
 use crate::mission::media;
 use crate::mission::rules::{self, Target, unique_name};
 use crate::project::Project;
-use crate::schema_form::{self, Names, Schema};
+use crate::schema_form;
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // documents
@@ -595,13 +595,10 @@ pub fn lobby_launch(dir: &std::path::Path, id: &str, lobby: &Lobby) -> Launch {
 // the panel
 
 /// The section's own state: nothing the document holds.
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Panel {
-    schema: Schema,
-    campaign_only: BTreeSet<String>,
-    /// The victory rule and the script rule being edited.
+    /// The victory rule being edited.
     vrule: usize,
-    rule: usize,
     /// Text being typed in a list-valued field, by field: kept so a half-typed `1, ` is not rewritten under the cursor.
     buffers: HashMap<String, String>,
     new_key: String,
@@ -614,30 +611,10 @@ pub struct Panel {
     cache: Option<(Value, Value, Value, Vec<Finding>)>,
 }
 
-impl Default for Panel {
-    fn default() -> Panel {
-        Panel {
-            schema: Schema::engine(),
-            campaign_only: campaign_only_types(),
-            vrule: 0,
-            rule: 0,
-            buffers: HashMap::new(),
-            new_key: String::new(),
-            lobby: Lobby::default(),
-            child: None,
-            last_play: String::new(),
-            info: String::new(),
-            error: None,
-            cache: None,
-        }
-    }
-}
-
 impl Panel {
     /// Forgets what belongs to the map shown (another map was opened).
     pub fn reset(&mut self) {
         self.vrule = 0;
-        self.rule = 0;
         self.buffers.clear();
         self.new_key.clear();
         self.info.clear();
@@ -966,116 +943,32 @@ fn victory_field(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
     });
 }
 
+/// The map's script rules, summed up: they are edited in the Missions tab, which edits a script as it does a mission (rules,
+/// groups, paths, volumes, points, tasks, with the plan). One rule editor for both.
 fn script_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value, script: &Value, media: &Value) {
-    ui.horizontal(|ui| {
-        ui.strong("Script rules (script.json)");
-        let r = ui
-            .button("Edit in the Missions tab")
-            .on_hover_text("Groups, paths, volumes, points, tasks and the rule list with the plan: the Missions tab edits a script as it does a mission");
-        if r.clicked() {
-            let done = edit_in_missions_tab(ui.ctx(), project, id);
-            st.run(done);
-        }
-    });
+    ui.strong("Script rules (script.json)");
     if script.is_null() {
-        ui.label("This map has no script. Adding a rule creates maps/<id>/script.json in the mod.");
+        ui.label("This map has no script.");
+    } else {
+        let count = mdoc::script_rules(script).len();
+        let findings = st.findings(script, map, media);
+        let errors = findings.iter().filter(|f| f.level == crate::checks::Level::Error).count();
+        let warnings = findings.len() - errors;
+        let text = format!("{count} rule{}, {errors} errors, {warnings} warnings (the engine's check of a skirmish script)", if count == 1 { "" } else { "s" });
+        if errors > 0 {
+            ui.colored_label(RED, text)
+        } else {
+            ui.label(text)
+        };
     }
-    let count = mdoc::script_rules(script).len();
-    st.rule = st.rule.min(count.saturating_sub(1));
-    let names: Vec<String> =
-        mdoc::script_rules(script).iter().enumerate().map(|(i, r)| format!("{}. {}", i + 1, r.get("name").and_then(Value::as_str).unwrap_or("(unnamed)"))).collect();
-    ui.horizontal(|ui| {
-        if !names.is_empty() {
-            egui::ComboBox::from_id_salt("t10-rule").selected_text(&names[st.rule]).show_ui(ui, |ui| {
-                for (i, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut st.rule, i, n);
-                }
-            });
-        }
-        if ui.button("Add rule").clicked()
-            && let Some(at) = st.run(add_rule(project, id))
-        {
-            st.rule = at;
-        }
-        if ui.add_enabled(count > 0, egui::Button::new("Delete rule")).clicked() {
-            let r = delete_rule(project, id, st.rule);
-            st.run(r);
-        }
-    });
-    let Some(rule) = mdoc::script_rules(script).get(st.rule) else { return };
-    let ri = st.rule;
-    let names_for_forms = Names::collect(script, map, media);
-    let findings: Vec<Finding> = st.findings(script, map, media).to_vec();
-    let errors = findings.iter().filter(|f| f.level == crate::checks::Level::Error).count();
-    ui.label(format!("{errors} errors, {} warnings in the script (the engine's --check-mission for a skirmish script)", findings.len() - errors));
-    for p in crate::checks::for_rule(&findings, ri) {
-        ui.colored_label(RED, &p.message);
-    }
-    ui.horizontal(|ui| {
-        ui.label("Name");
-        let mut n = rule.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-        if ui.text_edit_singleline(&mut n).changed() {
-            let r = rename_rule(project, id, ri, &n);
-            st.run(r);
-        }
-    });
-    for key in ["Run Once", "Is Active"] {
-        let mut on = rule.get(key).and_then(Value::as_bool).unwrap_or(true);
-        if ui.checkbox(&mut on, key).changed() {
-            let r = set_rule_flag(project, id, ri, key, on);
-            st.run(r);
-        }
-    }
-    for is_cond in [true, false] {
-        ui.separator();
-        ui.strong(if is_cond { "Conditions" } else { "Actions" });
-        let items = rule.get(mdoc::rule_list_key(is_cond)).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-        let mut remove = None;
-        for (i, item) in items.iter().enumerate() {
-            let ty = item.get("Type").and_then(Value::as_str).unwrap_or("?");
-            let mine = crate::checks::for_item(&findings, ri, mdoc::rule_list_key(is_cond), i);
-            let head = if mine.is_empty() { ty.to_string() } else { format!("{ty}  ({} problem{})", mine.len(), if mine.len() == 1 { "" } else { "s" }) };
-            let wid = egui::Id::new(("t10-item", id, ri, is_cond, i));
-            egui::CollapsingHeader::new(format!("{}. {head}", i + 1)).id_salt(wid).default_open(false).show(ui, |ui| {
-                if st.campaign_only.contains(ty) {
-                    ui.colored_label(RED, "campaign only: a skirmish script cannot use this Type (the rule runs and does nothing)");
-                }
-                if STORED_ONLY.contains(&ty) {
-                    ui.colored_label(ui.visuals().warn_fg_color, "stored but not carried out: the skirmish captain AI does not read this order yet (PROVISIONAL, engine doc)");
-                }
-                for p in mine.iter().filter(|p| p.field == "Type" || p.field.is_empty()) {
-                    ui.colored_label(RED, &p.message);
-                }
-                let mut edited = item.clone();
-                if schema_form::item_form(ui, &st.schema, &names_for_forms, &mut edited, is_cond, &mine, wid) && &edited != item {
-                    let typing = edited.get("Type") == item.get("Type");
-                    let r = replace_item(project, id, ri, is_cond, i, edited, typing);
-                    st.run(r);
-                }
-                if ui.small_button("Remove").clicked() {
-                    remove = Some(i);
-                }
-            });
-        }
-        if let Some(i) = remove {
-            let r = remove_item(project, id, ri, is_cond, i);
-            st.run(r);
-        }
-        let mut pick = None;
-        ui.horizontal(|ui| {
-            ui.label(if is_cond { "Add condition" } else { "Add action" });
-            egui::ComboBox::from_id_salt(("t10-add", is_cond)).selected_text("choose a Type").width(300.0).show_ui(ui, |ui| {
-                for t in st.schema.types.iter().filter(|t| t.is_condition == is_cond && !st.campaign_only.contains(&t.name)) {
-                    if ui.selectable_label(false, &t.name).clicked() {
-                        pick = Some(schema_form::new_item(t));
-                    }
-                }
-            });
-        });
-        if let Some(new) = pick {
-            let r = add_item(project, id, ri, is_cond, new);
-            st.run(r);
-        }
+    let (label, hover) = if script.is_null() {
+        ("Make a script and edit it in the Missions tab", "Creates maps/<id>/script.json in the mod (saved with the next save) and opens it in the Missions tab")
+    } else {
+        ("Edit in the Missions tab", "Rules, groups, paths, volumes, points and tasks with the plan: the Missions tab edits a script as it does a mission")
+    };
+    if ui.button(label).on_hover_text(hover).clicked() {
+        let done = edit_in_missions_tab(ui.ctx(), project, id);
+        st.run(done);
     }
 }
 

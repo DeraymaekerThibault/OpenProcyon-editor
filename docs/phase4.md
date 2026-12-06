@@ -228,10 +228,10 @@ This closes engine requirement 12.
   `Points`, `Exists?`, `polygon`, `Equivalence` and `Damage Percent`); the list is a copy held to the engine by a test that feeds each
   fresh condition to `victory::Victory::from_map`. `Equivalence` is the engine's words (`Greater Than`, ...), not `>`.
 - **`script.json` and `media.json`** are opened when the mod or the import has them and created, whole, by the first edit; looking
-  writes nothing. Rules use `schema_form::item_form` on one condition or action at a time; the Add menus leave out `campaign_only`
-  Types, one already there is flagged, and the engine's skirmish `--check-mission` findings show per rule and item. Attack and ram
-  orders, border zones and `OP Follow Group` carry the "stored, not carried out" warning (PROVISIONAL, engine doc). `media.json`
-  has `speech`, `messages` and `ship_names` tables as text rows.
+  writes nothing. The Maps tab sums the script's rules up (count, the engine's skirmish `--check-mission` errors and warnings) and
+  edits them in the Missions tab (below; UI wave 3 removed the Maps tab's own rule editor, so there is one). Not carried over yet:
+  the "stored, not carried out" warning on attack and ram orders, border zones and `OP Follow Group` (`skirmish::STORED_ONLY`,
+  PROVISIONAL, engine doc). `media.json` has `speech`, `messages` and `ship_names` tables as text rows.
 - **Play in lobby** runs the T11 lobby launch on a copy of the mod that holds the unsaved edits (`Project::check_dir`).
 - **The rest of a script is edited in the Missions tab** (Dec 4, 2026; `tests/mission_script.rs`, `tests/tabs.rs`). A script has the
   `mission.json` layout (`script.schema.json`), so "Edit in the Missions tab" makes the script when there is none and opens the map
