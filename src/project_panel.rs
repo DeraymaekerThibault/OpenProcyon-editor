@@ -71,10 +71,10 @@ pub struct State {
     pub ask: crate::which_mod::Asking,
     /// Counts the times the user opened or made a mod folder; the tabs forget their selection when it changes ([`forget_selection`]).
     pub opened: u64,
-    /// The left panel's "New mod..." form while it is open (folder, id, author, licence).
+    /// The mod bar's "New mod" window while it is open (folder, id, author, licence).
     pub new_form: Option<crate::which_mod::NewForm>,
-    /// Where the left panel's Save/Undo row was drawn last (its top y); the layout test reads it.
-    save_row_y: f32,
+    /// The problems drawer is hidden (the problem counts in the mod bar show it again).
+    pub problems_hidden: bool,
     /// Ctrl+S was pressed in a text field: the save waits one frame so the field's own commit (on losing focus) is in it.
     save_after: bool,
     /// The window's close button was pressed with unsaved documents: [`quit_dialog`] asks what to do.
@@ -86,6 +86,16 @@ pub struct State {
 }
 
 impl State {
+    /// Closes the open mod (the caller has made sure nothing is unsaved). The tabs forget their selection, as after opening another.
+    pub fn close(&mut self) {
+        if let Some(p) = self.project.take() {
+            self.status = format!("Closed {}.", p.name());
+        }
+        self.findings.clear();
+        self.notices.clear();
+        self.opened += 1;
+    }
+
     /// Shows `text` as the mod's status message.
     pub fn set_status(&mut self, text: String) {
         self.status = text;
@@ -258,11 +268,11 @@ pub fn shortcuts(ctx: &egui::Context, st: &mut State) {
     }
 }
 
-/// The window's title: the editor, then the open mod's name and `●` while it has unsaved documents.
+/// The window's title: the editor, then the open mod's name and `*` while it has unsaved documents (the usual mark in a title bar).
 pub fn window_title(st: &State) -> String {
     match &st.project {
         None => "OpenProcyon Editor".into(),
-        Some(p) if st.unsaved() > 0 => format!("OpenProcyon Editor — {} {}", p.name(), crate::theme::UNSAVED_MARK),
+        Some(p) if st.unsaved() > 0 => format!("OpenProcyon Editor — {} *", p.name()),
         Some(p) => format!("OpenProcyon Editor — {}", p.name()),
     }
 }
@@ -300,68 +310,133 @@ pub fn quit_dialog(ctx: &egui::Context, st: &mut State) {
     });
 }
 
-/// The left panel's mod section.
-pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
-    ui.separator();
-    ui.strong("Mod");
+/// What the user asked for in the mod bar that the editor (not this module) carries out.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarAction {
+    /// Show the Mod tab (a file changed on disk is resolved there).
+    pub show_mod_tab: bool,
+}
+
+/// The mod bar across the top of the window: the open mod (a menu to open, make or close one), its unsaved count, Save, Undo and
+/// Redo, then the problem counts (they show or hide the problems drawer) and Check. Every global action of the editor is here and
+/// nowhere else.
+pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarAction {
+    let mut act = BarAction::default();
+    let unsaved = st.unsaved();
+    let mut do_save = false;
     ui.horizontal(|ui| {
-        if ui.button("Open mod...").clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-        {
-            st.open(&dir, import.map(Path::to_path_buf), false);
+        let title = st.project.as_ref().map_or("No mod open".to_string(), |p| p.name());
+        let mut close = false;
+        ui.menu_button(egui::RichText::new(format!("Mod: {title}")).strong(), |ui| {
+            if ui.button("Open mod...").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                st.open(&dir, import.map(Path::to_path_buf), false);
+            }
+            if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them").clicked() {
+                st.new_form = Some(crate::which_mod::NewForm::default());
+            }
+            close = ui
+                .add_enabled(st.project.is_some() && unsaved == 0, egui::Button::new("Close mod"))
+                .on_disabled_hover_text(if st.project.is_none() { "No mod is open" } else { "Save the unsaved files first" })
+                .clicked();
+        })
+        .response
+        .on_hover_text(st.project.as_ref().map_or("Open a mod folder or make a new one".to_string(), |p| p.dir.display().to_string()));
+        if close {
+            st.close();
         }
-        if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them").clicked() {
-            st.new_form = Some(crate::which_mod::NewForm::default());
+        if unsaved > 0 {
+            ui.colored_label(crate::theme::UNSAVED, format!("{} {unsaved} unsaved", crate::theme::UNSAVED_MARK));
         }
+        if let Some(p) = &mut st.project {
+            do_save = ui.add_enabled(unsaved > 0, egui::Button::new("Save")).on_hover_text("Ctrl+S: saves every changed file of the mod").clicked();
+            let undo = p.undo_label().map(str::to_string);
+            if ui.add_enabled(undo.is_some(), egui::Button::new("Undo")).on_hover_text(undo.map_or("Ctrl+Z".into(), |u| format!("{u} (Ctrl+Z)"))).clicked() {
+                p.undo();
+            }
+            let redo = p.redo_label().map(str::to_string);
+            if ui.add_enabled(redo.is_some(), egui::Button::new("Redo")).on_hover_text(redo.map_or("Ctrl+Shift+Z".into(), |r| format!("{r} (Ctrl+Shift+Z)"))).clicked() {
+                p.redo();
+            }
+            let conflicts = p.docs.iter().filter(|d| d.conflict.is_some()).count();
+            if conflicts > 0
+                && ui
+                    .button(egui::RichText::new(format!("{} {conflicts} changed on disk", crate::theme::WARNING_MARK)).color(crate::theme::WARNING))
+                    .on_hover_text("Choose which version to keep, in the Mod tab")
+                    .clicked()
+            {
+                act.show_mod_tab = true;
+            }
+        }
+        if import.is_none() {
+            ui.colored_label(crate::theme::WARNING, format!("{} No imported assets", crate::theme::WARNING_MARK))
+                .on_hover_text("The Mod tab says where the editor looked and how to import the game");
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_enabled(st.project.is_some() && !st.checker.running(), egui::Button::new("Check")).on_hover_text("Check the mod again").clicked() {
+                st.check();
+            }
+            let (errors, warnings) = problems::counts(&st.findings);
+            let counts = egui::RichText::new(format!("{} {errors}   {} {warnings}", crate::theme::ERROR_MARK, crate::theme::WARNING_MARK));
+            let counts = if errors > 0 {
+                counts.color(crate::theme::DANGER)
+            } else if warnings > 0 {
+                counts.color(crate::theme::WARNING)
+            } else {
+                counts
+            };
+            let hover = format!("{errors} errors, {warnings} warnings. Click to {} the problems list.", if st.problems_hidden { "show" } else { "hide" });
+            if ui.selectable_label(!st.problems_hidden, counts).on_hover_text(hover).clicked() {
+                st.problems_hidden = !st.problems_hidden;
+            }
+            if st.checker.running() {
+                ui.weak("checking...");
+            }
+        });
     });
-    if let Some(mut form) = st.new_form.clone() {
-        crate::which_mod::new_form_fields(ui, &mut form, "side-new-mod-licence");
-        let (mut make, mut cancel) = (false, false);
+    if do_save {
+        st.save();
+    }
+    act
+}
+
+/// The "New mod" window (from the mod bar's menu): folder, id, author and licence, then Create mod.
+pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>) {
+    let Some(mut form) = st.new_form.clone() else { return };
+    let (mut make, mut cancel) = (false, false);
+    egui::Window::new("New mod").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+        crate::which_mod::new_form_fields(ui, &mut form, "bar-new-mod-licence");
         ui.horizontal(|ui| {
             make = ui.add_enabled(form.ready(), egui::Button::new("Create mod")).clicked();
             cancel = ui.button("Cancel").clicked();
         });
-        if cancel {
-            st.new_form = None;
-        } else {
-            st.new_form = Some(form.clone());
-            if make {
-                st.make_new(&form, import.map(Path::to_path_buf)); // clears the form when the mod was made
-            }
-        }
-    }
-    // The status text is drawn under the Save/Undo row (it wraps to any number of lines, and must not push the row about); with no
-    // mod open there is no row.
-    if st.project.is_none() {
-        if !st.status.is_empty() {
-            ui.label(&st.status);
-        }
-        return;
-    }
-    let Some(p) = &mut st.project else { return };
-    ui.label(format!("{} ({})", p.name(), p.dir.display()));
-    let unsaved = p.dirty_rels().len();
-    let mut do_save = false;
-    st.save_row_y = ui.cursor().min.y;
-    ui.horizontal(|ui| {
-        do_save = ui.add_enabled(unsaved > 0, egui::Button::new(format!("Save (Ctrl+S) [{unsaved}]"))).clicked();
-        let undo = p.undo_label().map(str::to_string);
-        if ui.add_enabled(undo.is_some(), egui::Button::new("Undo")).on_hover_text(undo.unwrap_or_default()).clicked() {
-            p.undo();
-        }
-        let redo = p.redo_label().map(str::to_string);
-        if ui.add_enabled(redo.is_some(), egui::Button::new("Redo")).on_hover_text(redo.unwrap_or_default()).clicked() {
-            p.redo();
-        }
     });
-    if !st.status.is_empty() {
-        ui.label(&st.status);
+    if cancel {
+        st.new_form = None;
+    } else {
+        st.new_form = Some(form.clone());
+        if make {
+            st.make_new(&form, import.map(Path::to_path_buf)); // clears the form when the mod was made
+        }
     }
+}
+
+/// The one status line at the bottom of the window: what the last action of the mod did (opened, saved, could not ...). It is
+/// always one line high, cut with "..." when long (the whole text on hover), so nothing moves when a message comes or goes.
+pub fn status_bar(ui: &mut egui::Ui, st: &State) {
+    crate::layout::status_line(ui, &st.status, None);
+}
+
+/// The Mod tab's part about the open mod's files: files changed on disk with unsaved edits (which version to keep), the notices,
+/// and the Layers list (what each file of the mod does, with Revert file).
+fn files_section(ui: &mut egui::Ui, st: &mut State) {
+    let Some(p) = &mut st.project else { return };
     // Files changed on disk while they have unsaved edits.
     let conflicts: Vec<String> = p.docs.iter().filter(|d| d.conflict.is_some()).map(|d| d.rel.clone()).collect();
     let mut resolve: Option<(String, bool)> = None;
     for rel in &conflicts {
-        ui.colored_label(crate::theme::WARNING, format!("{rel} changed on disk and has unsaved edits"));
+        ui.colored_label(crate::theme::WARNING, format!("{} {rel} changed on disk and has unsaved edits", crate::theme::WARNING_MARK));
         ui.horizontal(|ui| {
             if ui.button("Reload from disk").clicked() {
                 resolve = Some((rel.clone(), true));
@@ -377,9 +452,6 @@ pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
         error = r.err();
     }
     let rows = p.layer_rows();
-    if let Some(e) = error {
-        st.status = e;
-    }
     let mut dismiss = None;
     for (i, n) in st.notices.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
@@ -393,33 +465,30 @@ pub fn side(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) {
         st.notices.remove(i);
     }
     let mut revert: Option<String> = None;
-    egui::CollapsingHeader::new(format!("Layers ({})", rows.len())).default_open(true).show(ui, |ui| {
+    egui::CollapsingHeader::new(format!("Layers ({})", rows.len())).default_open(false).show(ui, |ui| {
         if rows.is_empty() {
             ui.label("The mod has no files yet.");
         }
-        // A large mod has many files: the list scrolls in the height left in the side panel instead of running off its bottom.
-        egui::ScrollArea::vertical().id_salt("mod-layers").auto_shrink([false, true]).show(ui, |ui| {
-            for r in &rows {
-                let color = match r.kind {
-                    LayerKind::Skipped => crate::theme::DANGER,
-                    LayerKind::Unsaved => crate::theme::UNSAVED,
-                    _ => ui.visuals().text_color(),
-                };
-                let text = if r.note.is_empty() { format!("{}: {}", r.kind.label(), r.file) } else { format!("{}: {} ({})", r.kind.label(), r.file, r.note) };
-                let can = matches!(r.kind, LayerKind::Extends | LayerKind::Merged | LayerKind::Unsaved) && p.open_doc(&r.file).is_ok_and(|i| p.docs[i].can_revert());
-                if layer_row(ui, color, &text, can) {
-                    revert = Some(r.file.clone());
-                }
+        for r in &rows {
+            let color = match r.kind {
+                LayerKind::Skipped => crate::theme::DANGER,
+                LayerKind::Unsaved => crate::theme::UNSAVED,
+                _ => ui.visuals().text_color(),
+            };
+            let text = if r.note.is_empty() { format!("{}: {}", r.kind.label(), r.file) } else { format!("{}: {} ({})", r.kind.label(), r.file, r.note) };
+            let can = matches!(r.kind, LayerKind::Extends | LayerKind::Merged | LayerKind::Unsaved) && p.open_doc(&r.file).is_ok_and(|i| p.docs[i].can_revert());
+            if layer_row(ui, color, &text, can) {
+                revert = Some(r.file.clone());
             }
-        });
+        }
     });
     if let Some(rel) = revert
         && let Err(e) = p.revert_file(&rel)
     {
-        st.status = e;
+        error = Some(e);
     }
-    if do_save {
-        st.save();
+    if let Some(e) = error {
+        st.status = e;
     }
 }
 
@@ -439,19 +508,21 @@ fn layer_row(ui: &mut egui::Ui, color: egui::Color32, text: &str, can_revert: bo
 }
 
 /// The bottom panel's mod problems: errors first, a click sets [`Focus`].
+/// The problems drawer: every finding of the last check, full width; it fills the drawer's height (the user drags its top edge).
+/// Check and the counts are in the mod bar.
 pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
     let (errors, warnings) = problems::counts(&st.findings);
     ui.horizontal(|ui| {
         ui.strong(format!("Problems: {errors} errors, {warnings} warnings"));
         if st.checker.running() {
-            ui.label("checking...");
+            ui.weak("checking...");
         }
-        if ui.add_enabled(st.project.is_some() && !st.checker.running(), egui::Button::new("Check")).clicked() {
-            st.check();
+        if errors + warnings == 0 && st.project.is_some() && !st.checker.running() {
+            ui.weak("Nothing to fix.");
         }
     });
     ui.add_space(2.0);
-    egui::ScrollArea::vertical().id_salt("mod-problems").max_height(140.0).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("mod-problems").auto_shrink([false, false]).show(ui, |ui| {
         for f in problems::own(&st.findings) {
             finding_row(ui, f, focus);
         }
@@ -491,12 +562,21 @@ pub fn suggestion_line(f: &Finding) -> Option<String> {
 /// The "Mod" tab: `mod.json`.
 pub fn tab(ui: &mut egui::Ui, st: &mut State) {
     ui.heading("Mod");
+    if st.project.is_none() {
+        tab_body(ui, st);
+        return;
+    }
+    files_section(ui, st);
+    tab_body(ui, st);
+}
+
+fn tab_body(ui: &mut egui::Ui, st: &mut State) {
     let Some(p) = &mut st.project else {
         ui.label("Getting started:");
-        ui.label("1. Click \"New mod...\" in the left panel (or \"Open mod...\" for one you have).");
+        ui.label("1. Click \"Mod: No mod open\" at the top left, then \"New mod...\" (or \"Open mod...\" for one you have).");
         ui.label("2. Add or change ships and weapons.");
         ui.label("3. Build a map or a mission.");
-        ui.label("4. Test it on the \"Play-test & export\" tab.");
+        ui.label("4. Test it on the \"Play-test\" tab, then export it from this tab.");
         return;
     };
     match p.open_doc("mod.json") {
@@ -548,7 +628,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_side_panels_new_mod_form_makes_the_mod_with_the_chosen_licence() {
+    fn the_new_mod_form_makes_the_mod_with_the_chosen_licence() {
         use crate::project::licence::Licence;
         use crate::which_mod::NewForm;
         let dir = std::env::temp_dir().join(format!("procyon-editor-sidenew-{}", std::process::id()));
@@ -570,30 +650,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Draws the mod bar in a window `width` wide and returns its height.
+    fn bar_height(st: &mut State, width: f32) -> f32 {
+        let ctx = egui::Context::default();
+        let mut h = 0.0;
+        for _ in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))), ..Default::default() };
+            ctx.run_ui(raw, |ui| {
+                egui::Panel::top("bar").show(ui, |ui| {
+                    mod_bar(ui, st, None);
+                    h = ui.min_rect().height();
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        h
+    }
+
     #[test]
-    fn the_save_row_stays_where_it_is_whatever_the_status_says() {
-        let dir = std::env::temp_dir().join(format!("procyon-editor-saverow-{}", std::process::id()));
+    fn the_mod_bar_stays_one_row_whatever_the_status_says() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-modbar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut st = State::default();
+        let empty = bar_height(&mut st, 1000.0);
         st.open(&dir.join("m"), None, true);
         assert!(st.project.is_some());
-        let ctx = egui::Context::default();
-        let mut y_with = |status: &str| {
-            st.status = status.to_string();
-            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 600.0))), ..Default::default() };
-            ctx.run_ui(raw, |ui| side(ui, &mut st, None)).textures_delta.clear();
-            st.save_row_y
-        };
-        let empty = y_with("");
-        assert!(empty > 0.0);
-        assert_eq!(y_with("Opened a mod."), empty);
-        assert_eq!(y_with(&"a long message that wraps onto several lines in a narrow panel. ".repeat(6)), empty);
+        st.status = "a long message that would wrap onto several lines. ".repeat(6);
+        let open = bar_height(&mut st, 1000.0);
+        assert!(open > 0.0 && (open - empty).abs() < 1.0, "the bar is {empty} px high with no mod and {open} px with one");
         drop(st);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_large_mods_layers_list_scrolls_inside_the_side_panel() {
+    fn the_problem_counts_show_and_hide_the_problems_drawer_and_close_needs_nothing_unsaved() {
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::temp_dir().join(format!("procyon-editor-drawer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::default();
+        st.open(&dir.join("m"), None, true);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1000.0, 300.0)).build_ui_state(
+            |ui, st: &mut State| {
+                mod_bar(ui, st, None);
+            },
+            st,
+        );
+        h.run();
+        assert!(!h.state().problems_hidden, "the drawer is open at first");
+        h.get_by_label("⊗ 0   ⚑ 0").click();
+        h.run();
+        assert!(h.state().problems_hidden);
+        h.get_by_label("⊗ 0   ⚑ 0").click();
+        h.run();
+        assert!(!h.state().problems_hidden);
+        h.state_mut().close();
+        h.run();
+        assert!(h.state().project.is_none() && h.state().status.starts_with("Closed"), "{}", h.state().status);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_large_mods_layers_list_wraps_inside_the_mod_tab() {
         let dir = std::env::temp_dir().join(format!("procyon-editor-layers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut st = State::default();
@@ -605,17 +724,17 @@ mod tests {
         st.open(&dir.join("m"), None, false);
         assert!(st.project.as_ref().unwrap().layer_rows().len() >= 80);
         let ctx = egui::Context::default();
-        let mut bottom = 0.0;
+        let mut right = 0.0;
         for _ in 0..2 {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 400.0))), ..Default::default() };
             ctx.run_ui(raw, |ui| {
-                side(ui, &mut st, None);
-                bottom = ui.min_rect().max.y;
+                egui::ScrollArea::vertical().show(ui, |ui| files_section(ui, &mut st));
+                right = ui.min_rect().max.x;
             })
             .textures_delta
             .clear();
         }
-        assert!(bottom <= 401.0, "the side panel runs to y = {bottom} in a 400 px window");
+        assert!(right <= 301.0, "the Mod tab runs to x = {right} in a 300 px window");
         drop(st);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -693,7 +812,7 @@ mod tests {
         assert_eq!(window_title(&st), format!("OpenProcyon Editor — {name}"));
         let edit = crate::edit::Edit::set("/description", serde_json::json!("changed"));
         st.project.as_mut().unwrap().apply_form("mod.json", "Edit mod.json", vec![edit], false).unwrap();
-        assert_eq!(window_title(&st), format!("OpenProcyon Editor — {name} ●"));
+        assert_eq!(window_title(&st), format!("OpenProcyon Editor — {name} *"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

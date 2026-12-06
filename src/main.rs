@@ -195,7 +195,7 @@ impl Tab {
         (Tab::Weapons, "Weapons"),
         (Tab::Maps, "Maps"),
         (Tab::Missions, "Missions"),
-        (Tab::Playtest, "Play-test & export"),
+        (Tab::Playtest, "Play-test"),
     ];
 
     /// The tab that edits the files of `d`.
@@ -216,6 +216,33 @@ fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
     use egui::Key;
     const KEYS: [Key; 7] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
     ctx.input_mut(|i| KEYS.iter().position(|k| i.consume_key(egui::Modifiers::COMMAND, *k))).map(|n| Tab::ALL[n].0)
+}
+
+/// The Mod tab's first lines: where the imported assets are and whether they can be used.
+fn import_status(ui: &mut egui::Ui, assets: &Assets) {
+    let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
+    match &assets.status {
+        Imported::Ready => {
+            ui.weak(format!("Imported assets: {dir}"));
+        }
+        Imported::Outdated { version, .. } => {
+            ui.colored_label(
+                openprocyon_editor::theme::WARNING,
+                format!(
+                    "⚑ The imported assets in {dir} were made by engine version {}; this editor links {ENGINE_VERSION}. Import again with the matching engine.",
+                    version.as_deref().unwrap_or("unknown")
+                ),
+            );
+        }
+        Imported::Missing => {
+            ui.colored_label(
+                openprocyon_editor::theme::WARNING,
+                format!("⚑ No imported assets in {dir}. Import your own copy of the game with the engine first (or set PROCYON_ASSETS):"),
+            );
+            ui.hyperlink(IMPORT_HELP);
+        }
+    }
+    ui.add_space(4.0);
 }
 
 #[allow(clippy::too_many_arguments)] // a Bevy system takes one parameter per resource it draws
@@ -245,27 +272,21 @@ fn panel(
     let ctx = contexts.ctx_mut()?;
     project_panel::quit_dialog(ctx, &mut project);
     let mut root = egui::Ui::new(ctx.clone(), "root".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
-    egui::Panel::left("side").resizable(true).default_size(300.0).size_range(260.0..=420.0).show(&mut root, |ui| {
-        ui.heading("OpenProcyon Editor");
-        ui.separator();
-        let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
-        ui.label(format!("Imported assets: {dir}"));
-        match &assets.status {
-            Imported::Ready => ui.label("Ready."),
-            Imported::Outdated { version, .. } => ui.label(format!(
-                "Imported by engine version {}, this editor links {ENGINE_VERSION}. Import again with the matching engine.",
-                version.as_deref().unwrap_or("unknown")
-            )),
-            Imported::Missing => {
-                ui.label("No imported assets found. Import your own copy of the game with the engine first (or set PROCYON_ASSETS):");
-                ui.hyperlink(IMPORT_HELP)
-            }
-        };
-        project_panel::side(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
+    let import = assets.dir.as_deref().filter(|d| d.is_dir());
+    playtest_panel::run_pending(&mut playtest, project.project.as_ref().map(|p| p.dir.as_path()));
+    // Panels in order: the first takes its edge of the window, full width.
+    egui::Panel::top("modbar").show(&mut root, |ui| {
+        if project_panel::mod_bar(ui, &mut project, import).show_mod_tab {
+            *tab = Tab::Mod;
+        }
     });
-    egui::Panel::bottom("problems").resizable(true).show(&mut root, |ui| {
-        project_panel::problems_panel(ui, &mut project, &mut focus);
-    });
+    egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &project));
+    if !project.problems_hidden {
+        egui::Panel::bottom("problems").resizable(true).default_size(160.0).size_range(60.0..=600.0).show(&mut root, |ui| {
+            project_panel::problems_panel(ui, &mut project, &mut focus);
+        });
+    }
+    project_panel::new_mod_window(ctx, &mut project, import);
     // A click in the problems list names a file: show the tab that edits it. Ships and Weapons select the entry and the field
     // themselves (they take `focus`); the others are opened here.
     if !focus.rel.is_empty() {
@@ -341,7 +362,15 @@ fn panel(
     let mut go3d = false;
     egui::CentralPanel::default().show(&mut root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
-            Tab::Mod => project_panel::tab(ui, &mut project),
+            Tab::Mod => {
+                import_status(ui, &assets);
+                project_panel::tab(ui, &mut project);
+                if let Some(dir) = project.project.as_ref().map(|p| p.dir.clone()) {
+                    ui.separator();
+                    let unsaved = project.unsaved();
+                    playtest_panel::export_section(ui, &mut playtest, &dir, unsaved);
+                }
+            }
             Tab::Ships => go3d = ships_panel::tab(ui, &mut ships, &mut project, &mut focus, &mut ship, &mut link, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Weapons => weapons_panel::tab(ui, &mut weapons, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
             Tab::Missions => missions_panel::tab(ui, &mut project),
@@ -354,12 +383,13 @@ fn panel(
                 let ships = playtest_panel::ship_ids_with_mod(root.as_deref(), project.project.as_ref().map(|p| p.dir.as_path()));
                 let unsaved = project.project.as_ref().map_or(0, |p| p.dirty_rels().len());
                 playtest_panel::show(ui, &mut playtest, project.project.as_ref().map(|p| p.dir.as_path()), unsaved, &maps, &ships);
-                if std::mem::take(&mut playtest.save_requested) {
-                    project.save();
-                }
             }
         });
     });
+    // Play, Check and Export ask for a save first; the action starts on the next frame (`run_pending`).
+    if std::mem::take(&mut playtest.save_requested) {
+        project.save();
+    }
     which_mod::window(ctx, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()));
     if go3d {
         *tab = Tab::Ship3d;

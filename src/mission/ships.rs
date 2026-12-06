@@ -693,7 +693,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                     ops.push(Op::ShipType(i, t));
                 }
                 if unknown_type(&types, ty) {
-                    ui.colored_label(crate::theme::WARNING, "▲ unknown type: the game drops this ship").on_hover_text("The types are the ships/ folders of the overlay");
+                    ui.colored_label(crate::theme::WARNING, "⚑ unknown type: the game drops this ship").on_hover_text("The types are the ships/ folders of the overlay");
                 }
                 ui.weak("Owner");
                 let group = mdoc::ship_group(s).unwrap_or("");

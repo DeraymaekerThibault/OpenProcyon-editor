@@ -13,7 +13,7 @@ use crate::project_panel;
 /// The tab: needs an open mod, then one collapsing section per module.
 pub fn tab(ui: &mut egui::Ui, ps: &mut project_panel::State) {
     let Some(project) = ps.project.as_mut() else {
-        ui.label("Open or make a mod folder in the left panel to edit its missions.");
+        ui.label("Open or make a mod with the \"Mod:\" menu at the top left to edit its missions.");
         return;
     };
     if sections(ui, project) {

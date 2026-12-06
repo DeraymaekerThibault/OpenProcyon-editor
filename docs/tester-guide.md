@@ -22,7 +22,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 ## 1. Make a new mod
 
-1. In the left panel, under "Mod", click "New mod...", pick an empty folder outside your import and outside this repository, set the
+1. Click "Mod: No mod open" at the top left, then "New mod...". Pick an empty folder outside your import and outside this repository, set the
    Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
 2. The status line says "Made <folder> with a new mod.json and LICENSE." The Mod tab shows `mod.json` as a form; the problems
    panel at the bottom starts checking.
@@ -35,7 +35,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 2. Type the ship's Id, then click "New ship from a GLB of your own..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
    file is a minimal `ship.json` (`race`, `points`, `skirmish`).
-4. Fill in the fields. The editor does not mark required fields. Click "Check" in the problems panel and read what it asks for;
+4. Fill in the fields. The editor does not mark required fields. Click "Check" at the right of the mod bar and read the problems drawer at the bottom for what it asks for;
    click a problem to jump to its field. Set values and read the errors again until the ship has none.
 5. Save with "Save (Ctrl+S)". A save runs the check again.
 
@@ -48,8 +48,8 @@ Place the points in 3D:
    hull (Esc cancels). Select a point in the list (or click it) and drag one of its arrows to move it. "Add crew place" needs a
    crew kind and a name suffix.
 5. Add at least two guns, an engine, a wake and a flag. A new gun point has only a position and a rotation: it has no
-   `gun` and no `arc_deg` yet, and the problems panel asks for them.
-6. Undo and redo: the "Undo" and "Redo" buttons in the left panel, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
+   `gun` and no `arc_deg` yet, and the problems drawer asks for them.
+6. Undo and redo: the "Undo" and "Redo" buttons in the mod bar at the top, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
    twice, check the points went back, redo.
 7. Save again.
 
@@ -79,7 +79,7 @@ if you hit it, add the point again in the view instead.
 
 ## 5. Check (this is the gate)
 
-1. The problems panel reads "Problems: 0 errors, N warnings". Click "Check" once more after saving. Read the warnings; a
+1. The problems panel reads "Problems: 0 errors, N warnings" (the mod bar shows the same counts). Click "Check" once more after saving. Read the warnings; a
    warning is allowed, but write down any you cannot explain.
 2. In a terminal run:
 
@@ -93,7 +93,7 @@ if you hit it, add the point again in the view instead.
 
 ## 6. Play-test and preview
 
-1. Open the "Play-test & export" tab. If it warns that the game binary has another version than the editor, note both.
+1. Open the "Play-test" tab. If it warns that the game binary has another version than the editor, note both.
 2. "Load only this mod" is ticked by default (it runs the game with `--only-mod`): the game leaves your other enabled mods out, so the run tests your
    mod alone. If you untick it, the tab lists the other enabled mods the game will load too.
 3. Pick a Map and your Ship with the "pick" menus. The ship menu lists the import's ships and the open mod's own; you can
@@ -104,7 +104,7 @@ if you hit it, add the point again in the view instead.
 
 ## 7. Export
 
-1. Click "Export zip..." The panel says how many files go into `<id>/` in the zip, and lists warnings. A mod made only of your
+1. On the Mod tab, under "Export", click "Export zip..." It says how many files go into `<id>/` in the zip, and lists warnings. A mod made only of your
    own files should give no warning. The export only warns when `LICENSE` is missing; it does not check whether it is the notice or
    the full text (maintainer decision, may return), so replace the notice yourself.
 2. The export does not check what the files are (maintainer decision): you are responsible for what you share, so do not put

@@ -420,7 +420,7 @@ fn list(ui: &mut egui::Ui, st: &mut State, all: &[Value], refusal: &Option<Strin
     }
     if let (Some(u), Some((rules, tasks))) = (st.uses.clone(), using) {
         ui.horizontal_wrapped(|ui| {
-            if crate::layout::id_button(ui, wid("uses-clear"), &format!("Uses {}  ✕", u.label), true, None).on_hover_text("Show every rule again").clicked() {
+            if crate::layout::id_button(ui, wid("uses-clear"), &format!("Uses {}  ⊗", u.label), true, None).on_hover_text("Show every rule again").clicked() {
                 st.uses = None;
             }
             ui.weak(format!("{} of {} rules", rules.len(), all.len()));

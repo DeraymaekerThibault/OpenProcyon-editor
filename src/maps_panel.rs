@@ -160,14 +160,14 @@ enum Act {
     TurnEach(f64),
 }
 
-/// The tab. Without a project there is nothing to edit: the left panel opens or makes a mod.
+/// The tab. Without a project there is nothing to edit: the mod bar opens or makes a mod.
 pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State) {
     if st.seen_opened != ps.opened {
         st.seen_opened = ps.opened;
         *st = State { seen_opened: ps.opened, ..State::default() };
     }
     let Some(project) = ps.project.as_mut() else {
-        ui.label("Open or make a mod folder in the left panel to edit its maps.");
+        ui.label("Open or make a mod with the \"Mod:\" menu at the top left to edit its maps.");
         return;
     };
     if body(ui, st, project) {

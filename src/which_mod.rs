@@ -54,7 +54,7 @@ impl NewForm {
     }
 }
 
-/// The fields of the new-mod form: folder (with a picker), id, author and licence. Shared by this window and the left panel's
+/// The fields of the new-mod form: folder (with a picker), id, author and licence. Shared by this window and the mod bar's
 /// "New mod..." so both offer the same choices. `salt` keeps the two licence combo boxes apart.
 pub fn new_form_fields(ui: &mut egui::Ui, f: &mut NewForm, salt: &str) {
     ui.horizontal(|ui| {
