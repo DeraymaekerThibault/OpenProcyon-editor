@@ -295,7 +295,8 @@ pub struct State {
     filter: String,
     new_id: String,
     new_parent: String,
-    status: String,
+    /// The last action's message; the editor moves it to the window's status line.
+    pub status: String,
     compare_with: String,
     focus: Option<String>,
     schema: Option<Value>,
@@ -361,7 +362,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     });
 }
 
-/// The left column of the tab: filter, the ship list, "New ship..." and the status line.
+/// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
 fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], height: f32) {
     if ps.project.is_none() {
         ui.weak("No mod open: your first change asks which mod to save it in (the game's own files are never changed).");
@@ -383,9 +384,6 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     });
     if ps.project.is_some() {
         new_ship_ui(ui, st, ps, listing);
-    }
-    if !st.status.is_empty() {
-        ui.label(&st.status);
     }
 }
 

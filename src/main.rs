@@ -276,7 +276,7 @@ fn panel(
             *tab = Tab::Mod;
         }
     });
-    egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &project));
+    egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &mut project));
     if !project.problems_hidden {
         egui::Panel::bottom("problems").resizable(true).default_size(160.0).size_range(60.0..=600.0).show(&mut root, |ui| {
             project_panel::problems_panel(ui, &mut project, &mut focus);
@@ -404,6 +404,12 @@ fn panel(
             }
         });
     });
+    // One status line: the Ships and Weapons tabs' messages go to it.
+    for status in [&mut ships.status, &mut weapons.status] {
+        if !status.is_empty() {
+            project.set_status(std::mem::take(status));
+        }
+    }
     // Play, Check and Export ask for a save first; the action starts on the next frame (`run_pending`).
     if std::mem::take(&mut playtest.save_requested) {
         project.save();

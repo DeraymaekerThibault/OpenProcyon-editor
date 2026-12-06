@@ -181,7 +181,8 @@ pub struct State {
     pub selected: Option<String>,
     filter: String,
     new_names: [String; 2],
-    status: String,
+    /// The last action's message; the editor moves it to the window's status line.
+    pub status: String,
     focus: Option<String>,
     schemas: Option<[Value; 2]>,
 }
@@ -311,9 +312,6 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 "A new {} from scratch needs every field the game requires before it loads (the Problems list at the bottom names any required fields that are still missing).",
                 table.word()
             ));
-            if !st.status.is_empty() {
-                ui.label(&st.status);
-            }
         });
         ui.separator();
         let width = ui.available_width();

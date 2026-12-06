@@ -75,6 +75,10 @@ pub struct State {
     pub new_form: Option<crate::which_mod::NewForm>,
     /// The problems drawer is hidden (the problem counts in the mod bar show it again).
     pub problems_hidden: bool,
+    /// [`Project::steps`] when the status line last looked: a new value is a new step.
+    seen_steps: u64,
+    /// The step the status line offers to undo, with its label: the last step, when it deleted or removed something.
+    undo_offer: Option<(u64, String)>,
     /// Ctrl+S was pressed in a text field: the save waits one frame so the field's own commit (on losing focus) is in it.
     save_after: bool,
     /// The window's close button was pressed with unsaved documents: [`quit_dialog`] asks what to do.
@@ -422,10 +426,39 @@ pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>
     }
 }
 
-/// The one status line at the bottom of the window: what the last action of the mod did (opened, saved, could not ...). It is
-/// always one line high, cut with "..." when long (the whole text on hover), so nothing moves when a message comes or goes.
-pub fn status_bar(ui: &mut egui::Ui, st: &State) {
-    crate::layout::status_line(ui, &st.status, None);
+/// The one status line at the bottom of the window: what the last action did (opened, saved, deleted, could not ...). It is always
+/// one row high, cut with "..." when long (the whole text on hover), so nothing moves when a message comes or goes. After a step
+/// that deleted or removed something it says so and offers Undo, until another step is made or that one is undone.
+pub fn status_bar(ui: &mut egui::Ui, st: &mut State) {
+    if let Some(p) = &st.project
+        && p.steps() != st.seen_steps
+    {
+        st.seen_steps = p.steps();
+        st.undo_offer = p.undo_label().filter(|l| l.starts_with("Delete ") || l.starts_with("Remove ")).map(|l| (p.steps(), l.to_string()));
+        if let Some((_, label)) = &st.undo_offer {
+            st.status = format!("{label}: done.");
+        }
+    }
+    let offer = st.undo_offer.clone().filter(|(n, label)| st.project.as_ref().is_some_and(|p| p.steps() == *n && p.undo_label() == Some(label.as_str())));
+    let mut undo = false;
+    ui.horizontal(|ui| {
+        ui.set_min_height(ui.spacing().interact_size.y);
+        if offer.is_some() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                undo = ui.button("Undo").on_hover_text("Ctrl+Z").clicked();
+                crate::layout::status_line(ui, &st.status, None);
+            });
+        } else {
+            crate::layout::status_line(ui, &st.status, None);
+        }
+    });
+    if undo
+        && let Some(p) = &mut st.project
+        && let Some(label) = p.undo()
+    {
+        st.status = format!("Undid {label}.");
+        st.undo_offer = None;
+    }
 }
 
 /// The Mod tab's part about the open mod's files: files changed on disk with unsaved edits (which version to keep), the notices,
@@ -707,6 +740,41 @@ mod tests {
         h.state_mut().close();
         h.run();
         assert!(h.state().project.is_none() && h.state().status.starts_with("Closed"), "{}", h.state().status);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_status_line_offers_undo_after_a_delete_until_another_step() {
+        use crate::edit::Edit;
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::temp_dir().join(format!("procyon-editor-undooffer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::default();
+        st.open(&dir.join("m"), None, true);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(800.0, 60.0)).build_ui_state(|ui, st: &mut State| status_bar(ui, st), st);
+        h.run();
+        assert!(h.query_by_label("Undo").is_none(), "nothing to undo yet");
+        // An edit that deletes nothing: no offer.
+        h.state_mut().project.as_mut().unwrap().do_step("mod.json", "Edit mod.json", vec![Edit::set("/description", "x".into())]).unwrap();
+        h.run();
+        assert!(h.query_by_label("Undo").is_none());
+        // A delete: the line says so and offers Undo, which takes back that step.
+        h.state_mut().project.as_mut().unwrap().do_step("mod.json", "Remove description", vec![Edit::remove("/description")]).unwrap();
+        h.run();
+        assert_eq!(h.state().status, "Remove description: done.");
+        h.get_by_label("Undo").click();
+        h.run();
+        assert_eq!(h.state().status, "Undid Remove description.");
+        assert_eq!(h.state().project.as_ref().unwrap().undo_label(), Some("Edit mod.json"));
+        assert!(h.query_by_label("Undo").is_none(), "the offer goes with the undone step");
+        // Another step after a delete ends the offer too.
+        h.state_mut().project.as_mut().unwrap().do_step("mod.json", "Remove description", vec![Edit::remove("/description")]).unwrap();
+        h.run();
+        assert!(h.query_by_label("Undo").is_some());
+        h.state_mut().project.as_mut().unwrap().do_step("mod.json", "Edit mod.json", vec![Edit::set("/description", "y".into())]).unwrap();
+        h.run();
+        assert!(h.query_by_label("Undo").is_none());
         drop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }

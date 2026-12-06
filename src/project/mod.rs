@@ -244,6 +244,8 @@ pub struct Project {
     pub docs: Vec<Doc>,
     undo: Vec<Command>,
     redo: Vec<Command>,
+    /// How many undo steps were ever pushed ([`Project::steps`]).
+    steps: u64,
     notices: Vec<Notice>,
     scratch: String,
     /// The scratch copy the last mod check read ([`Project::check_dir`]), removed when the next one is made and on drop.
@@ -290,6 +292,7 @@ impl Project {
             docs: vec![],
             undo: vec![],
             redo: vec![],
+            steps: 0,
             notices: vec![],
             scratch,
             check_copy: None,
@@ -547,11 +550,18 @@ impl Project {
             return Ok(());
         }
         self.undo.push(Command { rel: rel.to_string(), label: label.to_string(), edits: applied, before, open: coalesce, group: 0 });
+        self.steps += 1;
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
         self.redo.clear();
         Ok(())
+    }
+
+    /// How many undo steps were ever pushed (a step that joins the one before is not counted; undo and redo change nothing): a new
+    /// value means a new step.
+    pub fn steps(&self) -> u64 {
+        self.steps
     }
 
     /// The label of the step Undo would take back.
