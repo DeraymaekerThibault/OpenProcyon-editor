@@ -1,5 +1,6 @@
-# Build outputs.
+# Build outputs (dist/: tools/package_release.py).
 /target/
+/dist/
 
 # The editor ships no game content: the player's import, overlays and local files never enter Git.
 /assets/

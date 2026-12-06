@@ -2,8 +2,21 @@
 
 The mod editor for [OpenProcyon](https://github.com/DeraymaekerThibault/OpenProcyon), the open-source engine for
 *Treasure Planet: Battle at Procyon*: ships, weapons, maps and missions, edited with forms and saved as ordinary mod files.
-It is in development: the editing below works and is tested, but the file formats are not frozen yet, so a mod made now may need
-a change for a later engine version. The plan is `docs/roadmap.md`.
+Version 0.1.0 is made for OpenProcyon 0.3.0, whose map, mission and mod file formats are frozen as format 1: a mod made now keeps
+loading in later engines. The plan is `docs/roadmap.md`.
+
+## Download
+
+The editor is a download of its own, beside the game's: on the
+[releases page](https://github.com/DeraymaekerThibault/OpenProcyon-editor/releases) there is a Windows zip and a Linux tarball
+(x86_64). Each holds the editor, its licence, the licences of the libraries inside it and `EDITOR.txt`; no game content.
+
+1. Install OpenProcyon of the same release line (0.3.x for editor 0.1.x) and start it once. Its first run imports your own copy
+   of the game into the per-user folder, `%APPDATA%\openprocyon\assets` on Windows and `~/.local/share/openprocyon/assets` on
+   Linux. The editor reads that same folder (it never writes to it); set `PROCYON_ASSETS` if you imported somewhere else.
+2. For play-tests the editor starts the game: put `openprocyon` on your `PATH` or set `PROCYON_GAME_BIN` to its full path (also
+   possible in a `.env` file in the folder you start the editor from, `KEY=VALUE` lines).
+3. Start `procyon-editor`.
 
 ## What it does
 
