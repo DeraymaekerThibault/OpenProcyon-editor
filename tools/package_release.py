@@ -1,5 +1,5 @@
-"""Package an editor download: the release editor binary, LICENSE, THIRD-PARTY-NOTICES.txt, EDITOR.txt and release.json (the
-repository the update check asks about). No game content.
+"""Package an editor download: the release editor binary, LICENSE, THIRD-PARTY-NOTICES.txt, EDITOR.txt and editor-release.json
+(the repository the update check asks about). No game content.
 usage: python tools/package_release.py NAME   (after `cargo build --release --locked`; Python 3.11+, standard library only)
 Writes dist/NAME/ (the folder people unpack) and, outside Windows, dist/NAME.tar.gz (keeps the executable bit).
 Used by .github/workflows/release.yml; runs the same locally. Modelled on the engine's tools/package_release.py."""
@@ -19,8 +19,9 @@ BIN = "procyon-editor"
 # The one place that names the repositories (the text of EDITOR.txt).
 REPO_URL = "https://github.com/DeraymaekerThibault/OpenProcyon-editor"
 ENGINE_URL = "https://github.com/DeraymaekerThibault/OpenProcyon"
-# release.json beside the editor: the repository the update check asks about (`updates`, the engine's `update::RELEASE_KEY`, #34).
-RELEASE_FILE = "release.json"
+# Beside the editor: the repository the update check asks about (`updates`, the engine's `update::RELEASE_KEY`, #34). Not the
+# game's release.json: a player may unpack the editor into the game's folder (`update_check::RELEASE_FILE`).
+RELEASE_FILE = "editor-release.json"
 UPDATES = REPO_URL.removeprefix("https://github.com/")
 README = """OpenProcyon Editor {version}: the mod editor for OpenProcyon, an unofficial, open-source engine for
 Treasure Planet: Battle at Procyon (2002). Made for OpenProcyon {engine}.
@@ -33,9 +34,10 @@ This download contains no game content: you need your own copy of the original g
    Both can also go in a file named .env in the folder you start the editor from, one KEY=VALUE per line.
 3. Start {editor} (double-click it). Make a new mod or open one, edit, save, and press Play-test.
 
-Updates: at start the editor asks GitHub once whether a newer release exists, sending nothing but the name
-"OpenProcyon-editor", and the status bar links to it when there is one. To turn it off: untick "Check GitHub for a newer
-editor at start" on the Start screen (the editor then asks nothing), or set PROCYON_UPDATE_CHECK=0.
+Updates: at start the editor asks GitHub once whether a newer release exists, and the status bar links to it when there is
+one. The request carries no personal data: its User-Agent is just "OpenProcyon-editor" (GitHub sees your address, as for any
+web request). To turn it off: untick "Check GitHub for a newer editor at start" on the Start screen or in the Mod menu (the
+editor then asks nothing), or set PROCYON_UPDATE_CHECK=0.
 
 The editor and the game must be the same release line: a game whose file formats are newer than the editor's is refused
 with a message, not misread.
@@ -89,7 +91,7 @@ def third_party_notices():
 
 
 def release_json():
-    """release.json's text: the repository the update check asks about."""
+    """editor-release.json's text: the repository the update check asks about."""
     return json.dumps({"updates": UPDATES}, indent=2) + "\n"
 
 

@@ -154,7 +154,7 @@ fn apply_flags(
     }
 }
 
-/// The update check (#34), once at start: a release of the editor (its `release.json`) with the Start screen's option on asks
+/// The update check (#34), once at start: a release of the editor (its `editor-release.json`) with the option on asks
 /// GitHub on its own thread; the status bar shows the answer. Never in a `--screenshot` run (unless `PROCYON_UPDATE_FAKE` asks).
 fn start_update_check(flags: Res<Flags>, project: Res<project_panel::State>, mut commands: Commands) {
     use openprocyon_editor::update_check;

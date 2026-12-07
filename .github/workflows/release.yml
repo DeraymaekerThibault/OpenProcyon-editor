@@ -1,4 +1,4 @@
-# Builds the editor downloads (the editor binary, LICENSE, THIRD-PARTY-NOTICES.txt, EDITOR.txt, release.json; no game content) and uploads them
+# Builds the editor downloads (the editor binary, LICENSE, THIRD-PARTY-NOTICES.txt, EDITOR.txt, editor-release.json; no game content) and uploads them
 # as workflow artifacts. Runs by hand (Actions > release > Run workflow) or for a pushed v* tag. It publishes nothing: no GitHub
 # release is created. Modelled on the engine's release.yml; docs/releasing.md says how a release is made.
 name: release
