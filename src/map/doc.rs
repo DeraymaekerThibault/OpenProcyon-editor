@@ -568,6 +568,19 @@ pub fn nebula_point_count(nebula: &Value, key: &str) -> usize {
     nebula.get(key).and_then(|o| o.get("points")).and_then(Value::as_array).map_or(0, Vec::len)
 }
 
+/// The effect points under `cloud`, `storm` or `meteors` as `(pos, magnitude)`: `pos` in game axes (a missing z is 0), the
+/// magnitude the cloud radius in world units (PROVISIONAL, see [`effect_point`]). Points without a two-number `pos` are skipped.
+pub fn nebula_points(nebula: &Value, key: &str) -> Vec<([f64; 3], f64)> {
+    let pts = nebula.get(key).and_then(|o| o.get("points")).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    pts.iter()
+        .filter_map(|p| {
+            let pos = p.get("pos")?;
+            let xyz = [pos.get(0)?.as_f64()?, pos.get(1)?.as_f64()?, pos.get(2).and_then(Value::as_f64).unwrap_or(0.0)];
+            Some((xyz, p.get("magnitude").and_then(Value::as_f64).unwrap_or(0.0)))
+        })
+        .collect()
+}
+
 /// One effect point: `{pos: [x, y, 0], magnitude: radius}` (the magnitude is the cloud radius in world units, PROVISIONAL, see
 /// `docs/re/nebula-landmark.md`).
 pub fn effect_point(centre: [f64; 2], radius: f64) -> Value {

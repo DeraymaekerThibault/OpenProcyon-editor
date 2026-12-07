@@ -73,6 +73,73 @@ pub fn list_ship_ids(root: &Path) -> Vec<String> {
     ids
 }
 
+/// Every ship id of the open project: [`list_ship_ids`] of the overlay and of the mod folder (a ship the mod gained since the
+/// overlay was built is listed too), sorted, no repeats. Memoised by the project's cache key ([`crate::memo`]): the tabs ask every
+/// frame, several times.
+pub fn project_ship_ids(project: &crate::project::Project) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| {
+        m.get(project.cache_key(), || {
+            let mut ids = list_ship_ids(&project.root);
+            ids.extend(list_ship_ids(&project.dir));
+            ids.sort();
+            ids.dedup();
+            ids
+        })
+    })
+}
+
+/// [`list_ship_ids`] of the mod folder alone, memoised as [`project_ship_ids`].
+pub fn mod_ship_ids(project: &crate::project::Project) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || list_ship_ids(&project.dir)))
+}
+
+/// When `path` was last modified, if it can be read: part of the key of the import's caches, so that importing again is seen.
+fn mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// [`list_ship_ids`] of the player's import (no mod open), memoised by its path and the time its `ships` folder last changed (a new
+/// import replaces the folder): the editor never writes the import.
+pub fn import_ship_ids(import: &Path) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<(PathBuf, Option<std::time::SystemTime>), Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| m.get((import.to_path_buf(), mtime(&import.join("ships"))), || list_ship_ids(import)))
+}
+
+/// The files [`retail_file`] keeps, by import and relative path.
+type RetailFiles = std::collections::HashMap<(PathBuf, String), (Option<std::time::SystemTime>, Result<std::rc::Rc<Value>, String>)>;
+
+/// A file of the player's import as the engine reads it (`read_merged`), memoised by path and read again when the file's time
+/// changes (a new import): the editor never writes the import, and with no mod open the tabs show it every frame.
+pub fn retail_file(import: &Path, rel: &str) -> Result<std::rc::Rc<Value>, String> {
+    thread_local! {
+        static FILES: std::cell::RefCell<RetailFiles> = Default::default();
+    }
+    let stamp = mtime(&import.join(rel));
+    FILES.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.len() > 64 {
+            f.clear();
+        }
+        let key = (import.to_path_buf(), rel.to_string());
+        match f.get(&key) {
+            Some((t, v)) if *t == stamp => v.clone(),
+            _ => {
+                let v = read_merged(import, rel).map(std::rc::Rc::new).map_err(|e| e.to_string());
+                f.insert(key, (stamp, v.clone()));
+                v
+            }
+        }
+    })
+}
+
 /// The guns table, relative to the mod folder.
 const GUNS_REL: &str = "data/weapons/guns.json";
 
@@ -222,8 +289,22 @@ pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut L
     let loaded = loaded_from_project(project, id)?;
     view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref()));
     view.set(loaded);
+    view.guns_from = None;
+    refresh_guns(project, view);
     *link = Linked { rel: Some(ship_rel(id)), generation: view.generation };
     Ok(())
+}
+
+/// Gives the 3D view the guns table as the project sees it (the open document with its unsaved edits, else the overlay's file) and
+/// the overlay as the root of the gun models; read again only when the project changed.
+fn refresh_guns(project: &Project, view: &mut ShipView) {
+    let key = project.cache_key();
+    if view.guns_from.as_ref() == Some(&key) {
+        return;
+    }
+    let guns = project.doc(GUNS_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, GUNS_REL).ok()).unwrap_or(Value::Null);
+    view.set_guns(guns, Some(&project.root));
+    view.guns_from = Some(key);
 }
 
 /// Fills the 3D view with ship `id`: from the open project (the mod's ship, or the import's as the mod sees it; the view is linked
@@ -243,6 +324,9 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             let loaded = crate::ship_view::load(&dir)?;
             view.status = format!("{id} from the import ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
             view.set(loaded);
+            let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
+            view.set_guns(guns, import);
+            view.guns_from = None;
             *link = Linked::default();
             Ok(())
         }
@@ -265,6 +349,8 @@ pub fn sync_view(project: &mut Project, view: &mut ShipView, link: &Linked) -> O
             break;
         }
     }
+    // the Weapons tab may have changed a gun's models or Mount Type
+    refresh_guns(project, view);
     if let Some(doc) = project.doc(rel)
         && doc.edited != view.ship
     {
@@ -300,6 +386,8 @@ pub struct State {
     compare_with: String,
     focus: Option<String>,
     schema: Option<Value>,
+    /// Edit the mounts of fixed guns in the form too (off: listed read-only above it, [`crate::ship_view::guns`]).
+    pub edit_fixed: bool,
 }
 
 impl State {
@@ -340,12 +428,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         ui.label("No imported assets found: import your own copy of the game with the engine first.");
         return;
     };
-    let mut listing = list_ship_ids(&root);
-    if let Some(p) = &ps.project {
-        listing.extend(list_ship_ids(&p.dir));
-        listing.sort();
-        listing.dedup();
-    }
+    let listing = match &ps.project {
+        Some(p) => project_ship_ids(p),
+        None => import_ship_ids(&root),
+    };
     // The list on the left and the form on the right, each with its own scroll area at the height left in the window, so the form
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
@@ -405,16 +491,17 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let rel = ship_rel(&id);
     let scroll = |salt: &str| egui::ScrollArea::vertical().id_salt(salt.to_string()).max_height(height).auto_shrink([false, false]);
     let Some(project) = &mut ps.project else {
-        match read_merged(root, &rel) {
+        match retail_file(root, &rel) {
             Ok(v) => {
-                let guns = gun_names(&read_merged(root, GUNS_REL).unwrap_or(Value::Null));
+                let v = &*v;
+                let guns = gun_names(retail_file(root, GUNS_REL).as_deref().unwrap_or(&Value::Null));
                 project_panel::read_only_bar(ui, ps, "the game's own ship");
                 scroll("ship-detail-retail").show(ui, |ui| {
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(&v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
-                    crate::form::show(ui, schema, &v, &ctx, egui::Id::new(("ship form retail", &id)));
+                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
+                    crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
             Err(e) => {
@@ -432,8 +519,11 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         }
     };
     // the guns a mount can name: the mod's guns table as edited (the import's guns and the mod's own)
-    let guns = project.open_doc(GUNS_REL).map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
-    let ids: Vec<String> = list_ship_ids(&project.root).into_iter().chain(list_ship_ids(&project.dir)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let guns_doc = project.open_doc(GUNS_REL).ok();
+    let guns = guns_doc.map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
+    // mounts whose gun is part of the ship: listed apart, out of the editable form unless asked for
+    let fixed = guns_doc.map(|g| crate::ship_view::guns::fixed_mounts(&project.docs[i].edited, &project.docs[g].edited)).unwrap_or_default();
+    let ids = project_ship_ids(project);
     let mut edits = vec![];
     let mut typing = false;
     let mut revert = false;
@@ -451,9 +541,19 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         }
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
+        fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
+        // a problem that points into a fixed mount shows that mount
+        let hidden: Vec<String> = match st.edit_fixed {
+            true => vec![],
+            false => fixed
+                .iter()
+                .map(|(label, _)| crate::edit::pointer(&["guns", label]))
+                .filter(|p| !pointer.as_deref().is_some_and(|f| f == p || f.starts_with(&format!("{p}/"))))
+                .collect(),
+        };
         let inherited = (!doc.base.is_null()).then_some(&doc.base);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &[], choices: &choices, read_only: false };
+        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &hidden, choices: &choices, read_only: false };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
     if !edits.is_empty()
@@ -464,6 +564,20 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if revert && let Err(e) = project.revert_file(&rel) {
         st.status = e;
     }
+}
+
+/// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch that puts them back in the form.
+fn fixed_guns_section(ui: &mut egui::Ui, fixed: &[(String, String)], edit: &mut bool) {
+    if fixed.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("Fixed guns ({})", fixed.len())).id_salt("ship-form-fixed-guns").default_open(false).show(ui, |ui| {
+        ui.weak("Part of the ship: their mount type is Non-Selectable, so players cannot change them in the game. Left out of Guns below.");
+        for (label, gun) in fixed {
+            ui.label(format!("{label}: {gun}"));
+        }
+    });
+    ui.checkbox(edit, "Edit fixed guns").on_hover_text("Show the fixed guns' mounts in Guns below, to change them like any other mount");
 }
 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {
@@ -576,6 +690,18 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn an_import_file_is_read_again_once_it_changes() {
+        let dir = tmp("retail-again");
+        write(&dir, "data/x.json", r#"{"a": 1}"#);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(dir.join("data/x.json")).unwrap().set_modified(old).unwrap();
+        assert_eq!(retail_file(&dir, "data/x.json").unwrap()["a"], 1);
+        write(&dir, "data/x.json", r#"{"a": 2}"#);
+        assert_eq!(retail_file(&dir, "data/x.json").unwrap()["a"], 2, "a new import is seen");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A synthetic import with two ships, one with a model, and an empty mod folder.

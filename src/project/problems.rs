@@ -47,6 +47,12 @@ impl Checker {
         result
     }
 
+    /// Forgets the check under way (the mod was closed): its findings are dropped when they come.
+    pub fn cancel(&mut self) {
+        self.latest += 1;
+        self.running = false;
+    }
+
     /// A check is under way.
     pub fn running(&self) -> bool {
         self.running
@@ -115,6 +121,21 @@ mod tests {
         assert_eq!(hit.level, Level::Warning);
         let (e, w) = counts(&found);
         assert_eq!(e + w, found.len());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cancelled_check_gives_nothing_when_it_finishes() {
+        let dir = tmp("cancel");
+        std::fs::write(dir.join("mod.json"), r#"{"id": "t", "name": "T", "format": 1}"#).unwrap();
+        let mut c = Checker::default();
+        c.start(dir.clone(), None);
+        c.cancel();
+        assert!(!c.running());
+        for _ in 0..40 {
+            assert!(c.poll().is_none(), "the closed mod's findings are dropped");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

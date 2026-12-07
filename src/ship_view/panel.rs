@@ -167,7 +167,11 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
         if h.kind == Kind::Boarding {
             ui.label("Read-only: ship.json has no key for boarding points.");
         }
+        if view.is_locked(h) {
+            ui.label("Fixed gun: part of the ship. Tick \"Show and edit fixed guns\" to move it.");
+        }
     }
+    fixed_guns(ui, view);
     ui.checkbox(&mut view.show_damage, "Show damage variants")
         .on_hover_text("Damaged copies of sections (...Damage_...) are not part of the hull the engine uses; drawn faint, never pickable.");
     ui.separator();
@@ -182,6 +186,22 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
             }
         }
     }
+}
+
+/// The mounts whose gun is part of the ship (a `Non-Selectable` mount type): listed apart; their points are picked but not dragged
+/// unless asked for. Their models are drawn either way.
+fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
+    let fixed = super::guns::fixed_mounts(&view.ship, &view.guns);
+    if fixed.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("Fixed guns ({})", fixed.len())).id_salt("ship-fixed-guns").default_open(false).show(ui, |ui| {
+        ui.weak("Part of the ship: their mount type is Non-Selectable, so players cannot change them in the game. Drawn with the hull.");
+        for (label, gun) in &fixed {
+            ui.label(format!("{label}: {gun}"));
+        }
+    });
+    ui.checkbox(&mut view.show_fixed, "Edit fixed guns").on_hover_text("Drag the mounts of the fixed guns too, like any other point");
 }
 
 /// Whether a point of `kind` takes its name from the Name box (tow ends and homing do not: `place::add_point`).

@@ -30,6 +30,9 @@ use crate::schema_form::{self as sf, Names, Schema};
 
 const RED: egui::Color32 = crate::theme::DANGER;
 
+/// A rule's conditions or actions start folded to their titles when there are more than this many.
+const FOLD_FROM: usize = 3;
+
 /// Id of a widget of this section (what a test or a scroll-to reads with `Context::read_response`). Keys in use: `"filter"`,
 /// `"only-problems"`, `"save"`, `"new-id"`, `"new-mission"`, `("mission", id)`, `"add-rule"`, `("rule", i)`, `("once", i)`,
 /// `("active", i)`, `("up", i)`, `("down", i)`, `("dup", i)`, `("del", i)`, `"rename"`, `("add-menu", is_condition)`,
@@ -58,6 +61,8 @@ struct Cache {
     names: Names,
     /// The document is a skirmish `script.json` (checked as one; campaign-only Types left out of the Add menus).
     script: bool,
+    /// [`Project::cache_key`] when it was made: while it is the same nothing changed, and the documents need not be compared.
+    key: crate::project::CacheKey,
 }
 
 /// The "uses this" filter of the rule list (docs/phase5.md P6): what a click on the plan picked, as the (field kind, name) pairs a rule
@@ -352,7 +357,7 @@ pub fn show_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     });
     list(ui, st, &all, &refusal, using.as_ref(), &mut acts);
     if let Some(form) = st.templates.as_mut() {
-        let names = st.cache.as_ref().map_or_else(Names::default, |c| Names(c.names.0.clone()));
+        let names = st.cache.as_ref().map_or_else(Names::default, |c| c.names.clone());
         egui::Frame::group(ui.style()).show(ui, |ui| match super::templates::show(ui, form, &names) {
             super::templates::Outcome::None => {}
             super::templates::Outcome::Close => acts.push(Act::ToggleTemplates),
@@ -371,12 +376,17 @@ fn refresh(st: &mut State, project: &Project, id: &str) {
     let m = mproject::merged_mission(project, id).unwrap_or(&null);
     let mp = mproject::merged_map(project, id).unwrap_or(&null);
     let md = mproject::merged_media(project, id).unwrap_or(&null);
+    let key = project.cache_key();
+    if st.cache.as_ref().is_some_and(|c| c.id == id && c.key == key) {
+        return; // nothing changed since: no deep compare of three documents every frame
+    }
     let script = mproject::is_script(project, id);
-    if st.cache.as_ref().is_some_and(|c| c.id == id && c.script == script && c.mission == *m && c.map == *mp && c.media == *md) {
+    if let Some(c) = st.cache.as_mut().filter(|c| c.id == id && c.script == script && c.mission == *m && c.map == *mp && c.media == *md) {
+        c.key = key;
         return;
     }
     let findings = checks::run_rules(m, mp, md, script);
-    st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings, names: Names::collect(m, mp, md), script });
+    st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings, names: Names::collect(m, mp, md), script, key });
 }
 
 /// Rule `i` as the filter sees it: its name, the Types of its items, and every text its fields hold.
@@ -533,14 +543,17 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
             }
         });
     }
-    let names = st.cache.as_ref().map_or_else(Names::default, |c| Names(c.names.0.clone()));
+    let names = st.cache.as_ref().map_or_else(Names::default, |c| c.names.clone());
+    let script = st.cache.as_ref().is_some_and(|c| c.script);
     for (i, item) in all.iter().enumerate() {
         let item_id = wid(("item", is_condition, i));
         let hits = checks::for_item(found, index, list_key, i);
         let ty = mdoc::item_type(item).unwrap_or("(no Type)");
         let role = if is_condition { Role::Condition } else { Role::Action };
         let entry = catalogue().find(role, ty);
-        let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), item_id.with("open"), true);
+        // a short list starts open; in a long one each item starts folded to its title (one line each), except one with a problem
+        let open = all.len() <= FOLD_FROM || !hits.is_empty();
+        let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), item_id.with("open"), open);
         state
             .show_header(ui, |ui| {
                 let title = egui::RichText::new(format!("{}. {ty}", i + 1));
@@ -552,6 +565,9 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                     if e.campaign_only {
                         ui.weak("campaign");
                     }
+                }
+                if let Some(note) = stored_only_note(script, ty) {
+                    ui.colored_label(crate::theme::WARNING, "skirmish AI ignores it").on_hover_text(note);
                 }
                 if !hits.is_empty() {
                     ui.colored_label(RED, format!("! {}", hits.len()));
@@ -576,6 +592,14 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                 }
             });
     }
+}
+
+/// What an item of a skirmish script says when its Type is one the skirmish AI stores but does not carry out yet
+/// ([`crate::map::skirmish::STORED_ONLY`], PROVISIONAL); `None` for anything else, and for every Type of a mission.
+pub fn stored_only_note(script: bool, ty: &str) -> Option<&'static str> {
+    (script && crate::map::skirmish::STORED_ONLY.contains(&ty)).then_some(
+        "PROVISIONAL: in a skirmish the computer captains store this order but do not act on it yet (the engine's docs, \"Skirmish map scripts\"). It works in a mission.",
+    )
 }
 
 // ---- applying ----

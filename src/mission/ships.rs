@@ -28,17 +28,13 @@ use super::project::{check_add_delete, check_add_delete_in, merged_map, rules_re
 use super::refs;
 use crate::edit::Edit;
 use crate::project::Project;
-use crate::ships_panel::list_ship_ids;
 
 // ---- reading ----
 
 /// The ship classes a mission can place: every `ships/<id>/ship.json` of the overlay and of the mod, sorted. PROVISIONAL (see the
 /// module doc).
 pub fn ship_types(project: &Project) -> Vec<String> {
-    let mut ids: Vec<String> = list_ship_ids(&project.root).into_iter().chain(list_ship_ids(&project.dir)).collect();
-    ids.sort();
-    ids.dedup();
-    ids
+    crate::ships_panel::project_ship_ids(project)
 }
 
 /// The types in the order a picker lists them: ships first (`Ship_...`), then bases (`Base_...`), then everything else (islands,
@@ -727,7 +723,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
 
     ui.separator();
     ui.strong("Groups");
-    let mod_types = list_ship_ids(&project.dir);
+    let mod_types = crate::ships_panel::mod_ship_ids(project);
     let new_ship = open(project, &id).ok().and_then(|(m, _)| new_ship_defaults(m, &types, &mod_types));
     for op in ops {
         let r = match op {

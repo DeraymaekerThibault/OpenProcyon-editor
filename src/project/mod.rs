@@ -228,6 +228,9 @@ pub struct NewMod {
     pub folders: Vec<String>,
 }
 
+/// What [`Project::cache_key`] gives: the project's scratch name, its revision and its open document count.
+pub type CacheKey = (String, u64, usize);
+
 const MAX_UNDO: usize = 500;
 static NEXT_SCRATCH: AtomicUsize = AtomicUsize::new(0);
 
@@ -252,6 +255,8 @@ pub struct Project {
     check_copy: Option<PathBuf>,
     /// The files in the mod folder at the last overlay build ([`layers::listing`]); a difference in [`Project::poll`] rebuilds it.
     files: std::collections::BTreeSet<String>,
+    /// Bumped by every change to what the project shows: an edit, undo, redo, save, reload or rebuild ([`Project::revision`]).
+    revision: u64,
 }
 
 impl Drop for Project {
@@ -297,6 +302,7 @@ impl Project {
             scratch,
             check_copy: None,
             files: Default::default(),
+            revision: 0,
         };
         p.rebuild()?;
         if p.dir.join("mod.json").is_file()
@@ -355,6 +361,7 @@ impl Project {
         let (root, report) = crate::overlay::build(&base, std::slice::from_ref(&self.dir), &crate::overlay::scratch(&self.scratch))?;
         (self.root, self.report) = (root, report);
         self.files = layers::listing(&self.dir);
+        self.revision += 1;
         Ok(())
     }
 
@@ -497,6 +504,7 @@ impl Project {
         let kind = merge_kind(rel, &Value::Null);
         let parent = parent.map(str::to_string);
         self.docs.push(Doc { rel: rel.to_string(), kind, base, own: Value::Null, clean: Value::Null, edited, dirty: true, disk: None, parent, conflict: None });
+        self.revision += 1;
         Ok(self.docs.len() - 1)
     }
 
@@ -530,6 +538,7 @@ impl Project {
         let doc = &mut self.docs[i];
         doc.edited = next;
         doc.refresh_dirty();
+        self.revision += 1;
         // Consecutive sets of the same one field (typing a name, dragging a number) are one step: the first one's `before` is kept.
         let single = |c: &[Edit]| match c {
             [e] if e.new.is_some() => Some(e.pointer.clone()),
@@ -562,6 +571,20 @@ impl Project {
     /// value means a new step.
     pub fn steps(&self) -> u64 {
         self.steps
+    }
+
+    /// A number that changes whenever anything the project shows may have changed (an edit, undo, redo, save, a reload from disk,
+    /// an overlay rebuild); equal numbers mean nothing changed. Per-frame views cache what they derive from the project by it.
+    /// Opening a document that was not open does not count: what it shows was already on disk.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// What a [`crate::memo::Memo`] of something derived from this project is keyed by: this project (another one opened in its
+    /// place has another key), its [`Project::revision`] and how many documents are open (a document opened since may be read in
+    /// place of the file on disk).
+    pub fn cache_key(&self) -> CacheKey {
+        (self.scratch.clone(), self.revision, self.docs.len())
     }
 
     /// The label of the step Undo would take back.
@@ -602,6 +625,7 @@ impl Project {
         let doc = &mut self.docs[i];
         doc.edited = cmd.before.clone();
         doc.refresh_dirty();
+        self.revision += 1;
         Some(cmd)
     }
 
@@ -622,6 +646,7 @@ impl Project {
         }
         doc.edited = next;
         doc.refresh_dirty();
+        self.revision += 1;
         Some(cmd)
     }
 
@@ -649,6 +674,7 @@ impl Project {
     /// equal in meaning to the one on disk is not written.
     pub fn save(&mut self) -> SaveReport {
         let mut report = SaveReport::default();
+        self.revision += 1;
         // What was saved is a point to come back to: the next edit of the same field is a new step, not part of the one before.
         self.undo.iter_mut().for_each(|c| c.open = false);
         for rel in self.dirty_rels() {
@@ -755,7 +781,7 @@ impl Project {
             touched = true;
         }
         for d in &mut self.docs {
-            let now = FileStamp::of(&self.dir.join(&d.rel));
+            let now = FileStamp::refresh(&self.dir.join(&d.rel), d.disk.as_ref());
             if now == d.disk {
                 d.disk = now;
                 d.conflict = None;
@@ -791,6 +817,7 @@ impl Project {
 
     /// Puts a freshly loaded document in place of the open one and forgets its undo steps.
     fn replace(&mut self, doc: Doc) {
+        self.revision += 1;
         self.undo.retain(|c| c.rel != doc.rel);
         self.redo.retain(|c| c.rel != doc.rel);
         match self.docs.iter_mut().find(|d| d.rel == doc.rel) {

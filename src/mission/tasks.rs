@@ -191,7 +191,15 @@ enum Action {
 pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let Some(id) = super::rules_view::current_mission(ui, project) else { return };
     let Some(mission) = mproject::merged_mission(project, &id).cloned() else { return };
-    let names = Names::collect(&mission, mproject::merged_map(project, &id).unwrap_or(&Value::Null), mproject::merged_media(project, &id).unwrap_or(&Value::Null));
+    // the engine's name lists walk the mission, map and media: made again only when the project changed
+    thread_local! {
+        static NAMES: crate::memo::Memo<(String, crate::project::CacheKey), Names> = Default::default();
+    }
+    let names = NAMES.with(|n| {
+        n.get((id.clone(), project.cache_key()), || {
+            Names::collect(&mission, mproject::merged_map(project, &id).unwrap_or(&Value::Null), mproject::merged_media(project, &id).unwrap_or(&Value::Null))
+        })
+    });
     let root = egui::Id::new(("mission-tasks", id.as_str()));
     let mut actions = vec![];
 

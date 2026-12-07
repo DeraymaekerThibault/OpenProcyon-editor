@@ -1,7 +1,7 @@
 //! The "Missions" tab (docs/phase5.md): the sections of the mission editor, each drawn by its own module under
-//! [`crate::mission`]. This file only lays the sections out and passes the open project; from T5 on it is owned by the rule-list
-//! task, and the other tasks fill their own module's `show` and do not edit it. The mission picker comes first; the open mission's
-//! id is [`crate::mission::rules_view::selected_mission`] for the sections below.
+//! [`crate::mission`]. This file only lays them out and passes the open project. The mission picker comes first; the open mission's
+//! id is [`crate::mission::rules_view::selected_mission`]. Below it a strip of pages ([`Page`]) shows one section at a time, with
+//! the play-test button at its end.
 
 use bevy_egui::egui;
 
@@ -10,7 +10,7 @@ use crate::mission::{campaign, plan, report, rules_view, ships, speech, tasks};
 use crate::project::Project;
 use crate::project_panel;
 
-/// The tab: needs an open mod, then one collapsing section per module.
+/// The tab: needs an open mod, then the mission picker and one page of the open mission ([`Page`]).
 pub fn tab(ui: &mut egui::Ui, ps: &mut project_panel::State) {
     let Some(project) = ps.project.as_mut() else {
         ui.label("Open or make a mod with the \"Mod:\" menu at the top left to edit its missions.");
@@ -19,24 +19,77 @@ pub fn tab(ui: &mut egui::Ui, ps: &mut project_panel::State) {
     sections(ui, project);
 }
 
-/// Draws the sections.
+/// The pages of an open mission. Only the page shown is drawn: the sections used to be stacked open one under the other, which was
+/// a lot to scroll through and made every frame lay out (and read) all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    /// The rule list and the plan: where most of the work is.
+    #[default]
+    Rules,
+    /// Players, alliances, the human's start, ships and groups.
+    Ships,
+    /// Tasks (objectives) and how the mission ends.
+    Tasks,
+    /// Speech lines, messages and ship names.
+    Speech,
+    /// The mod's mission order (`mod.json` `missions`).
+    Campaign,
+}
+
+impl Page {
+    pub const ALL: [(Page, &'static str); 5] = [
+        (Page::Rules, "Rules and plan"),
+        (Page::Ships, "Ships and players"),
+        (Page::Tasks, "Tasks and the end"),
+        (Page::Speech, "Speech and messages"),
+        (Page::Campaign, "Campaign"),
+    ];
+}
+
+fn page_id() -> egui::Id {
+    egui::Id::new("missions-page")
+}
+
+/// The page the Missions tab shows.
+pub fn page(ctx: &egui::Context) -> Page {
+    ctx.data(|d| d.get_temp(page_id())).unwrap_or_default()
+}
+
+/// Shows `page` (a click on the page strip, a test, another tab sending the user to a part of the mission).
+pub fn set_page(ctx: &egui::Context, page: Page) {
+    ctx.data_mut(|d| d.insert_temp(page_id(), page));
+}
+
+/// Draws the picker, then the page strip and the page shown.
 fn sections(ui: &mut egui::Ui, project: &mut Project) {
     rules_view::picker(ui, project);
     retail_notice(ui, project);
     ui.separator();
-    // Campaign works without a mission; the other sections need one.
+    // Campaign works without a mission; the other pages need one.
     if rules_view::selected_mission(ui.ctx()).is_none() {
         ui.label("Pick a mission above or make a new one.");
         ui.separator();
-        section(ui, "Campaign", |ui| campaign::show(ui, project));
+        ui.strong("Campaign");
+        campaign::show(ui, project);
         return;
     }
-    section(ui, "Players, ships and groups", |ui| ships::show(ui, project));
-    section(ui, "Tasks and the end", |ui| tasks::show(ui, project));
-    section(ui, "Rules and plan", |ui| rules_and_plan(ui, project));
-    section(ui, "Speech and messages", |ui| speech::show(ui, project));
-    section(ui, "Campaign", |ui| campaign::show(ui, project));
-    section(ui, "Play-test", report::show);
+    let mut shown = page(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        for (p, label) in Page::ALL {
+            ui.selectable_value(&mut shown, p, label);
+        }
+        ui.separator();
+        report::show(ui);
+    });
+    set_page(ui.ctx(), shown);
+    ui.separator();
+    match shown {
+        Page::Rules => rules_and_plan(ui, project),
+        Page::Ships => ships::show(ui, project),
+        Page::Tasks => tasks::show(ui, project),
+        Page::Speech => speech::show(ui, project),
+        Page::Campaign => campaign::show(ui, project),
+    }
 }
 
 /// Width from which the rule list and the plan sit side by side; below it the plan is under the list. PROVISIONAL.
@@ -58,18 +111,15 @@ fn rules_and_plan(ui: &mut egui::Ui, project: &mut Project) {
     }
 }
 
-fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    egui::CollapsingHeader::new(title).default_open(true).show(ui, body);
-}
-
-/// The limits of a retail mission saved as a diff (docs/phase5.md P11), shown while one is open. Only says what the engine's merge does.
+/// The limits of a retail mission saved as a diff (docs/phase5.md P11), shown while one is open, folded: the heading says there are
+/// limits, the details are a click away. Only says what the engine's merge does.
 fn retail_notice(ui: &mut egui::Ui, project: &Project) {
     let Some(id) = rules_view::selected_mission(ui.ctx()) else { return };
     let notes = retail_limits(project, &id);
     if notes.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(format!("{id} extends a retail mission: what saves as a diff")).default_open(true).show(ui, |ui| {
+    egui::CollapsingHeader::new(format!("{id} extends a retail mission: what saves as a diff")).default_open(false).show(ui, |ui| {
         for n in notes {
             ui.colored_label(crate::theme::WARNING, format!("- {n}"));
         }

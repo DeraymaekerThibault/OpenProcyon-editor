@@ -40,27 +40,33 @@ pub fn show(ui: &mut egui::Ui, salt: &str, rows: &[Row], filter: &mut String, se
         ui.label("Filter");
         ui.add(egui::TextEdit::singleline(filter).hint_text("part of a name"));
     });
-    let shown: Vec<&Row> = rows.iter().filter(|r| passes(filter, r.id)).collect();
-    egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
-        if shown.is_empty() {
+    let shown: Vec<&Row> = if filter.trim().is_empty() { rows.iter().collect() } else { rows.iter().filter(|r| passes(filter, r.id)).collect() };
+    let area = egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink([false, false]);
+    if shown.is_empty() {
+        area.show(ui, |ui| {
             ui.weak(if rows.is_empty() { "Nothing here yet." } else { "Nothing matches the filter." });
-        }
-        for r in shown {
-            let mark = if r.unsaved { format!("{} ", crate::theme::UNSAVED_MARK) } else { String::new() };
-            let resp = ui.selectable_label(selected == Some(r.id), format!("{mark}{}  [{}]", r.id, r.tag));
-            if resp.clicked() {
-                act = Some(Act::Select(r.id.to_string()));
+        });
+    } else {
+        // only the rows in view are laid out: a large mod lists hundreds of entries, and this runs every frame
+        let row_h = ui.spacing().interact_size.y; // without the spacing, as show_rows wants
+        area.show_rows(ui, row_h, shown.len(), |ui, range| {
+            for r in &shown[range] {
+                let mark = if r.unsaved { format!("{} ", crate::theme::UNSAVED_MARK) } else { String::new() };
+                let resp = ui.selectable_label(selected == Some(r.id), format!("{mark}{}  [{}]", r.id, r.tag));
+                if resp.clicked() {
+                    act = Some(Act::Select(r.id.to_string()));
+                }
+                if let Some(hover) = duplicate {
+                    resp.context_menu(|ui| {
+                        if ui.button("Duplicate").on_hover_text(hover).clicked() {
+                            act = Some(Act::Duplicate(r.id.to_string()));
+                            ui.close();
+                        }
+                    });
+                }
             }
-            if let Some(hover) = duplicate {
-                resp.context_menu(|ui| {
-                    if ui.button("Duplicate").on_hover_text(hover).clicked() {
-                        act = Some(Act::Duplicate(r.id.to_string()));
-                        ui.close();
-                    }
-                });
-            }
-        }
-    });
+        });
+    }
     if duplicate.is_some() && !rows.is_empty() {
         ui.weak("Right-click an entry to duplicate it.");
     }

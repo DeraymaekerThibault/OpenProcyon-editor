@@ -260,7 +260,10 @@ enum Action {
 pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let Some(id) = super::rules_view::current_mission(ui, project) else { return };
     let media_doc = mproject::merged_media(project, &id).cloned().unwrap_or(Value::Null);
-    let faces = faces(project);
+    thread_local! {
+        static FACES: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
+    }
+    let faces = FACES.with(|f| f.get(project.cache_key(), || faces(project)));
     let root = egui::Id::new(("mission-speech", id.as_str()));
     let mut actions = vec![];
     if media_doc.is_null() {

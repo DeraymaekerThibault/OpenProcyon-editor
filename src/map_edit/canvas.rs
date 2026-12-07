@@ -121,6 +121,8 @@ pub fn plan_canvas(ui: &mut egui::Ui, view: &mut PlanView, markers: &[MarkerIn],
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll != 0.0 {
             view.zoom_at(rect, h, (scroll * 0.0015).exp());
+            // the wheel zoomed the plan: an enclosing scroll area (the Missions page) must not scroll with it
+            ui.ctx().input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
         }
         out.cursor_world = Some(view.to_world(rect, h));
     }

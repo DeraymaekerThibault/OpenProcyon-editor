@@ -130,6 +130,15 @@ impl State {
     }
 
     /// Shows the map `id` of `project` (opening it over the import): errors go to the tab's message line.
+    /// After another mod was opened (`opened` is [`project_panel::State::opened`]): everything of the old one is forgotten. The tab
+    /// does it when drawn; whoever shows a map from outside the tab ([`State::show_map`]) does it first, or the tab's next frame
+    /// would forget the map just shown.
+    pub fn catch_up(&mut self, opened: u64) {
+        if self.seen_opened != opened {
+            *self = State { seen_opened: opened, ..State::default() };
+        }
+    }
+
     pub fn show_map(&mut self, project: &mut Project, id: &str) {
         match maps::open_map(project, id) {
             Ok(_) => {
@@ -168,10 +177,7 @@ enum Act {
 
 /// The tab. Without a project there is nothing to edit: the mod bar opens or makes a mod.
 pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State) {
-    if st.seen_opened != ps.opened {
-        st.seen_opened = ps.opened;
-        *st = State { seen_opened: ps.opened, ..State::default() };
-    }
+    st.catch_up(ps.opened);
     let Some(project) = ps.project.as_mut() else {
         ui.label("Open or make a mod with the \"Mod:\" menu at the top left to edit its maps.");
         return;

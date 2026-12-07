@@ -120,6 +120,15 @@ fn listed_in_mod_json(project: &Project) -> Vec<String> {
 /// The missions of the mod and of the import, by id, and a new one not saved yet. A mod file is listed as the mod's even when it
 /// only changes a retail mission ([`Origin::RetailChanged`]).
 pub fn list_missions(project: &Project) -> Vec<MissionEntry> {
+    // drawn three times a frame (the picker, the campaign rows, the unlisted missions), and each lists two folders and reads every
+    // mission's map.json for its name
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<MissionEntry>> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || list_missions_now(project)))
+}
+
+fn list_missions_now(project: &Project) -> Vec<MissionEntry> {
     let mut found: BTreeMap<String, (bool, bool)> = BTreeMap::new();
     for id in scan(&project.dir) {
         found.entry(id).or_default().0 = true;

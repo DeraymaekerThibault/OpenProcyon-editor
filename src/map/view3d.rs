@@ -101,6 +101,80 @@ pub fn items(map: &Value, scene: &Scene, scenery: &Value) -> Vec<Item> {
     out
 }
 
+// ---- nebulae ----
+
+/// What kind of effect a nebula sphere stands for (its colour).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Cloud,
+    Storm,
+    Meteors,
+}
+
+/// A nebula as the 3D view draws it: its polygon on the ground and one sphere per effect point of each effect that is switched on.
+/// Nebulae have no model in the editor, so they are drawn as dotted outlines that never hide what is inside them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NebulaShape {
+    pub name: String,
+    /// The polygon in Bevy axes, on the ground (game z 0).
+    pub outline: Vec<Vec3>,
+    /// `(effect, centre in Bevy axes, radius)`.
+    pub spheres: Vec<(Effect, Vec3, f32)>,
+}
+
+/// The smallest sphere drawn, so a point with no or a tiny magnitude stays visible.
+const MIN_SPHERE: f32 = 2.0;
+
+/// The 3D view's nebulae of `map`: every entry of `nebulae`, with the spheres of the effects that are on ([`doc::NebulaFlag::get`]).
+/// PROVISIONAL: the magnitude is read as the radius in world units, as the plan does.
+pub fn nebula_shapes(map: &Value) -> Vec<NebulaShape> {
+    let effects = [(doc::NebulaFlag::Cloud, Effect::Cloud), (doc::NebulaFlag::Storm, Effect::Storm), (doc::NebulaFlag::Meteors, Effect::Meteors)];
+    doc::nebulae(map)
+        .iter()
+        .map(|n| {
+            let outline = doc::nebula_polygon(n).iter().map(|p| to_bevy([p[0], p[1], 0.0])).collect();
+            let mut spheres = vec![];
+            for (flag, effect) in effects {
+                let Some(key) = flag.points_key().filter(|_| flag.get(n)) else { continue };
+                spheres.extend(doc::nebula_points(n, key).into_iter().map(|(p, m)| (effect, to_bevy(p), (m as f32).max(MIN_SPHERE))));
+            }
+            NebulaShape { name: doc::nebula_name(n).unwrap_or("").to_string(), outline, spheres }
+        })
+        .collect()
+}
+
+/// Dashes of a closed loop through `pts`: every other piece of each edge cut into pieces about `dash` long (at least one per edge).
+pub fn dashes(pts: &[Vec3], dash: f32) -> Vec<(Vec3, Vec3)> {
+    let mut out = vec![];
+    if pts.len() < 2 {
+        return out;
+    }
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        let n = ((a.distance(b) / dash.max(1e-3)).round() as usize).clamp(1, 400);
+        // an odd count keeps the dash pattern starting and ending on a dash at the corners
+        let n = if n.is_multiple_of(2) { n + 1 } else { n };
+        out.extend((0..n).step_by(2).map(|k| (a.lerp(b, k as f32 / n as f32), a.lerp(b, (k + 1) as f32 / n as f32))));
+    }
+    out
+}
+
+/// The rings of a dotted sphere: the equator, two latitudes either side and three meridians, each a loop of `segments` points.
+pub fn sphere_rings(centre: Vec3, r: f32, segments: usize) -> Vec<Vec<Vec3>> {
+    let ring = |f: &dyn Fn(f32) -> Vec3| (0..segments).map(|i| centre + f(i as f32 / segments as f32 * std::f32::consts::TAU)).collect::<Vec<_>>();
+    let mut out = vec![];
+    for lat in [-0.5f32, 0.0, 0.5] {
+        let (y, rr) = (r * lat.sin(), r * lat.cos());
+        out.push(ring(&|a| Vec3::new(rr * a.cos(), y, rr * a.sin())));
+    }
+    for k in 0..3 {
+        let yaw = k as f32 * std::f32::consts::PI / 3.0;
+        let (c, s) = (yaw.cos(), yaw.sin());
+        out.push(ring(&|a| Vec3::new(r * a.cos() * c, r * a.sin(), r * a.cos() * s)));
+    }
+    out
+}
+
 // ---- picking ----
 
 /// What a ray can hit: a model placed by `tf`, or a point.
@@ -429,6 +503,8 @@ pub struct View3d {
     pub items: Vec<Item>,
     /// Bumped when `items` changed.
     pub items_rev: u64,
+    /// The map's nebulae, drawn as dotted outlines ([`nebula_shapes`]).
+    pub nebulae: Vec<NebulaShape>,
     /// The selected markers, from the plan's selection.
     pub selected: Vec<usize>,
     pub grid: Option<f32>,
@@ -466,6 +542,10 @@ impl View3d {
         if now != self.items {
             self.items = now;
             self.items_rev += 1;
+        }
+        let shapes = nebula_shapes(map);
+        if shapes != self.nebulae {
+            self.nebulae = shapes;
         }
         let want: std::collections::BTreeSet<String> = self.items.iter().filter_map(|i| i.scene.clone()).collect();
         for s in want {
@@ -656,7 +736,8 @@ pub(super) fn camera(mut st: ResMut<maps_panel::State>, mut cam: Single<(&mut Ca
 }
 
 /// A mesh of a model: positions, flat normals, the base colours.
-fn model_mesh(m: &Model) -> Mesh {
+/// A flat-shaded mesh of a model, its vertex colours the materials' base colours (the ship view draws gun models with it too).
+pub fn model_mesh(m: &Model) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.clone());
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, m.flat_normals());
@@ -812,6 +893,26 @@ fn draw(mut gizmos: Gizmos<MapGizmos>, st: Res<maps_panel::State>, cam: Single<&
     gizmos.rect(Isometry3d::new(Vec3::ZERO, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), Vec2::splat(half * 2.0), Color::srgb(0.35, 0.4, 0.5));
     gizmos.line(Vec3::new(-half, 0.0, 0.0), Vec3::new(half, 0.0, 0.0), Color::srgba(0.35, 0.4, 0.5, 0.5));
     gizmos.line(Vec3::new(0.0, 0.0, -half), Vec3::new(0.0, 0.0, half), Color::srgba(0.35, 0.4, 0.5, 0.5));
+    // nebulae: a dashed polygon on the ground and a dotted sphere per effect point, dashes sized to stay readable from the camera
+    for n in &v3.nebulae {
+        let dash = (eye.distance(n.outline.first().copied().unwrap_or(Vec3::ZERO)) * 0.01).max(1.0);
+        for (a, b) in dashes(&n.outline, dash) {
+            gizmos.line(a, b, Color::srgba(0.8, 0.5, 1.0, 0.8));
+        }
+        for &(effect, c, r) in &n.spheres {
+            let color = match effect {
+                Effect::Cloud => Color::srgba(0.8, 0.5, 1.0, 0.55),
+                Effect::Storm => Color::srgba(1.0, 0.65, 0.2, 0.6),
+                Effect::Meteors => Color::srgba(0.75, 0.6, 0.45, 0.6),
+            };
+            let dash = (eye.distance(c) * 0.008).max(r * std::f32::consts::TAU / 96.0);
+            for ring in sphere_rings(c, r, 48) {
+                for (a, b) in dashes(&ring, dash) {
+                    gizmos.line(a, b, color);
+                }
+            }
+        }
+    }
     let dz = v3.preview_dz as f32;
     for item in &v3.items {
         let selected = v3.selected.contains(&item.marker);
@@ -908,6 +1009,40 @@ mod tests {
         // the ship's identity rot faces Bevy -z (game +y); the start's forward (game +y) is the same way
         assert!(near(it[2].facing, Vec3::NEG_Z) && near(it[4].facing, Vec3::NEG_Z), "{:?} {:?}", it[2].facing, it[4].facing);
         assert_eq!(it[3].facing, Vec3::ZERO);
+    }
+
+    #[test]
+    fn nebulae_become_dotted_outlines_with_a_sphere_per_effect_point_that_is_on() {
+        let map = json!({"nebulae": [{
+            "name": "Fog",
+            "polygon": [[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]],
+            "cloud": {"effect": "Nebula", "points": [{"pos": [10.0, 20.0, 0.0], "magnitude": 30.0}, {"pos": [5.0, 5.0], "magnitude": 0.0}]},
+            "storm": {"effect": "EFFECT", "points": [{"pos": [0.0, 0.0, 0.0], "magnitude": 9.0}]},
+            "meteors": {"on": true, "points": [{"pos": [1.0, 2.0, 3.0], "magnitude": 4.0}, {"magnitude": 4.0}]}
+        }]});
+        let n = &nebula_shapes(&map)[0];
+        assert_eq!(n.name, "Fog");
+        assert_eq!(n.outline.len(), 3);
+        assert!(near(n.outline[1], to_bevy([100.0, 0.0, 0.0])));
+        // the storm is off: its point is not drawn; a point with no pos is skipped; a zero magnitude still shows
+        let kinds: Vec<Effect> = n.spheres.iter().map(|s| s.0).collect();
+        assert_eq!(kinds, [Effect::Cloud, Effect::Cloud, Effect::Meteors]);
+        assert!(near(n.spheres[0].1, to_bevy([10.0, 20.0, 0.0])) && n.spheres[0].2 == 30.0);
+        assert_eq!(n.spheres[1].2, MIN_SPHERE);
+        assert!(nebula_shapes(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn dashes_cover_every_edge_of_the_loop_and_a_sphere_has_six_rings_on_its_surface() {
+        let sq = [Vec3::ZERO, Vec3::X * 10.0, Vec3::new(10.0, 0.0, 10.0), Vec3::Z * 10.0];
+        let d = dashes(&sq, 1.0);
+        // 11 pieces per edge (10 rounded up to odd), 6 dashes each
+        assert_eq!(d.len(), 4 * 6);
+        assert!(near(d[0].0, Vec3::ZERO) && near(d[5].1, Vec3::X * 10.0), "an edge starts and ends on a dash");
+        assert!(dashes(&sq[..1], 1.0).is_empty());
+        let rings = sphere_rings(Vec3::ONE, 5.0, 24);
+        assert_eq!(rings.len(), 6);
+        assert!(rings.iter().flatten().all(|p| (p.distance(Vec3::ONE) - 5.0).abs() < 1e-3));
     }
 
     #[test]
