@@ -25,8 +25,8 @@ This download contains no game content: you need your own copy of the original g
 1. Get OpenProcyon {engine} ({engine_url}/releases) and start it once: its first run imports your copy of the game
    into {assets}. The editor reads that same folder; it never writes to it.
    (Imported elsewhere? Set PROCYON_ASSETS to that folder.)
-2. Tell the editor where the game is, for play-tests: put {game} on your PATH, or set PROCYON_GAME_BIN to its full path.
-   Both can also go in a file named .env in the folder you start the editor from, one KEY=VALUE per line.
+2. For play-tests the editor starts the game. If {game} is not in the editor's folder or on your PATH, open the
+   Play-test tab, press "Locate the game" and pick {game}. The editor remembers it.
 3. Start {editor} (double-click it). Make a new mod or open one, edit, save, and press Play-test.
 
 The editor and the game must be the same release line: a game whose file formats are newer than the editor's is refused

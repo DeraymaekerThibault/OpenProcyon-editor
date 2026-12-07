@@ -14,8 +14,10 @@ The editor is a download of its own, beside the game's: on the
 1. Install OpenProcyon of the same release line (0.3.x for editor 0.1.x) and start it once. Its first run imports your own copy
    of the game into the per-user folder, `%APPDATA%\openprocyon\assets` on Windows and `~/.local/share/openprocyon/assets` on
    Linux. The editor reads that same folder (it never writes to it); set `PROCYON_ASSETS` if you imported somewhere else.
-2. For play-tests the editor starts the game: put `openprocyon` on your `PATH` or set `PROCYON_GAME_BIN` to its full path (also
-   possible in a `.env` file in the folder you start the editor from, `KEY=VALUE` lines).
+2. For play-tests the editor starts the game. It finds `openprocyon` next to the editor or on your `PATH`; otherwise press
+   **Locate the game** in the Play-test tab and pick `openprocyon.exe` (`openprocyon` on Linux). The editor keeps that path in
+   its per-user folder (`%APPDATA%\openprocyon\editor\game.json`). `PROCYON_GAME_BIN`, from the environment or a `.env` file in the
+   folder you start the editor from, still wins over all of these.
 3. Start `procyon-editor`.
 
 ## What it does
@@ -53,5 +55,5 @@ tools/check.sh         # format, lints and tests
 ```
 
 Set `PROCYON_ASSETS=/path/to/assets` if your import is not in the engine's default folder, and `PROCYON_GAME_BIN=/path/to/openprocyon`
-so the editor can start the game for play-tests. Both can go in an untracked `.env` next to `Cargo.toml` (plain `KEY=VALUE` lines;
+so the editor can start the game for play-tests (it wins over the game picked in the Play-test tab). Both can go in an untracked `.env` next to `Cargo.toml` (plain `KEY=VALUE` lines;
 the environment wins).

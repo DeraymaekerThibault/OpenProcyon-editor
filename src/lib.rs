@@ -8,6 +8,7 @@ pub mod edit;
 pub mod entity_list;
 pub mod export;
 pub mod form;
+pub mod game_path;
 pub mod launch;
 pub mod layout;
 pub mod map;

@@ -50,21 +50,29 @@ fn put(root: &Path, rel: &str, v: &Value) {
     std::fs::write(p, serde_json::to_string_pretty(v).unwrap()).unwrap();
 }
 
-/// Every folder the test made, removed by [`Cleanup`] when the test ends (also when it panics).
-static MADE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// Every folder a test made, with the thread of the test that made it. [`Cleanup`] removes the folders of its own test only when that
+/// test ends (also when it panics): the tests run in parallel, and draining all of them deleted a folder another test was still using.
+static MADE: std::sync::Mutex<Vec<(std::thread::ThreadId, PathBuf)>> = std::sync::Mutex::new(Vec::new());
 
 struct Cleanup;
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        for d in MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..) {
+        let me = std::thread::current().id();
+        let mine: Vec<PathBuf> = {
+            let mut made = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (mine, others) = made.drain(..).partition(|(t, _)| *t == me);
+            *made = others;
+            mine.into_iter().map(|(_, d)| d).collect()
+        };
+        for d in mine {
             let _ = std::fs::remove_dir_all(d);
         }
     }
 }
 
 fn made(d: PathBuf) -> PathBuf {
-    MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(d.clone());
+    MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((std::thread::current().id(), d.clone()));
     d
 }
 

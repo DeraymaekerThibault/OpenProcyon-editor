@@ -111,7 +111,7 @@ impl Preview {
         if let Some(parent) = shot.file.parent() {
             crate::project::guard::create_dir_all(parent, None)?;
         }
-        let child = launch.spawn_logged(&log).map_err(|e| format!("cannot start {}: {e} (set PROCYON_GAME_BIN)", crate::launch::game_bin().display()))?;
+        let child = launch.spawn_logged(&log).map_err(|e| format!("cannot start {}: {e} ({})", crate::launch::game_bin().display(), crate::playtest_panel::LOCATE_HINT))?;
         self.image = None;
         self.texture = None;
         self.error = None;
