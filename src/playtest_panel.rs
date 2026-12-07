@@ -39,6 +39,10 @@ pub struct State {
     /// The last game run ended with an error (its report is in `status`).
     failed: bool,
     version: Option<Result<String, String>>,
+    /// The result of the last "Locate the game" pick; an error is shown under the game line.
+    game_pick: Option<Result<(), String>>,
+    /// The check of a picked program in flight (it runs the program's `--version`, off the UI thread).
+    pick_job: Option<std::sync::Mutex<std::sync::mpsc::Receiver<Result<PathBuf, String>>>>,
     plan: Option<Result<ExportPlan, String>>,
     confirmed: bool,
     /// The last export's result, drawn under the Export section (next to its buttons, not above them).
@@ -81,6 +85,8 @@ impl Default for State {
             status: String::new(),
             failed: false,
             version: None,
+            game_pick: None,
+            pick_job: None,
             plan: None,
             confirmed: false,
             export_status: String::new(),
@@ -183,7 +189,7 @@ impl State {
             }
             Err(e) => {
                 self.failed = true;
-                self.status = format!("cannot start {}: {e} (set PROCYON_GAME_BIN)", launch::game_bin().display());
+                self.status = format!("cannot start {}: {e} ({LOCATE_HINT})", launch::game_bin().display());
             }
         }
     }
@@ -280,6 +286,114 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
     Ok(())
 }
 
+/// Where a failed start points the player.
+pub const LOCATE_HINT: &str = "use \"Locate the game\" in the Play-test tab to pick openprocyon";
+
+/// The game this tab runs: its path and where it was found, or that it is missing, with a button to pick it; and the version check.
+fn game_line(ui: &mut egui::Ui, st: &mut State) {
+    poll_pick(st);
+    if st.pick_job.is_some() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let (bin, source) = crate::game_path::current();
+    let version = st.version.get_or_insert_with(launch::game_version).clone();
+    let found = !matches!(&version, Err(e) if e == launch::GAME_NOT_FOUND);
+    let mut locate = false;
+    ui.horizontal_wrapped(|ui| {
+        if found {
+            ui.label(format!("Game: {} ({})", bin.display(), source.describe()));
+            locate = ui.add_enabled(st.pick_job.is_none(), egui::Button::new("Change…").small()).on_hover_text("Pick another openprocyon program").clicked();
+        } else {
+            ui.colored_label(ui.visuals().warn_fg_color, "Play-testing needs the OpenProcyon game, and it was not found.");
+            locate = ui.add_enabled(st.pick_job.is_none(), egui::Button::new(format!("Locate the game ({})…", crate::game_path::exe_name()))).clicked();
+        }
+        if ui.small_button("Check again").on_hover_text("Looks for the game and asks its version again").clicked() {
+            recheck(st);
+        }
+    });
+    if st.pick_job.is_some() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Checking the program you picked…");
+        });
+    }
+    match &version {
+        Ok(v) if v != openprocyon::authoring::ENGINE_VERSION => {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("The game is version {v}; this editor links {}. Files may not mean the same.", openprocyon::authoring::ENGINE_VERSION),
+            );
+        }
+        Ok(_) => {}
+        Err(e) if e == launch::GAME_NOT_FOUND => {
+            ui.weak("Pick openprocyon.exe from the folder you unzipped the game into. Putting the game next to this editor, or on your PATH, also works.");
+        }
+        Err(e) => {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("Cannot check the game version: {e}"));
+        }
+    }
+    if source == crate::game_path::Source::Env {
+        ui.weak("PROCYON_GAME_BIN is set (in .env or your environment); it wins over a game picked here.");
+    }
+    if let Some(v) = crate::game_path::env_ignored() {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!("PROCYON_GAME_BIN is set to {}, which does not exist, so it is ignored. Fix or remove it in .env or your environment.", v.display()),
+        );
+    }
+    if locate {
+        let mut dialog = rfd::FileDialog::new().set_title("Locate the OpenProcyon game");
+        if cfg!(windows) {
+            dialog = dialog.add_filter("OpenProcyon game", &["exe"]);
+        }
+        if let Some(dir) = bin.parent().filter(|d| d.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(picked) = dialog.pick_file() {
+            st.game_pick = None;
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(check_pick(&picked).map(|()| picked));
+            });
+            st.pick_job = Some(std::sync::Mutex::new(rx));
+        }
+    }
+    if let Some(Err(e)) = &st.game_pick {
+        ui.colored_label(ui.visuals().warn_fg_color, e);
+    }
+}
+
+/// Forgets what was found about the game, so the next frame looks again (and asks its version again).
+fn recheck(st: &mut State) {
+    crate::game_path::refresh();
+    st.version = None;
+    st.others = None;
+    st.game_pick = None;
+}
+
+/// Takes the result of checking a picked program once it is in; saves it as the game when it passed.
+fn poll_pick(st: &mut State) {
+    let Some(job) = &st.pick_job else { return };
+    let result = match job.lock().map_or(Err(std::sync::mpsc::TryRecvError::Disconnected), |r| r.try_recv()) {
+        Ok(r) => r,
+        Err(std::sync::mpsc::TryRecvError::Empty) => return,
+        Err(e) => Err(format!("the check of the picked program stopped: {e}")),
+    };
+    st.pick_job = None;
+    let saved = result.and_then(|picked| crate::game_path::remember(&picked).map_err(|e| format!("cannot save the game's path: {e}")));
+    recheck(st);
+    st.game_pick = saved.err().map(Err);
+}
+
+/// Checks that `picked` is the OpenProcyon game: named like it, and it answers `--version` (within [`launch::VERSION_TIMEOUT`]).
+/// Blocks while the program answers: call it from a thread.
+fn check_pick(picked: &std::path::Path) -> Result<(), String> {
+    if !crate::game_path::looks_like_game(picked) {
+        return Err(format!("{} is not the OpenProcyon game. Pick {} (the editor does not start other programs).", picked.display(), crate::game_path::exe_name()));
+    }
+    launch::version_of(picked).map(|_| ()).map_err(|e| format!("{} did not answer as the OpenProcyon game: {e}", picked.display()))
+}
+
 /// `<game> --version`, run once and kept (the Play-test tab and the Start screen's setup checks).
 pub fn game_version(st: &mut State) -> Result<String, String> {
     st.version.get_or_insert_with(launch::game_version).clone()
@@ -370,6 +484,9 @@ pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: us
 /// offered in the pickers. Saving is the caller's: when `save_requested` is set after this returns, save the project (the action
 /// that asked for it starts on the next frame).
 pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, maps: &[String], ships: &[String]) {
+    ui.heading("Play-test");
+    // The game line comes first, before a mod is needed: the Start screen sends a player without a game here to locate it.
+    game_line(ui, st);
     let Some(dir) = mod_dir else {
         ui.label("No mod is open. Open or make one with the \"Mod:\" menu at the top left, then play-test it here.");
         return;
@@ -389,26 +506,6 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     let playing = st.child.is_some() || st.check_job.is_some();
     st.preview.poll();
 
-    ui.heading("Play-test");
-    let version = st.version.get_or_insert_with(launch::game_version).clone();
-    match version {
-        Ok(v) if v != openprocyon::authoring::ENGINE_VERSION => {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                format!("The game binary is version {v}; this editor links {}. Files may not mean the same.", openprocyon::authoring::ENGINE_VERSION),
-            );
-        }
-        Ok(_) => {}
-        Err(e) if e == launch::GAME_NOT_FOUND => {
-            ui.colored_label(ui.visuals().warn_fg_color, e);
-        }
-        Err(e) => {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("Cannot check the game version: {e} (set PROCYON_GAME_BIN)"));
-        }
-    }
-    if ui.small_button("Check the game version again").clicked() {
-        st.version = None;
-    }
     picker(ui, "Map", &mut st.map, maps);
     picker(ui, "Ship", &mut st.ship, ships);
     ui.checkbox(&mut st.lobby, "Play through the skirmish lobby")

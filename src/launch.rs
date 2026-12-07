@@ -6,13 +6,10 @@ use std::process::{Child, Command, Stdio};
 
 use openprocyon::authoring::RuleReport;
 
-/// The game binary: `PROCYON_GAME_BIN` if set, else `openprocyon` (found on PATH when spawned).
+/// The game binary: `PROCYON_GAME_BIN` if set, else the path picked in the Play-test tab, else `openprocyon` next to the editor, else
+/// `openprocyon` found on the PATH when spawned ([`crate::game_path::choose`]).
 pub fn game_bin() -> PathBuf {
-    bin_from(std::env::var_os("PROCYON_GAME_BIN"))
-}
-
-fn bin_from(env: Option<OsString>) -> PathBuf {
-    env.filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("openprocyon"), PathBuf::from)
+    crate::game_path::current().0
 }
 
 /// A screenshot request: the game writes the picture(s) and exits (`--shot`, `--shot-frame`, `--dist/--yaw/--pitch`).
@@ -499,7 +496,7 @@ pub fn bundled_mods_for(bin: Option<&Path>, cwd: Option<&Path>) -> Option<PathBu
     beside.or_else(|| cwd.and_then(checkout)).or_else(|| bin.and_then(checkout))
 }
 
-/// [`bundled_mods_for`] for the game binary this editor starts (`PROCYON_GAME_BIN`, else `openprocyon` on the PATH) and this
+/// [`bundled_mods_for`] for the game binary this editor starts ([`game_bin`]) and this
 /// process's working directory, which the game inherits.
 pub fn bundled_mods() -> Option<PathBuf> {
     let bin = resolve_bin(&game_bin(), std::env::var_os("PATH").as_deref());
@@ -508,22 +505,53 @@ pub fn bundled_mods() -> Option<PathBuf> {
 }
 
 /// What the Play-test tab says when the game binary does not exist.
-pub const GAME_NOT_FOUND: &str = "Game not found. Set PROCYON_GAME_BIN to the openprocyon binary (in .env or your environment), or put openprocyon on your PATH.";
+pub const GAME_NOT_FOUND: &str =
+    "Play-testing needs the OpenProcyon game, and it was not found. Use \"Locate the game\" in the Play-test tab to pick openprocyon.exe (openprocyon on Linux).";
 
 /// Runs `<game bin> --version` and returns the version it prints; compare it with `openprocyon::authoring::ENGINE_VERSION`.
 pub fn game_version() -> Result<String, String> {
     version_of(&game_bin())
 }
 
-fn version_of(bin: &Path) -> Result<String, String> {
-    let out = Command::new(bin)
+/// How long `--version` may take. A binary that does not answer by then (a build that ignores the flag and opens the game, say) is
+/// stopped and reported, so the editor never waits on it.
+pub const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`game_version`] for the binary at `bin`, stopped after [`VERSION_TIMEOUT`].
+pub fn version_of(bin: &Path) -> Result<String, String> {
+    version_within(bin, VERSION_TIMEOUT)
+}
+
+fn version_within(bin: &Path, timeout: std::time::Duration) -> Result<String, String> {
+    let mut child = Command::new(bin)
         .arg("--version")
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { GAME_NOT_FOUND.to_string() } else { format!("cannot run {}: {e}", bin.display()) })?;
-    if !out.status.success() {
-        return Err(format!("{} --version failed: {}", bin.display(), out.status));
+    // The version is one short line, well inside a pipe's buffer, so the child never blocks on writing while it is waited for.
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{} did not answer --version within {} s and was stopped", bin.display(), timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(e) => return Err(format!("cannot wait for {}: {e}", bin.display())),
+        }
+    };
+    let mut stdout = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = std::io::Read::read_to_string(&mut out, &mut stdout);
     }
-    parse_version(&String::from_utf8_lossy(&out.stdout))
+    if !status.success() {
+        return Err(format!("{} --version failed: {status}", bin.display()));
+    }
+    parse_version(&stdout)
 }
 
 #[cfg(test)]
@@ -623,11 +651,25 @@ mod tests {
         assert!(version_of(Path::new("/nonexistent/openprocyon")).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
-    fn binary_from_the_environment_else_path() {
-        assert_eq!(bin_from(Some("/opt/g/openprocyon".into())), PathBuf::from("/opt/g/openprocyon"));
-        assert_eq!(bin_from(Some("".into())), PathBuf::from("openprocyon"));
-        assert_eq!(bin_from(None), PathBuf::from("openprocyon"));
+    fn a_binary_that_does_not_answer_is_stopped() {
+        let d = std::env::temp_dir().join(format!("procyon-editor-slow-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let bin = d.join("openprocyon");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh
+sleep 30
+",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let e = version_within(&bin, std::time::Duration::from_millis(300)).unwrap_err();
+        assert!(e.contains("did not answer"), "{e}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
