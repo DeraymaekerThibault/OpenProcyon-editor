@@ -274,8 +274,22 @@ pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut L
     let loaded = loaded_from_project(project, id)?;
     view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref()));
     view.set(loaded);
+    view.guns_from = None;
+    refresh_guns(project, view);
     *link = Linked { rel: Some(ship_rel(id)), generation: view.generation };
     Ok(())
+}
+
+/// Gives the 3D view the guns table as the project sees it (the open document with its unsaved edits, else the overlay's file) and
+/// the overlay as the root of the gun models; read again only when the project changed.
+fn refresh_guns(project: &Project, view: &mut ShipView) {
+    let key = project.cache_key();
+    if view.guns_from.as_ref() == Some(&key) {
+        return;
+    }
+    let guns = project.doc(GUNS_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, GUNS_REL).ok()).unwrap_or(Value::Null);
+    view.set_guns(guns, Some(&project.root));
+    view.guns_from = Some(key);
 }
 
 /// Fills the 3D view with ship `id`: from the open project (the mod's ship, or the import's as the mod sees it; the view is linked
@@ -295,6 +309,9 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             let loaded = crate::ship_view::load(&dir)?;
             view.status = format!("{id} from the import ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
             view.set(loaded);
+            let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
+            view.set_guns(guns, import);
+            view.guns_from = None;
             *link = Linked::default();
             Ok(())
         }
@@ -317,6 +334,8 @@ pub fn sync_view(project: &mut Project, view: &mut ShipView, link: &Linked) -> O
             break;
         }
     }
+    // the Weapons tab may have changed a gun's models or Mount Type
+    refresh_guns(project, view);
     if let Some(doc) = project.doc(rel)
         && doc.edited != view.ship
     {
@@ -352,6 +371,8 @@ pub struct State {
     compare_with: String,
     focus: Option<String>,
     schema: Option<Value>,
+    /// Edit the mounts of fixed guns in the form too (off: listed read-only above it, [`crate::ship_view::guns`]).
+    pub edit_fixed: bool,
 }
 
 impl State {
@@ -483,7 +504,10 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         }
     };
     // the guns a mount can name: the mod's guns table as edited (the import's guns and the mod's own)
-    let guns = project.open_doc(GUNS_REL).map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
+    let guns_doc = project.open_doc(GUNS_REL).ok();
+    let guns = guns_doc.map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
+    // mounts whose gun is part of the ship: listed apart, out of the editable form unless asked for
+    let fixed = guns_doc.map(|g| crate::ship_view::guns::fixed_mounts(&project.docs[i].edited, &project.docs[g].edited)).unwrap_or_default();
     let ids = project_ship_ids(project);
     let mut edits = vec![];
     let mut typing = false;
@@ -502,9 +526,19 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         }
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
+        fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
+        // a problem that points into a fixed mount shows that mount
+        let hidden: Vec<String> = match st.edit_fixed {
+            true => vec![],
+            false => fixed
+                .iter()
+                .map(|(label, _)| crate::edit::pointer(&["guns", label]))
+                .filter(|p| !pointer.as_deref().is_some_and(|f| f == p || f.starts_with(&format!("{p}/"))))
+                .collect(),
+        };
         let inherited = (!doc.base.is_null()).then_some(&doc.base);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &[], choices: &choices, read_only: false };
+        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &hidden, choices: &choices, read_only: false };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
     if !edits.is_empty()
@@ -515,6 +549,20 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if revert && let Err(e) = project.revert_file(&rel) {
         st.status = e;
     }
+}
+
+/// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch that puts them back in the form.
+fn fixed_guns_section(ui: &mut egui::Ui, fixed: &[(String, String)], edit: &mut bool) {
+    if fixed.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(format!("Fixed guns ({})", fixed.len())).id_salt("ship-form-fixed-guns").default_open(false).show(ui, |ui| {
+        ui.weak("Part of the ship: their mount type is Non-Selectable, so players cannot change them in the game. Left out of Guns below.");
+        for (label, gun) in fixed {
+            ui.label(format!("{label}: {gun}"));
+        }
+    });
+    ui.checkbox(edit, "Edit fixed guns").on_hover_text("Show the fixed guns' mounts in Guns below, to change them like any other mount");
 }
 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {

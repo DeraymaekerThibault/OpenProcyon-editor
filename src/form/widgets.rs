@@ -268,6 +268,10 @@ impl<'a> St<'a> {
                 if let Some(map) = value.and_then(Value::as_object) {
                     for (k, _) in map.iter().filter(|(k, _)| !hidden.contains(k)) {
                         let p = model::child_pointer(ptr, k);
+                        // an entry the caller hides by pointer, as a property is (the Ships tab's fixed guns)
+                        if self.ctx.hidden.contains(&p) {
+                            continue;
+                        }
                         let slot = Slot::Entry(ptr, k);
                         if vnode.is_compound() { self.section(ui, k, vnode, &p, slot) } else { self.row(ui, k, vnode, &p, slot) }
                     }
@@ -823,6 +827,18 @@ mod tests {
         assert!(t.iter().any(|x| x.contains("unknown key `sigth`")), "{t:?}");
         assert!(!t.iter().any(|x| x.contains("unknown key `entity`") || x.contains("unknown key `skipped_guns`")), "{t:?}");
         assert_eq!(t.iter().filter(|x| *x == "Remove").count(), 1, "Remove only for the mod's own typo: {t:?}");
+    }
+
+    #[test]
+    fn an_entry_of_a_map_hidden_by_its_pointer_is_not_drawn() {
+        // the Ships tab leaves the fixed guns out of Guns this way
+        let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
+        let doc = json!({"guns": {"Front": {"gun": "Cannon"}, "Ram": {"gun": "Ram"}}});
+        let hidden = ["/guns/Ram".to_string()];
+        let shown = |hidden: &[String]| painted(&ship, &doc, &FormCtx { base: None, findings: &[], focus: Some("/guns/Front/gun"), hidden, choices: &[], read_only: false });
+        let t = shown(&hidden);
+        assert!(has(&t, "Front") && !has(&t, "Ram"), "{t:?}");
+        assert!(has(&shown(&[]), "Ram"));
     }
 
     #[test]

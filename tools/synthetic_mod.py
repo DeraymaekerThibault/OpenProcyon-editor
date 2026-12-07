@@ -57,11 +57,18 @@ def put(rel, data):
     open(p, "wb" if isinstance(data, bytes) else "w").write(data)
 put("assets/ships/Ship_Test/model.glb", glb)
 put("assets/ships/Ship_Test/ship.json", json.dumps({"race": "Navy", "skirmish": True, "points": 100, "core_hp": 80, "physics": {"Mass": 4000, "MaxSpeed": 8},
-    "guns": {"Gun_Mount_A": {"gun": "Gun_Test", "arc_deg": 90}, "Gun_Mount_B": {"gun": "Gun_Test", "arc_deg": 90}},
+    "guns": {"Gun_Mount_A": {"gun": "Gun_Test", "arc_deg": 90}, "Gun_Mount_B": {"gun": "Gun_Test", "arc_deg": 90},
+             "Gun_Mount_Ram": {"gun": "Gun_Test_Ram", "arc_deg": 30, "pos": [0, 4.6, 1.85], "rot": [0, 0, 0]}},
     "crew_nodes": [{"name": "Crew_Walk_P_0", "pos": [0, -3, 1.6]}, {"name": "Crew_Post_Captain", "pos": [0, -4, 1.6]}]}, indent=2))
 put("assets/data/weapons/guns.json", json.dumps({"Gun_Test": {"MuzzleSpeed": 100, "TimeBetweenBursts": 3, "BulletsPerBurst": 1, "DuringBurstReloadTime": 0,
     "EffectiveRange_Range": 100, "LongRange_Range": 150, "MaximumRange_Range": 200, "EffectiveRange_AccuracyDeviation": 0.01, "LongRange_AccuracyDeviation": 0.02,
-    "MaximumRange_AccuracyDeviation": 0.03, "BulletAffectedByGravity": False, "BulletTypeName_Primary": "Bullet_Test", "Mount Type": "Medium Mount"}}, indent=2))
+    "MaximumRange_AccuracyDeviation": 0.03, "BulletAffectedByGravity": False, "BulletTypeName_Primary": "Bullet_Test", "Mount Type": "Medium Mount",
+    "visual": {"base": "gun_test_base.glb", "barrel": "gun_test_barrel.glb", "pivot": [0, 0, 0.5], "muzzles": [[0, 1.6, 0.5]]}},
+    # a gun that is part of the ship (a Non-Selectable mount type): the editor lists it apart and read-only
+    "Gun_Test_Ram": {"MuzzleSpeed": 50, "TimeBetweenBursts": 5, "BulletsPerBurst": 1, "DuringBurstReloadTime": 0,
+    "EffectiveRange_Range": 20, "LongRange_Range": 30, "MaximumRange_Range": 40, "EffectiveRange_AccuracyDeviation": 0.01, "LongRange_AccuracyDeviation": 0.02,
+    "MaximumRange_AccuracyDeviation": 0.03, "BulletAffectedByGravity": False, "BulletTypeName_Primary": "Bullet_Test", "Mount Type": "Non-Selectable Special Mount",
+    "visual": {"base": "gun_test_ram.glb", "barrel": None, "pivot": [0, 0, 0], "muzzles": []}}}, indent=2))
 put("assets/data/weapons/bullets.json", json.dumps({"Bullet_Test": {"lifetime": 3, "damage": {"Wood": [5, 8, 0, 0, 0]}}}, indent=2))
 # Invented scenery, a ship, mines and two starts for the Maps tab's picture; every id is unique and the entries are all keyed.
 # Invented scenery models for the Maps tab's 3D view: boxes with a flat colour each (glTF axes), made here, never from the game.
@@ -75,6 +82,10 @@ def scenery_glb(parts, colour):
            "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(bin_)}]}
     js = json.dumps(doc).encode(); js += b" " * ((4 - len(js) % 4) % 4)
     return struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bin_)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(bin_), 0x004E4942) + bin_
+# Invented gun models: a turret base and a barrel pointing forward (game +y), and the ram's block; boxes made here, never from the game.
+put("assets/models/guns/gun_test_base.glb", scenery_glb([(0, 0, 0.3, 0.9, 0.9, 0.6)], [0.75, 0.55, 0.25, 1]))
+put("assets/models/guns/gun_test_barrel.glb", scenery_glb([(0, 0.9, 0.5, 0.25, 1.4, 0.25)], [0.3, 0.3, 0.32, 1]))
+put("assets/models/guns/gun_test_ram.glb", scenery_glb([(0, 0, 0, 0.7, 1.4, 0.7)], [0.8, 0.25, 0.2, 1]))
 put("assets/models/scenery/Test_Island.glb", scenery_glb([(0, 0, 4, 80, 60, 8), (10, 5, 12, 30, 24, 8)], [0.35, 0.6, 0.3, 1]))
 put("assets/models/scenery/Test_Rock.glb", scenery_glb([(0, 0, 3, 10, 8, 6)], [0.55, 0.5, 0.45, 1]))
 put("assets/models/scenery/Test_Base.glb", scenery_glb([(0, 0, 3, 40, 40, 6), (0, 0, 10, 12, 12, 8)], [0.6, 0.6, 0.7, 1]))

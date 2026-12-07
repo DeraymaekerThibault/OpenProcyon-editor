@@ -6,6 +6,7 @@
 //! (P3/P4) feeds [`ShipView`] and drains [`ShipView::pending`] into the undo stack; until then the panel has a path field.
 
 pub mod coords;
+pub mod guns;
 pub mod panel;
 pub mod pick;
 pub mod place;
@@ -83,6 +84,15 @@ pub struct ShipView {
     pub hover_label: Option<(Vec2, String)>,
     /// Draw the damaged variants of sections too (faint, never pickable). Off by default: the engine drops them from the hull.
     pub show_damage: bool,
+    /// The guns table the mounts name (`data/weapons/guns.json` as the project sees it; `Null` when unknown): which models a mount
+    /// draws and which guns are fixed ([`guns`]).
+    pub guns: Value,
+    /// The gun models, read off-thread from `models/` of the root [`ShipView::set_guns`] gave.
+    pub gun_models: crate::map::view3d::Models,
+    /// The project state the guns table was read at ([`crate::project::Project::cache_key`]): a new one reads it again.
+    pub guns_from: Option<crate::project::CacheKey>,
+    /// List, draw and edit the mounts of fixed guns too (part of the ship: off by default, [`guns::is_fixed_mount`]).
+    pub show_fixed: bool,
 }
 
 impl Default for ShipView {
@@ -106,14 +116,37 @@ impl Default for ShipView {
             input: ViewInput::default(),
             hover_label: None,
             show_damage: false,
+            guns: Value::Null,
+            gun_models: Default::default(),
+            guns_from: None,
+            show_fixed: false,
         }
     }
 }
 
 impl ShipView {
-    /// The ship's points as the loader will see them.
+    /// The ship's points as the loader will see them, less the mounts of fixed guns unless [`ShipView::show_fixed`]: those are part
+    /// of the ship, so they are not listed, picked or dragged by default.
     pub fn points(&self) -> Vec<Hardpoint> {
+        let all = points::hardpoints(&self.ship, self.facts.as_ref());
+        if self.show_fixed {
+            return all;
+        }
+        all.into_iter().filter(|h| h.kind != Kind::Gun || !guns::is_fixed_mount(&self.ship, &self.guns, &h.label)).collect()
+    }
+
+    /// Every point, the fixed guns' mounts included (what the gun models are drawn at).
+    pub fn all_points(&self) -> Vec<Hardpoint> {
         points::hardpoints(&self.ship, self.facts.as_ref())
+    }
+
+    /// The guns table the mounts name, and the root whose `models/` holds the gun models (the overlay, or the import).
+    pub fn set_guns(&mut self, guns: Value, root: Option<&Path>) {
+        self.guns = guns;
+        match root {
+            Some(r) => self.gun_models.set_root(r),
+            None => self.gun_models = Default::default(),
+        }
     }
 
     /// Applies `edits` to the local ship and records them as one undo step. On an error nothing stays applied and nothing is recorded.
@@ -129,8 +162,8 @@ impl ShipView {
 
     /// Empties the view (another mod was opened); what the user switched on for display stays.
     pub fn clear(&mut self) {
-        let (generation, show_damage) = (self.generation + 1, self.show_damage);
-        *self = ShipView { generation, show_damage, ..ShipView::default() };
+        let (generation, show_damage, show_fixed) = (self.generation + 1, self.show_damage, self.show_fixed);
+        *self = ShipView { generation, show_damage, show_fixed, ..ShipView::default() };
     }
 
     /// Replaces the ship with `loaded` (the pending edits of the old one are dropped by the caller's choice: they belong to it).
@@ -252,6 +285,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn fixed_guns_are_left_out_of_the_points_until_asked_for_and_kept_for_drawing() {
+        let mut view = ShipView { ship: json!({"guns": {"Front": {"gun": "Cannon", "pos": [0, 1, 0]}, "Ram": {"gun": "Ram", "pos": [0, 9, 0]}}}), ..ShipView::default() };
+        let labels = |v: &ShipView| v.points().into_iter().map(|h| h.label).collect::<Vec<_>>();
+        // no guns table yet: nothing is known to be fixed
+        assert_eq!(labels(&view), ["Front", "Ram"]);
+        view.set_guns(json!({"Cannon": {"Mount Type": "Medium Mount"}, "Ram": {"Mount Type": "Non-Selectable Special Mount"}}), None);
+        assert_eq!(labels(&view), ["Front"]);
+        assert_eq!(view.all_points().len(), 2, "the models are drawn at every mount");
+        view.show_fixed = true;
+        assert_eq!(labels(&view), ["Front", "Ram"]);
+        view.clear();
+        assert!(view.show_fixed && view.guns.is_null(), "the switch outlives the ship, the guns table does not");
     }
 
     #[test]

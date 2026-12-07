@@ -21,7 +21,7 @@ These are the engine's rules and protect the project's ability to be shared. `te
 5. **No secrets or personal paths in tracked files.** Local paths go in an untracked `.env`.
 6. **Mark guesses.** Anything not verified is marked `PROVISIONAL` in code and docs.
 
-Ask the maintainer before adding a dependency, and before anything that publishes (pushing, tags, releases).
+Ask the maintainer before adding a dependency, and before tags or releases. Pushing commits to a working branch is fine.
 
 ## Contract with the engine
 

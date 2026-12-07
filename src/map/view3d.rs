@@ -736,7 +736,8 @@ pub(super) fn camera(mut st: ResMut<maps_panel::State>, mut cam: Single<(&mut Ca
 }
 
 /// A mesh of a model: positions, flat normals, the base colours.
-fn model_mesh(m: &Model) -> Mesh {
+/// A flat-shaded mesh of a model, its vertex colours the materials' base colours (the ship view draws gun models with it too).
+pub fn model_mesh(m: &Model) -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.clone());
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, m.flat_normals());

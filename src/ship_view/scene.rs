@@ -23,7 +23,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Dragging>()
         .insert_resource(GlobalAmbientLight { brightness: 350.0, ..default() })
         .add_systems(Startup, setup)
-        .add_systems(Update, (rebuild_meshes, camera, interact, highlight, draw).chain());
+        .add_systems(Update, (rebuild_meshes, gun_meshes, camera, interact, highlight, draw).chain());
 }
 
 /// A hull layer's mesh entity.
@@ -33,6 +33,19 @@ struct HullMesh {
     /// A damaged variant of a section: faint, never highlighted.
     damage: bool,
     material: Handle<StandardMaterial>,
+}
+
+/// A gun model's mesh entity ([`gun_meshes`]).
+#[derive(Component)]
+struct GunMesh;
+
+/// What [`gun_meshes`] last spawned, and the meshes it made, by model name.
+#[derive(Default)]
+struct GunCache {
+    parts: Vec<super::guns::GunPart>,
+    rev: u64,
+    meshes: std::collections::HashMap<String, (std::sync::Arc<crate::map::glb::Model>, Handle<Mesh>)>,
+    material: Option<Handle<StandardMaterial>>,
 }
 
 #[derive(Component)]
@@ -84,6 +97,47 @@ pub fn layer_mesh(layer: &Layer) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         }
     }
     (pos, nor)
+}
+
+/// The models of the mounted guns ([`super::guns::gun_parts`]), read off-thread and spawned again when the mounts or the models
+/// change. Fixed guns are drawn too (they are part of the ship's look), whether or not their points are shown.
+fn gun_meshes(
+    mut commands: Commands,
+    mut view: ResMut<ShipView>,
+    old: Query<Entity, With<GunMesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cache: Local<GunCache>,
+) {
+    view.gun_models.pump();
+    let parts = super::guns::gun_parts(&view.all_points(), &view.ship, &view.guns);
+    for p in &parts {
+        view.gun_models.want(&p.model);
+    }
+    if parts == cache.parts && view.gun_models.rev == cache.rev {
+        return;
+    }
+    cache.rev = view.gun_models.rev;
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    let material = cache
+        .material
+        .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.8, cull_mode: None, double_sided: true, ..default() }))
+        .clone();
+    for p in &parts {
+        let Some(model) = view.gun_models.model(&p.model).filter(|m| m.triangle_count() > 0) else { continue };
+        let handle = match cache.meshes.get(&p.model) {
+            Some((m, h)) if std::sync::Arc::ptr_eq(m, model) => h.clone(),
+            _ => {
+                let h = meshes.add(crate::map::view3d::model_mesh(model));
+                cache.meshes.insert(p.model.clone(), (model.clone(), h.clone()));
+                h
+            }
+        };
+        commands.spawn((GunMesh, Mesh3d(handle), MeshMaterial3d(material.clone()), p.tf));
+    }
+    cache.parts = parts;
 }
 
 /// The colour of a point by kind (crew places by crew kind), as sRGB.
