@@ -81,7 +81,7 @@ fn main() {
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn((Camera2d, PrimaryEguiContext));
         })
-        .add_systems(PostStartup, apply_flags)
+        .add_systems(PostStartup, (apply_flags, start_update_check).chain())
         .add_systems(Update, screenshot_and_exit)
         .add_systems(EguiPrimaryContextPass, panel)
         .add_systems(Update, project_panel::poll_system)
@@ -112,6 +112,12 @@ fn apply_flags(
     {
         project.recent = openprocyon_editor::recent::load(&file);
         project.recent_file = Some(file);
+    }
+    // The Start screen's update option (#34), left alone by a screenshot run like the list.
+    if f.screenshot.is_none()
+        && let Some(file) = openprocyon_editor::update_check::Setting::file()
+    {
+        project.updates = openprocyon_editor::update_check::Setting::load(&file);
     }
     if let Some(dir) = &f.mod_dir {
         project.open(dir, assets.dir.clone().filter(|d| d.is_dir()), false);
@@ -145,6 +151,15 @@ fn apply_flags(
         {
             eprintln!("procyon-editor: --ship {id}: {e}");
         }
+    }
+}
+
+/// The update check (#34), once at start: a release of the editor (its `release.json`) with the Start screen's option on asks
+/// GitHub on its own thread; the status bar shows the answer. Never in a `--screenshot` run (unless `PROCYON_UPDATE_FAKE` asks).
+fn start_update_check(flags: Res<Flags>, project: Res<project_panel::State>, mut commands: Commands) {
+    use openprocyon_editor::update_check;
+    if let Some(notice) = update_check::start(update_check::plan_here(flags.0.screenshot.is_some(), project.updates.on)) {
+        commands.insert_resource(notice);
     }
 }
 
@@ -291,6 +306,7 @@ fn panel(
     mut link: ResMut<ships_panel::Linked>,
     mut weapons: ResMut<weapons_panel::State>,
     mut playtest: ResMut<playtest_panel::State>,
+    update: Option<Res<openprocyon::update::Notice>>,
     mut seen_opened: Local<u64>,
     mut themed: Local<bool>,
 ) -> Result {
@@ -330,7 +346,8 @@ fn panel(
             *tab = Tab::Mod;
         }
     });
-    egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &mut project));
+    let newer = update.as_deref().and_then(openprocyon::update::Notice::newer);
+    egui::Panel::bottom("status").show(&mut root, |ui| project_panel::status_bar(ui, &mut project, newer));
     if !project.problems_hidden && project.project.is_some() {
         egui::Panel::bottom("problems").resizable(true).default_size(160.0).size_range(60.0..=600.0).show(&mut root, |ui| {
             project_panel::problems_panel(ui, &mut project, &mut focus);

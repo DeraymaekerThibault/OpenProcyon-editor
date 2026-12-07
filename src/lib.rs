@@ -29,4 +29,5 @@ pub mod ship_view;
 pub mod ships_panel;
 pub mod startup;
 pub mod theme;
+pub mod update_check;
 pub mod weapons_panel;

@@ -9,7 +9,7 @@ loading in later engines. The plan is `docs/roadmap.md`.
 
 The editor is a download of its own, beside the game's: on the
 [releases page](https://github.com/DeraymaekerThibault/OpenProcyon-editor/releases) there is a Windows zip and a Linux tarball
-(x86_64). Each holds the editor, its licence, the licences of the libraries inside it and `EDITOR.txt`; no game content.
+(x86_64). Each holds the editor, its licence, the licences of the libraries inside it, `EDITOR.txt` and `release.json`; no game content.
 
 1. Install OpenProcyon of the same release line (0.3.x for editor 0.1.x) and start it once. Its first run imports your own copy
    of the game into the per-user folder, `%APPDATA%\openprocyon\assets` on Windows and `~/.local/share/openprocyon/assets` on
@@ -17,6 +17,10 @@ The editor is a download of its own, beside the game's: on the
 2. For play-tests the editor starts the game: put `openprocyon` on your `PATH` or set `PROCYON_GAME_BIN` to its full path (also
    possible in a `.env` file in the folder you start the editor from, `KEY=VALUE` lines).
 3. Start `procyon-editor`.
+
+A downloaded editor asks GitHub once at start whether a newer release exists, sending nothing but a generic User-Agent
+(`OpenProcyon-editor`); the status bar then links to it. Untick "Check GitHub for a newer editor at start" on the Start screen,
+or set `PROCYON_UPDATE_CHECK=0`, and it asks nothing. A build from source (`cargo run`) never asks: it has no `release.json`.
 
 ## What it does
 
