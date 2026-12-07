@@ -478,6 +478,8 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
                 .add_enabled(st.project.is_some() && unsaved == 0, egui::Button::new("Close mod"))
                 .on_disabled_hover_text(if st.project.is_none() { "No mod is open" } else { "Save the unsaved files first" })
                 .clicked();
+            ui.separator();
+            update_option(ui, st);
         })
         .response
         .on_hover_text(st.project.as_ref().map_or("Open a mod folder or make a new one".to_string(), |p| p.dir.display().to_string()));
@@ -539,6 +541,19 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
     act
 }
 
+/// The update-check option (#34): on the Start screen and in the mod bar's menu, so it can be turned off with a mod open too.
+pub fn update_option(ui: &mut egui::Ui, st: &mut State) {
+    let mut on = st.updates.on;
+    let hover = "Once at start, a downloaded editor asks GitHub whether a newer release exists, and the status bar links to it. \
+                 The request carries no personal data: its User-Agent is just \"OpenProcyon-editor\" (GitHub sees your address, as \
+                 for any web request). Off: the editor asks nothing from the next start, and the line goes at once.";
+    if ui.checkbox(&mut on, "Check GitHub for a newer editor at start").on_hover_text(hover).changed()
+        && let Err(e) = st.updates.set(on)
+    {
+        st.set_status(format!("Could not save the update option: {e}"));
+    }
+}
+
 /// The "New mod" window (from the mod bar's menu): folder, id, author and licence, then Create mod.
 pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>) {
     let Some(mut form) = st.new_form.clone() else { return };
@@ -575,14 +590,20 @@ pub fn status_bar(ui: &mut egui::Ui, st: &mut State, newer: Option<&openprocyon:
         }
     }
     let offer = st.undo_offer.clone().filter(|(n, label)| st.project.as_ref().is_some_and(|p| p.steps() == *n && p.undo_label() == Some(label.as_str())));
-    let newer = newer.filter(|n| st.updates.on && !n.url.is_empty());
+    let newer = newer.filter(|_| st.updates.on);
     let mut undo = false;
     ui.horizontal(|ui| {
         ui.set_min_height(ui.spacing().interact_size.y);
         if offer.is_some() || newer.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(n) = newer {
-                    ui.hyperlink_to(format!("{} available", n.version), &n.url).on_hover_text("A newer OpenProcyon Editor release: opens its page");
+                    let text = format!("{} available", n.version);
+                    // No page without a release file (`PROCYON_UPDATE_FAKE` under `cargo run`): the words alone.
+                    if n.url.is_empty() {
+                        ui.label(text);
+                    } else {
+                        ui.hyperlink_to(text, &n.url).on_hover_text("A newer OpenProcyon Editor release: opens its page");
+                    }
                 }
                 if offer.is_some() {
                     undo = ui.button("Undo").on_hover_text("Ctrl+Z").clicked();
@@ -784,14 +805,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
             }
         });
     }
-    let mut updates = st.updates.on;
-    let hover = "Once at start, a release of the editor asks GitHub whether a newer one exists and the status bar links to it. It sends \
-                 nothing but a generic User-Agent. Off: the editor asks nothing (from the next start; the line goes at once).";
-    if ui.checkbox(&mut updates, "Check GitHub for a newer editor at start").on_hover_text(hover).changed()
-        && let Err(e) = st.updates.set(updates)
-    {
-        st.set_status(format!("Could not save the update option: {e}"));
-    }
+    update_option(ui, st);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there").clicked() {
@@ -1041,6 +1055,34 @@ mod tests {
         h.state_mut().updates.on = false;
         h.run();
         assert!(h.query_by_label("v9.9.9 available").is_none(), "the Start screen's option off hides it at once");
+        // `PROCYON_UPDATE_FAKE` under `cargo run`: no page, still the words
+        let fake = openprocyon::update::Newer { version: "v9.9.9".into(), url: String::new() };
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(800.0, 60.0)).build_ui_state(move |ui, st: &mut State| status_bar(ui, st, Some(&fake)), State::default());
+        h.run();
+        assert!(h.query_by_label("v9.9.9 available").is_some());
+    }
+
+    #[test]
+    fn the_update_option_is_in_the_mod_menu_with_a_mod_open() {
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::temp_dir().join(format!("procyon-editor-updatemenu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::default();
+        st.open(&dir.join("m"), None, true);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 300.0)).build_ui_state(
+            |ui, st: &mut State| {
+                mod_bar(ui, st, None);
+            },
+            st,
+        );
+        h.run();
+        h.get_by_label_contains("Mod: ").click();
+        h.run();
+        h.get_by_label("Check GitHub for a newer editor at start").click();
+        h.run();
+        assert!(!h.state().updates.on, "turned off without closing the mod");
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
