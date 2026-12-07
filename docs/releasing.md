@@ -16,4 +16,4 @@ release: `Cargo.toml` pins `openprocyon` to that engine's tag (`tag = "v0.3.0"` 
    as downloaded, and the Linux `.tar.gz` taken out of its artifact zip.
 
 A package holds the editor binary, `LICENSE`, `THIRD-PARTY-NOTICES.txt` (every linked crate's licence, the engine library
-included) and `EDITOR.txt` (how to start). Never anything converted from the game (AGENTS.md, hard rule 1).
+included), `EDITOR.txt` (how to start) and `editor-release.json` (`updates`: the repository the update check asks about, #34; not named `release.json`, which is the game's). Never anything converted from the game (AGENTS.md, hard rule 1).
