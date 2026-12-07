@@ -95,7 +95,12 @@ fn the_victory_types_are_the_ones_the_engine_reads_and_the_rule_schema_has() {
     }
     for name in sk::STORED_ONLY {
         assert!(types.iter().any(|d| d["name"] == *name && d["role"] == "action"), "{name} is no action of the rule schema");
+        // the Missions tab's rule editor warns on them in a skirmish script, never in a mission
+        let note = openprocyon_editor::mission::rules_view::stored_only_note(true, name);
+        assert!(note.is_some_and(|n| n.starts_with("PROVISIONAL")), "{name}: {note:?}");
+        assert!(openprocyon_editor::mission::rules_view::stored_only_note(false, name).is_none());
     }
+    assert!(openprocyon_editor::mission::rules_view::stored_only_note(true, "Timer Condition").is_none());
     let campaign = sk::campaign_only_types();
     assert!(campaign.contains("Goto Next Level") || !campaign.is_empty(), "the schema marks campaign-only Types");
 }

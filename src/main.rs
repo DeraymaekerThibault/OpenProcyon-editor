@@ -215,6 +215,10 @@ impl Tab {
 /// Ctrl+1 … Ctrl+6: the tab at that place in the tab bar.
 fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
     use egui::Key;
+    // Ctrl+digit belongs to a text field that has the keyboard (egui has no binding for it, but an editing widget may)
+    if ctx.egui_wants_keyboard_input() {
+        return None;
+    }
     const KEYS: [Key; 6] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
     ctx.input_mut(|i| KEYS.iter().position(|k| i.consume_key(egui::Modifiers::COMMAND, *k))).map(|n| Tab::ALL[n].0)
 }
@@ -315,6 +319,9 @@ fn panel(
     // Play, Check and Export ask for a save first (on the frame before); the action starts once it is done.
     if std::mem::take(&mut playtest.save_requested) {
         project.save();
+        if let Some(why) = playtest_panel::save_done(&mut playtest, project.unsaved()) {
+            project.append_status(why);
+        }
     }
     playtest_panel::run_pending(&mut playtest, project.project.as_ref().map(|p| p.dir.as_path()));
     // Panels in order: the first takes its edge of the window, full width.
@@ -344,6 +351,7 @@ fn panel(
             }
             Some(Destination::Map(id)) => {
                 *tab = Tab::Maps;
+                map.catch_up(project.opened);
                 if let Some(p) = &mut project.project {
                     map.show_map(p, &id);
                 }

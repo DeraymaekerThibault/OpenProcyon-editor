@@ -544,6 +544,7 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
         });
     }
     let names = st.cache.as_ref().map_or_else(Names::default, |c| c.names.clone());
+    let script = st.cache.as_ref().is_some_and(|c| c.script);
     for (i, item) in all.iter().enumerate() {
         let item_id = wid(("item", is_condition, i));
         let hits = checks::for_item(found, index, list_key, i);
@@ -564,6 +565,9 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                     if e.campaign_only {
                         ui.weak("campaign");
                     }
+                }
+                if let Some(note) = stored_only_note(script, ty) {
+                    ui.colored_label(crate::theme::WARNING, "skirmish AI ignores it").on_hover_text(note);
                 }
                 if !hits.is_empty() {
                     ui.colored_label(RED, format!("! {}", hits.len()));
@@ -588,6 +592,14 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                 }
             });
     }
+}
+
+/// What an item of a skirmish script says when its Type is one the skirmish AI stores but does not carry out yet
+/// ([`crate::map::skirmish::STORED_ONLY`], PROVISIONAL); `None` for anything else, and for every Type of a mission.
+pub fn stored_only_note(script: bool, ty: &str) -> Option<&'static str> {
+    (script && crate::map::skirmish::STORED_ONLY.contains(&ty)).then_some(
+        "PROVISIONAL: in a skirmish the computer captains store this order but do not act on it yet (the engine's docs, \"Skirmish map scripts\"). It works in a mission.",
+    )
 }
 
 // ---- applying ----

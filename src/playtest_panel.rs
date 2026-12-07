@@ -268,9 +268,9 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
         return Err("A play-test is already running: close the game, or press Stop on the Play-test tab, first.".into());
     }
     st.map = r.map;
-    if let Some(ship) = r.ship {
-        st.ship = ship;
-    }
+    // the request says the whole play: no ship is no `--ship` (a mission places its own), not the one last typed in the tab. The
+    // tab's own choices of how to run (only this mod, save first) are the user's and stay.
+    st.ship = r.ship.unwrap_or_default();
     st.lobby = r.lobby.is_some();
     if let Some(l) = r.lobby {
         st.lobby_set = l;
@@ -283,6 +283,23 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
 /// `<game> --version`, run once and kept (the Play-test tab and the Start screen's setup checks).
 pub fn game_version(st: &mut State) -> Result<String, String> {
     st.version.get_or_insert_with(launch::game_version).clone()
+}
+
+/// What the tab says when a game ended without writing a rule report: the mission's reason, and for a run through the lobby that a
+/// skirmish map reports (and has an outcome) only when it has a skirmish script.
+pub fn no_report_text(lobby: bool) -> String {
+    let base = crate::mission::report::end_text(&Ok(None));
+    if lobby { format!("{base} A skirmish map writes one, and has an outcome, only when it has a skirmish script (script.json).") } else { base }
+}
+
+/// After the save a waiting action (Play, Check, Export) asked for: when documents are still unsaved, the save failed, and the action
+/// is dropped (the game and the zip read the files on disk, which do not have the edits). Returns what to add to the status line.
+pub fn save_done(st: &mut State, unsaved_left: usize) -> Option<&'static str> {
+    if unsaved_left == 0 || st.pending.is_none() {
+        return None;
+    }
+    st.pending = None;
+    Some("Not started: the save did not write everything, and the game reads the files on disk.")
 }
 
 /// Starts the action that waited for a save (Play, Check or Export), once the save is done. Every frame, whichever tab is shown:
@@ -462,6 +479,9 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     }
     match &st.report {
         Some(Ok(Some(r))) if st.child.is_none() => crate::mission::report::draw(ui, r),
+        Some(Ok(None)) if st.child.is_none() => {
+            ui.label(no_report_text(st.lobby));
+        }
         Some(Err(e)) => {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
@@ -568,6 +588,16 @@ mod tests {
         let mut st = State { save_first: false, ..State::default() };
         play_from(&mut st, PlayRequest { map: "m1".into(), ship: Some("Ship_X".into()), lobby: None }, 3).unwrap();
         assert!(!st.lobby && !st.save_requested && st.ship == "Ship_X");
+        assert!(no_report_text(true).contains("script.json") && !no_report_text(false).contains("script.json"));
+        assert!(no_report_text(false).starts_with("The game wrote no rule report"));
+        // a failed save drops the waiting play-test; a save that wrote everything lets it start
+        assert!(save_done(&mut st, 0).is_none() && st.pending.is_some());
+        assert!(save_done(&mut st, 1).is_some() && st.pending.is_none());
+        assert!(save_done(&mut st, 1).is_none(), "nothing waits any more");
+        // a request with no ship (a mission's play-test) does not keep the ship last picked in the tab
+        st.pending = None;
+        play_from(&mut st, PlayRequest { map: "m2".into(), ship: None, lobby: None }, 0).unwrap();
+        assert!(st.ship.is_empty() && st.map == "m2");
     }
 
     #[test]

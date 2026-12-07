@@ -99,29 +99,44 @@ pub fn mod_ship_ids(project: &crate::project::Project) -> Vec<String> {
     MEMO.with(|m| m.get(project.cache_key(), || list_ship_ids(&project.dir)))
 }
 
-/// [`list_ship_ids`] of the player's import (no mod open), memoised by its path: the editor never writes the import.
+/// When `path` was last modified, if it can be read: part of the key of the import's caches, so that importing again is seen.
+fn mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// [`list_ship_ids`] of the player's import (no mod open), memoised by its path and the time its `ships` folder last changed (a new
+/// import replaces the folder): the editor never writes the import.
 pub fn import_ship_ids(import: &Path) -> Vec<String> {
     thread_local! {
-        static MEMO: crate::memo::Memo<PathBuf, Vec<String>> = Default::default();
+        static MEMO: crate::memo::Memo<(PathBuf, Option<std::time::SystemTime>), Vec<String>> = Default::default();
     }
-    MEMO.with(|m| m.get(import.to_path_buf(), || list_ship_ids(import)))
+    MEMO.with(|m| m.get((import.to_path_buf(), mtime(&import.join("ships"))), || list_ship_ids(import)))
 }
 
 /// The files [`retail_file`] keeps, by import and relative path.
-type RetailFiles = std::collections::HashMap<(PathBuf, String), Result<std::rc::Rc<Value>, String>>;
+type RetailFiles = std::collections::HashMap<(PathBuf, String), (Option<std::time::SystemTime>, Result<std::rc::Rc<Value>, String>)>;
 
-/// A file of the player's import as the engine reads it (`read_merged`), memoised by path: the editor never writes the import, and
-/// with no mod open the tabs show it every frame.
+/// A file of the player's import as the engine reads it (`read_merged`), memoised by path and read again when the file's time
+/// changes (a new import): the editor never writes the import, and with no mod open the tabs show it every frame.
 pub fn retail_file(import: &Path, rel: &str) -> Result<std::rc::Rc<Value>, String> {
     thread_local! {
         static FILES: std::cell::RefCell<RetailFiles> = Default::default();
     }
+    let stamp = mtime(&import.join(rel));
     FILES.with(|f| {
         let mut f = f.borrow_mut();
         if f.len() > 64 {
             f.clear();
         }
-        f.entry((import.to_path_buf(), rel.to_string())).or_insert_with(|| read_merged(import, rel).map(std::rc::Rc::new).map_err(|e| e.to_string())).clone()
+        let key = (import.to_path_buf(), rel.to_string());
+        match f.get(&key) {
+            Some((t, v)) if *t == stamp => v.clone(),
+            _ => {
+                let v = read_merged(import, rel).map(std::rc::Rc::new).map_err(|e| e.to_string());
+                f.insert(key, (stamp, v.clone()));
+                v
+            }
+        }
     })
 }
 
@@ -675,6 +690,18 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn an_import_file_is_read_again_once_it_changes() {
+        let dir = tmp("retail-again");
+        write(&dir, "data/x.json", r#"{"a": 1}"#);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(dir.join("data/x.json")).unwrap().set_modified(old).unwrap();
+        assert_eq!(retail_file(&dir, "data/x.json").unwrap()["a"], 1);
+        write(&dir, "data/x.json", r#"{"a": 2}"#);
+        assert_eq!(retail_file(&dir, "data/x.json").unwrap()["a"], 2, "a new import is seen");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A synthetic import with two ships, one with a model, and an empty mod folder.

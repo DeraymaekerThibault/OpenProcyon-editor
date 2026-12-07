@@ -114,6 +114,8 @@ impl State {
         if let Some(p) = self.project.take() {
             self.status = format!("Closed {}.", p.name());
         }
+        // a check of the closed mod may still be running: its findings must not come back with no mod open
+        self.checker.cancel();
         self.findings.clear();
         self.notices.clear();
         self.opened += 1;
@@ -122,6 +124,11 @@ impl State {
     /// Shows `text` as the mod's status message.
     pub fn set_status(&mut self, text: String) {
         self.status = text;
+    }
+
+    /// Adds `more` to the status line after what it says now (a save's error, then why what waited for it did not start).
+    pub fn append_status(&mut self, more: &str) {
+        self.status = if self.status.is_empty() { more.to_string() } else { format!("{} {more}", self.status.trim_end()) };
     }
 
     /// The number of documents with unsaved edits (0 with no mod open).
@@ -173,12 +180,22 @@ impl State {
         if self.opening.is_some() {
             return;
         }
+        // the open mod's unsaved edits would be dropped with it, as Close mod refuses to do
+        if let Some(why) = self.open_refusal() {
+            self.status = why.into();
+            return;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("opening the mod stopped unexpectedly".into()));
             let _ = tx.send(r);
         });
         self.opening = Some(Opening { dir: dir.to_path_buf(), since: std::time::Instant::now(), from_form, rx: std::sync::Mutex::new(rx) });
+    }
+
+    /// Why another mod cannot be opened or made now: the open one has unsaved edits (they would be lost); `None` when it can.
+    pub fn open_refusal(&self) -> Option<&'static str> {
+        (self.unsaved() > 0).then_some("Save the unsaved files first (or undo them): opening another mod closes this one")
     }
 
     /// Takes in a background open that has finished (called by [`State::tick`]); returns whether one did.
@@ -316,6 +333,9 @@ pub fn poll_system(time: Res<Time>, mut state: ResMut<State>) {
 /// (the field gets no key and no "s"), the field is let go of so that what it holds is taken in, and the save runs on the next frame.
 pub fn shortcuts(ctx: &egui::Context, st: &mut State) {
     use egui::{Key, Modifiers};
+    if st.opening.is_some() {
+        return; // the modal is up: no save, undo or redo of the mod being replaced
+    }
     if std::mem::take(&mut st.save_after) {
         st.save();
     }
@@ -438,12 +458,18 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             st.open_in_background(&dir, import.map(Path::to_path_buf), false);
         }
         ui.menu_button(egui::RichText::new(format!("Mod: {title}")).strong(), |ui| {
-            if ui.button("Open mod...").clicked()
+            let refusal = st.open_refusal();
+            if ui.add_enabled(refusal.is_none(), egui::Button::new("Open mod...")).on_disabled_hover_text(refusal.unwrap_or_default()).clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 st.open_in_background(&dir, import.map(Path::to_path_buf), false);
             }
-            if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them").clicked() {
+            if ui
+                .add_enabled(refusal.is_none(), egui::Button::new("New mod..."))
+                .on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them")
+                .on_disabled_hover_text(refusal.unwrap_or_default())
+                .clicked()
+            {
                 st.new_form = Some(crate::new_mod::NewForm::default());
             }
             close = ui
@@ -885,6 +911,13 @@ mod tests {
         st.open_in_background(&dir.join("missing"), None, false);
         wait_open(&mut st);
         assert!(st.status.contains("not a folder") && st.opened == 1 && st.project.is_some(), "{}", st.status);
+        // with unsaved edits another mod is not opened: they would be lost
+        let p = st.project.as_mut().unwrap();
+        p.do_edits("mod.json", "Edit", vec![crate::edit::Edit::set("/description", serde_json::json!("changed"))]).unwrap();
+        st.open_in_background(&dir.join("other"), None, true);
+        assert!(st.opening.is_none() && st.status.starts_with("Save the unsaved files first"), "{}", st.status);
+        assert!(!dir.join("other").exists());
+        st.project.as_mut().unwrap().undo();
         // the New mod form closes only when the mod was made
         let form = crate::new_mod::NewForm { dir: Some(dir.join("n")), id: "n".into(), ..Default::default() };
         st.new_form = Some(form.clone());
