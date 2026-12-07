@@ -100,7 +100,7 @@ pub fn layer_mesh(layer: &Layer) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
 }
 
 /// The models of the mounted guns ([`super::guns::gun_parts`]), read off-thread and spawned again when the mounts or the models
-/// change. Fixed guns are drawn too (they are part of the ship's look), whether or not their points are shown.
+/// change. Fixed guns are drawn too (they are part of the ship's look).
 fn gun_meshes(
     mut commands: Commands,
     mut view: ResMut<ShipView>,
@@ -110,7 +110,7 @@ fn gun_meshes(
     mut cache: Local<GunCache>,
 ) {
     view.gun_models.pump();
-    let parts = super::guns::gun_parts(&view.all_points(), &view.ship, &view.guns);
+    let parts = super::guns::gun_parts(&view.points(), &view.ship, &view.guns);
     for p in &parts {
         view.gun_models.want(&p.model);
     }
@@ -352,7 +352,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
         return;
     }
     // A handle of the selected point first (its arrows stand out of the sphere), then the points themselves.
-    let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).cloned();
+    let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).filter(|h| !view.is_locked(h)).cloned();
     if let Some(h) = selected {
         let anchor = to_bevy(h.pos);
         let best =
@@ -428,7 +428,7 @@ fn draw(mut gizmos: Gizmos, view: Res<ShipView>, drag: Res<Dragging>, orbit: Res
     if let (Some(a), Some(b)) = (tower, towee) {
         gizmos.line(to_bevy(a.pos), to_bevy(b.pos), Color::srgb(0.6, 0.9, 0.3));
     }
-    if let Some(h) = selected.and_then(|(k, l)| pts.iter().find(|h| h.kind == *k && h.label == *l)) {
+    if let Some(h) = selected.and_then(|(k, l)| pts.iter().find(|h| h.kind == *k && h.label == *l)).filter(|h| !view.is_locked(h)) {
         let anchor = to_bevy(h.pos);
         for (axis, color) in AXES {
             gizmos.arrow(anchor, anchor + axis * len, color);

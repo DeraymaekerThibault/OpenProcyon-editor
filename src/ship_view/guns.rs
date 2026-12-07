@@ -6,7 +6,7 @@
 //! minus `pivot`, so at rest (no pitch) both meshes sit at the mount's transform. That is what is drawn here.
 //!
 //! A gun whose `Mount Type` is a `Non-Selectable ...` mount is part of the ship: the Arms screen leaves it out and it cannot be swapped.
-//! The editor lists those mounts apart, read-only, and leaves them out of the editable points until the user asks for them.
+//! The editor lists those mounts apart, read-only, and their points can be picked but not dragged until the user asks.
 //!
 //! PROVISIONAL: the mount's rotation is the editor's copy of the engine's private `mount_rotation` ([`super::coords`]); the guns are
 //! drawn with the material's base colour only (no textures), as the 3D map view draws scenery.

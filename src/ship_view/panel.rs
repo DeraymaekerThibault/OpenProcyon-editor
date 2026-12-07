@@ -167,6 +167,9 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
         if h.kind == Kind::Boarding {
             ui.label("Read-only: ship.json has no key for boarding points.");
         }
+        if view.is_locked(h) {
+            ui.label("Fixed gun: part of the ship. Tick \"Show and edit fixed guns\" to move it.");
+        }
     }
     fixed_guns(ui, view);
     ui.checkbox(&mut view.show_damage, "Show damage variants")
@@ -185,8 +188,8 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     }
 }
 
-/// The mounts whose gun is part of the ship (a `Non-Selectable` mount type): listed apart and read-only, their points left out of
-/// the list above and the view unless asked for. Their models are drawn either way.
+/// The mounts whose gun is part of the ship (a `Non-Selectable` mount type): listed apart; their points are picked but not dragged
+/// unless asked for. Their models are drawn either way.
 fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
     let fixed = super::guns::fixed_mounts(&view.ship, &view.guns);
     if fixed.is_empty() {
@@ -198,12 +201,7 @@ fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
             ui.label(format!("{label}: {gun}"));
         }
     });
-    if ui.checkbox(&mut view.show_fixed, "Show and edit fixed guns").on_hover_text("List, pick and drag the mounts of the fixed guns too, like any other point").changed()
-        && !view.show_fixed
-        && view.selected.as_ref().is_some_and(|(k, l)| *k == Kind::Gun && fixed.iter().any(|(f, _)| f == l))
-    {
-        view.selected = None;
-    }
+    ui.checkbox(&mut view.show_fixed, "Edit fixed guns").on_hover_text("Drag the mounts of the fixed guns too, like any other point");
 }
 
 /// Whether a point of `kind` takes its name from the Name box (tow ends and homing do not: `place::add_point`).

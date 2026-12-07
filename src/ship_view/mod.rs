@@ -125,19 +125,15 @@ impl Default for ShipView {
 }
 
 impl ShipView {
-    /// The ship's points as the loader will see them, less the mounts of fixed guns unless [`ShipView::show_fixed`]: those are part
-    /// of the ship, so they are not listed, picked or dragged by default.
+    /// The ship's points as the loader will see them, the fixed guns' mounts included (listed and picked like any other).
     pub fn points(&self) -> Vec<Hardpoint> {
-        let all = points::hardpoints(&self.ship, self.facts.as_ref());
-        if self.show_fixed {
-            return all;
-        }
-        all.into_iter().filter(|h| h.kind != Kind::Gun || !guns::is_fixed_mount(&self.ship, &self.guns, &h.label)).collect()
+        points::hardpoints(&self.ship, self.facts.as_ref())
     }
 
-    /// Every point, the fixed guns' mounts included (what the gun models are drawn at).
-    pub fn all_points(&self) -> Vec<Hardpoint> {
-        points::hardpoints(&self.ship, self.facts.as_ref())
+    /// Whether `h` is a fixed gun's mount that is not to be moved: those are part of the ship, so they are picked and shown but not
+    /// dragged unless [`ShipView::show_fixed`].
+    pub fn is_locked(&self, h: &Hardpoint) -> bool {
+        !self.show_fixed && h.kind == Kind::Gun && guns::is_fixed_mount(&self.ship, &self.guns, &h.label)
     }
 
     /// The guns table the mounts name, and the root whose `models/` holds the gun models (the overlay, or the import).
@@ -288,16 +284,16 @@ mod tests {
     }
 
     #[test]
-    fn fixed_guns_are_left_out_of_the_points_until_asked_for_and_kept_for_drawing() {
+    fn fixed_guns_are_pickable_but_locked_until_asked_for() {
         let mut view = ShipView { ship: json!({"guns": {"Front": {"gun": "Cannon", "pos": [0, 1, 0]}, "Ram": {"gun": "Ram", "pos": [0, 9, 0]}}}), ..ShipView::default() };
-        let labels = |v: &ShipView| v.points().into_iter().map(|h| h.label).collect::<Vec<_>>();
+        let locked = |v: &ShipView| v.points().into_iter().filter(|h| v.is_locked(h)).map(|h| h.label).collect::<Vec<_>>();
         // no guns table yet: nothing is known to be fixed
-        assert_eq!(labels(&view), ["Front", "Ram"]);
+        assert!(locked(&view).is_empty());
         view.set_guns(json!({"Cannon": {"Mount Type": "Medium Mount"}, "Ram": {"Mount Type": "Non-Selectable Special Mount"}}), None);
-        assert_eq!(labels(&view), ["Front"]);
-        assert_eq!(view.all_points().len(), 2, "the models are drawn at every mount");
+        assert_eq!(view.points().len(), 2, "fixed mounts stay listed and pickable");
+        assert_eq!(locked(&view), ["Ram"]);
         view.show_fixed = true;
-        assert_eq!(labels(&view), ["Front", "Ram"]);
+        assert!(locked(&view).is_empty());
         view.clear();
         assert!(view.show_fixed && view.guns.is_null(), "the switch outlives the ship, the guns table does not");
     }
