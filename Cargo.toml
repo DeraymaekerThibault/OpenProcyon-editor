@@ -16,13 +16,10 @@ name = "procyon-editor"
 path = "src/main.rs"
 
 [dependencies]
-# OpenProcyon main at afffef7: the multiplayer work (#750 phases 1-5: network lobby, LAN discovery, leavers to the computer),
-# #680 (map.json checks), the remaster fixes, #794, #795, #796 (--check-mod paths on Windows), on top of #666, #653, #651, #654 and everything before (#638-#649); pinned to that
-# commit until a release tag includes it. No editor code change was needed.
-# TEMPORARY (#34): the engine branch with `openprocyon::update` (OpenProcyon#894, branch claude/update-check-894). Replace with the
-# engine release tag that includes it before this is merged.
-openprocyon = { git = "https://github.com/DeraymaekerThibault/OpenProcyon", rev = "2fa5409ec3eb00ff5794df36682c12ae917a70c1" }
-# Same version and features as the engine's game/Cargo.toml at afffef7; keep them equal on every engine upgrade.
+# OpenProcyon v0.3.1: v0.3.0 plus the update check (`openprocyon::update`, #894/#895) the status bar uses (#34), the menu redesign
+# (#893) and audio fixes. No other editor code change was needed.
+openprocyon = { git = "https://github.com/DeraymaekerThibault/OpenProcyon", tag = "v0.3.1" }
+# Same version and features as the engine's game/Cargo.toml at v0.3.1; keep them equal on every engine upgrade.
 bevy = { version = "0.20", default-features = false, features = ["default_app", "3d_bevy_render", "ui_bevy_render", "scene", "std", "bevy_winit", "default_font", "multi_threaded", "x11", "wayland", "bevy_audio", "vorbis", "libm", "system_clipboard"] }
 # bevy_egui defaults minus `picking` (map dragging uses egui's own drag sense; the engine does not build bevy_picking).
 bevy_egui = { version = "0.43", default-features = false, features = ["manage_clipboard", "open_url", "default_fonts", "render", "bevy_ui"] }

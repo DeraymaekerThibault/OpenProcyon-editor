@@ -4290,8 +4290,8 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openprocyon"
-version = "0.3.0"
-source = "git+https://github.com/DeraymaekerThibault/OpenProcyon?rev=2fa5409ec3eb00ff5794df36682c12ae917a70c1#2fa5409ec3eb00ff5794df36682c12ae917a70c1"
+version = "0.3.1"
+source = "git+https://github.com/DeraymaekerThibault/OpenProcyon?tag=v0.3.1#0923c0963b58bbc4df69a52c264bd29aecef27cc"
 dependencies = [
  "ab_glyph",
  "bevy",
@@ -4955,7 +4955,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
