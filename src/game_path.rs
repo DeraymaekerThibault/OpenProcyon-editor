@@ -171,10 +171,11 @@ mod tests {
 
     #[test]
     fn only_a_file_named_like_the_game_is_run() {
-        assert!(looks_like_game(Path::new("C:\\a\\openprocyon.exe")));
+        // Forward slashes: they separate folders on Windows and Linux alike (a backslash is part of a file name on Linux).
+        assert!(looks_like_game(Path::new("/a/openprocyon.exe")));
         assert!(looks_like_game(Path::new("/a/OpenProcyon")));
         assert!(looks_like_game(Path::new("/a/openprocyon-fast")));
-        assert!(!looks_like_game(Path::new("C:\\Games\\Treasure Planet\\game.exe")));
+        assert!(!looks_like_game(Path::new("/Games/Treasure Planet/game.exe")));
         assert!(!looks_like_game(Path::new("/a/notepad.exe")));
     }
 }
