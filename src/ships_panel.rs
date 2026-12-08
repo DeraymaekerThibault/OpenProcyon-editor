@@ -262,9 +262,28 @@ pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Resu
 /// The hover text of a Delete control's absence on one of your game's ships (the header shows no Delete there).
 pub const ORIGINAL_NOT_DELETED: &str = "This is one of your game's ships: use Revert to original to drop the mod's changes";
 
-/// Whether your game has the ship `id` (an original ship: never deleted, its changes are reverted).
+/// Whether your game has the ship `id` (an original ship: never deleted, its changes are reverted). With no import to ask, a mod
+/// file that extends its own id changes one of your game's ships.
 pub fn is_original_ship(project: &Project, id: &str) -> bool {
-    project.import.as_ref().is_some_and(|i| i.join(ship_rel(id)).is_file())
+    match &project.import {
+        Some(i) => i.join(ship_rel(id)).is_file(),
+        None => std::fs::read(project.dir.join(ship_rel(id))).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|f| f["extends"] == id),
+    }
+}
+
+/// The ids of [`project_ship_ids`] that are [`is_original_ship`] and those that [`can_delete`], memoised as [`project_ship_ids`]:
+/// the list asks for every row, every frame.
+pub fn original_and_deletable(project: &Project) -> (BTreeSet<String>, BTreeSet<String>) {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, (BTreeSet<String>, BTreeSet<String>)> = Default::default();
+    }
+    MEMO.with(|m| {
+        m.get(project.cache_key(), || {
+            let ids = project_ship_ids(project);
+            let pick = |f: &dyn Fn(&str) -> bool| ids.iter().filter(|id| f(id)).cloned().collect();
+            (pick(&|id| is_original_ship(project, id)), pick(&|id| can_delete(project, id)))
+        })
+    })
 }
 
 /// Whether the ship `id` can be deleted: a ship only the mod has, saved in its folder or started in this session; never one of
@@ -575,9 +594,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         Some(p) => project_ship_ids(p),
         None => import_ship_ids(&root),
     };
-    let original = match ps.project.as_ref().map(|p| p.import.as_deref()) {
-        Some(Some(i)) => import_ship_ids(i),
-        Some(None) => vec![],
+    let original: Vec<String> = match &ps.project {
+        Some(p) => original_and_deletable(p).0.into_iter().collect(),
         None => listing.clone(),
     };
     let rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
@@ -595,7 +613,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             detail_column(ui, st, ps, &schema, &root, height);
         });
     });
-    let shown: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+    // the list as it is on screen, filter included: the next selection must be one the user sees
+    let shown: Vec<String> = rows.into_iter().map(|r| r.id).filter(|id| crate::entity_list::passes(&st.filter, id)).collect();
     delete_window(ui.ctx(), st, ps, &shown);
 }
 
@@ -629,9 +648,9 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
     }
-    let deletable = |id: &str| ps.project.as_ref().is_some_and(|p| can_delete(p, id));
+    let deletable = ps.project.as_ref().map(|p| original_and_deletable(p).1).unwrap_or_default();
     let list: Vec<crate::entity_list::Row> =
-        rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable(&r.id) }).collect();
+        rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable.contains(&r.id) }).collect();
     let menu = crate::entity_list::Menu {
         duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
         delete: Some("Delete ship..."),
@@ -1172,6 +1191,20 @@ mod tests {
         while p.redo().is_some() {}
         assert!(p.doc(&ship_rel("Ship_A2")).is_none() && !m.join("ships/Ship_A2").exists());
         assert_eq!(snapshot(&assets), before, "the import is untouched");
+        drop(p);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn with_no_import_a_file_extending_its_own_id_is_an_original_ship() {
+        let (root, _, m) = setup("delete-noimport");
+        write(&m, "ships/Ship_A/ship.json", r#"{"extends": "Ship_A", "points": 3}"#);
+        write(&m, "ships/Mine/ship.json", r#"{"points": 3}"#);
+        let p = Project::open(&m, None).unwrap();
+        assert!(is_original_ship(&p, "Ship_A") && !can_delete(&p, "Ship_A"));
+        assert!(!is_original_ship(&p, "Mine") && can_delete(&p, "Mine"));
+        let (original, deletable) = original_and_deletable(&p);
+        assert!(original.contains("Ship_A") && !deletable.contains("Ship_A") && deletable.contains("Mine"));
         drop(p);
         let _ = std::fs::remove_dir_all(&root);
     }
