@@ -6,6 +6,7 @@
 //! (P3/P4) feeds [`ShipView`] and drains [`ShipView::pending`] into the undo stack; until then the panel has a path field.
 
 pub mod coords;
+pub mod details;
 pub mod guns;
 pub mod panel;
 pub mod pick;
@@ -47,6 +48,16 @@ pub fn layers_summary(facts: Option<&Facts>) -> String {
     if damage == 0 { plural(shown, "layer") } else { format!("{} (+{})", plural(shown, "layer"), plural(damage, "damage variant")) }
 }
 
+/// One user action of the view, for the project's undo stack.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The undo step's name ("Move Mount_1", "Rename Mount_1 to Bow").
+    pub label: String,
+    pub edits: Vec<Edit>,
+    /// Typing or dragging a box: may join the step before ([`crate::project::Project::apply_form`]).
+    pub typing: bool,
+}
+
 /// What a click on the hull will add (set by the "Add" buttons). The new point's name is chosen when it is placed
 /// ([`place::free_name`]); the user renames it afterwards if they like.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,7 +96,11 @@ pub struct ShipView {
     pub hovered_layer: Option<usize>,
     pub hovered_point: Option<usize>,
     /// Edits made since the project last drained them, one entry per user action (one drag is one entry), as applied (`old` filled).
-    pub pending: Vec<Vec<Edit>>,
+    pub pending: Vec<Step>,
+    /// What the ship's document is laid over (the original, or the ship it extends; `Null` for a ship of the mod's own or with no
+    /// project): the details block's badges and Reset compare with it, and what it has cannot be renamed or deleted (a mod cannot
+    /// take a key away).
+    pub base: Value,
     /// The text field of the path to a ship folder, `ship.json` or `model.glb`.
     pub path: String,
     /// A ship id typed in the load box ([`looks_like_id`]); the caller that has the project looks it up and fills the view.
@@ -103,6 +118,8 @@ pub struct ShipView {
     /// The guns table the mounts name (`data/weapons/guns.json` as the project sees it; `Null` when unknown): which models a mount
     /// draws and which guns are fixed ([`guns`]).
     pub guns: Value,
+    /// Your game's guns table (the guns table's base), to mark the mod's own and changed guns in the gun picker; `Null` when unknown.
+    pub guns_base: Value,
     /// The gun models, read off-thread from `models/` of the root [`ShipView::set_guns`] gave.
     pub gun_models: crate::map::view3d::Models,
     /// The project state the guns table was read at ([`crate::project::Project::cache_key`]): a new one reads it again.
@@ -122,6 +139,7 @@ impl Default for ShipView {
             hovered_layer: None,
             hovered_point: None,
             pending: vec![],
+            base: Value::Null,
             path: String::new(),
             load_id: None,
             status: String::new(),
@@ -132,6 +150,7 @@ impl Default for ShipView {
             hover_label: None,
             show_damage: false,
             guns: Value::Null,
+            guns_base: Value::Null,
             gun_models: Default::default(),
             guns_from: None,
             show_fixed: false,
@@ -160,13 +179,20 @@ impl ShipView {
         }
     }
 
-    /// Applies `edits` to the local ship and records them as one undo step. On an error nothing stays applied and nothing is recorded.
-    pub fn commit(&mut self, edits: Vec<Edit>) -> Result<(), String> {
+    /// Applies `edits` to the local ship and records them as one undo step named `label`. On an error nothing stays applied and
+    /// nothing is recorded.
+    pub fn commit(&mut self, label: impl Into<String>, edits: Vec<Edit>) -> Result<(), String> {
+        self.commit_typed(label, edits, false)
+    }
+
+    /// [`ShipView::commit`] for typing or dragging one box (`typing`): such a step joins the one before when it sets the same value
+    /// under the same label, as a number box of the Form view does.
+    pub fn commit_typed(&mut self, label: impl Into<String>, edits: Vec<Edit>, typing: bool) -> Result<(), String> {
         let mut doc = self.ship.clone();
         let applied = edits.iter().map(|e| apply(&mut doc, e)).collect::<Result<Vec<_>, _>>()?;
         self.ship = doc;
         if !applied.is_empty() {
-            self.pending.push(applied);
+            self.pending.push(Step { label: label.into(), edits: applied, typing });
         }
         Ok(())
     }
@@ -181,6 +207,7 @@ impl ShipView {
     pub fn set(&mut self, loaded: Loaded) {
         self.ship_id = loaded.ship_id;
         self.ship = loaded.ship;
+        self.base = Value::Null;
         self.glb = loaded.glb;
         self.facts = loaded.facts;
         self.selected = None;
@@ -366,17 +393,18 @@ mod tests {
     #[test]
     fn commit_applies_edits_records_one_undo_step_and_is_all_or_nothing() {
         let mut v = ShipView { ship: json!({"homing": [0, 0, 0]}), ..Default::default() };
-        v.commit(vec![Edit::set("/homing", json!([1, 2, 3])), Edit::set("/tow", json!({}))]).unwrap();
+        v.commit("Move homing", vec![Edit::set("/homing", json!([1, 2, 3])), Edit::set("/tow", json!({}))]).unwrap();
         assert_eq!(v.pending.len(), 1);
-        assert_eq!(v.pending[0][0].old, Some(json!([0, 0, 0])));
+        assert_eq!((v.pending[0].edits[0].old.clone(), v.pending[0].label.as_str(), v.pending[0].typing), (Some(json!([0, 0, 0])), "Move homing", false));
         let before = v.ship.clone();
-        assert!(v.commit(vec![Edit::set("/homing", json!(1)), Edit::set("/homing/x/y", json!(1))]).is_err());
+        assert!(v.commit("x", vec![Edit::set("/homing", json!(1)), Edit::set("/homing/x/y", json!(1))]).is_err());
         assert_eq!((v.ship, v.pending.len()), (before, 1));
     }
 
     #[test]
     fn set_replaces_the_ship_and_clears_the_selection() {
-        let mut v = ShipView { selected: Some((Kind::Homing, "homing".into())), pending: vec![vec![]], ..Default::default() };
+        let step = Step { label: "x".into(), edits: vec![], typing: false };
+        let mut v = ShipView { selected: Some((Kind::Homing, "homing".into())), pending: vec![step], ..Default::default() };
         v.set(Loaded { ship_id: "S".into(), ship: json!({"a": 1}), glb: None, facts: None });
         assert_eq!((v.ship_id.as_str(), v.selected.is_none(), v.pending.len(), v.generation), ("S", true, 0, 1));
     }

@@ -396,7 +396,7 @@ fn panel(
         });
     }
     if *tab == Tab::Ship3d {
-        egui::Panel::right("ship3d_controls").resizable(true).show(&mut root, |ui| ship_view::panel::controls(ui, &mut ship));
+        egui::Panel::right("ship3d_controls").resizable(true).default_size(330.0).show(&mut root, |ui| ship_view::panel::controls(ui, &mut ship));
         if let Some(id) = ship.load_id.take()
             && let Err(e) = ships_panel::load_by_id(project.project.as_mut(), assets.dir.as_deref(), &id, &mut ship, &mut link)
         {

@@ -57,6 +57,61 @@ pub fn fixed_pointers(ship: &Value, guns: &Value) -> Vec<String> {
     fixed_mounts(ship, guns).into_iter().map(|(label, _)| crate::edit::pointer(&["guns", &label])).collect()
 }
 
+/// The engine's rule for swapping a gun on the Arms screen, for hover texts: the words of the engine's docs/modding.md ("Mounting and
+/// buying"), not a rule of the editor's.
+pub const SWAP_RULE: &str = "On the Arms screen a player can swap the gun of a bank (guns with the same bank are swapped together) for a gun that has a Victory Point Cost (without one a gun cannot be bought), whose Mount Type is the same text as the stock gun's, and whose Exclusion Race is not the ship's race (None or absent: any race). A gun marked Is PointDefense Gun is never offered. A stock gun whose Mount Type starts with Non-Selectable cannot be swapped at all. (The game's modding guide, \"Mounting and buying\".)";
+
+/// What the Arms screen lets a player do with mount's gun `gun`, in plain words: `(mount type line, swap line)`. The mount type is the
+/// gun's own `Mount Type` text (no categories of the editor's); the swap line follows [`SWAP_RULE`]. `None` when the table has no
+/// such gun.
+pub fn swap_lines(guns: &Value, gun: &str) -> Option<(String, String)> {
+    guns.get(gun)?;
+    Some(match mount_type(guns, gun) {
+        None => ("Mount type: none given".into(), "Without a mount type, no other gun matches it on the Arms screen.".into()),
+        Some(t) if t.starts_with(FIXED_PREFIX) => (format!("Mount type: {t}"), "Fixed: cannot be swapped on the Arms screen.".into()),
+        Some(t) => (format!("Mount type: {t}"), format!("Can be swapped for another {t} gun on the Arms screen.")),
+    })
+}
+
+/// One gun of the picker: its name, its `Mount Type` (normalised; empty when it has none) and how it stands against your game's table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GunChoice {
+    pub name: String,
+    pub mount_type: String,
+    /// "added" (only the mod has it), "changed" (the mod changes your game's gun) or "" (your game's, unchanged).
+    pub tag: &'static str,
+}
+
+/// The guns a mount can name (the merged table, your game's and the mod's), grouped by mount type (in the order the types first
+/// appear) and in table order within a group; `filter` keeps the names or mount types that contain it (case ignored).
+pub fn gun_choices(guns: &Value, base: &Value, filter: &str) -> Vec<GunChoice> {
+    let needle = filter.trim().to_lowercase();
+    let mut out: Vec<GunChoice> = guns
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !k.starts_with('$'))
+        .map(|(name, g)| {
+            let tag = match base.get(name) {
+                _ if base.is_null() => "",
+                None => "added",
+                Some(b) if b != g => "changed",
+                Some(_) => "",
+            };
+            GunChoice { name: name.clone(), mount_type: mount_type(guns, name).unwrap_or_default(), tag }
+        })
+        .filter(|c| needle.is_empty() || c.name.to_lowercase().contains(&needle) || c.mount_type.to_lowercase().contains(&needle))
+        .collect();
+    let order: Vec<String> = out.iter().fold(vec![], |mut seen, c| {
+        if !seen.contains(&c.mount_type) {
+            seen.push(c.mount_type.clone());
+        }
+        seen
+    });
+    out.sort_by_key(|c| order.iter().position(|t| *t == c.mount_type));
+    out
+}
+
 /// The name [`crate::map::view3d::Models`] looks a model up by: the file name without `.glb`.
 pub fn model_name(file: &str) -> &str {
     file.strip_suffix(".glb").unwrap_or(file)
@@ -128,6 +183,40 @@ mod tests {
         assert!(!is_fixed_mount(&s, &g, "Front") && !is_fixed_mount(&s, &g, "Empty") && !is_fixed_mount(&s, &g, "Nowhere"));
         assert_eq!(fixed_mounts(&s, &g), [("Ram".to_string(), "Gun_Ram".to_string()), ("Below".to_string(), "Gun_Hidden".to_string())]);
         assert_eq!(fixed_pointers(&s, &g), ["/guns/Ram", "/guns/Below"]);
+    }
+
+    #[test]
+    fn the_swap_line_follows_the_mount_type_of_the_fitted_gun() {
+        let g = guns();
+        assert_eq!(swap_lines(&g, "Gun_Cannon").unwrap(), ("Mount type: Medium Mount".into(), "Can be swapped for another Medium Mount gun on the Arms screen.".into()));
+        assert_eq!(swap_lines(&g, "Gun_Ram").unwrap().1, "Fixed: cannot be swapped on the Arms screen.");
+        assert_eq!(swap_lines(&json!({"G": {}}), "G").unwrap().0, "Mount type: none given");
+        assert_eq!(swap_lines(&g, "Gun_Unknown"), None);
+    }
+
+    #[test]
+    fn the_gun_choices_are_grouped_by_mount_type_and_mark_the_mods_guns() {
+        let mut g = guns();
+        g["Gun_Light"] = json!({"Mount Type": "Light Mount"});
+        g["Gun_Medium2"] = json!({"Mount Type": "Medium Mount"});
+        g["$schema"] = json!("x");
+        let mut base = guns();
+        base["Gun_Cannon"]["Mount Type"] = json!("Heavy Mount");
+        let c = gun_choices(&g, &base, "");
+        let names: Vec<(&str, &str, &str)> = c.iter().map(|c| (c.name.as_str(), c.mount_type.as_str(), c.tag)).collect();
+        assert_eq!(
+            names,
+            [
+                ("Gun_Cannon", "Medium Mount", "changed"),
+                ("Gun_Medium2", "Medium Mount", "added"),
+                ("Gun_Ram", "Non-Selectable Special Mount", ""),
+                ("Gun_Hidden", "Non-Selectable Special Mount", ""),
+                ("Gun_Light", "Light Mount", "added"),
+            ]
+        );
+        assert_eq!(gun_choices(&g, &base, "light").len(), 1, "the filter matches the mount type");
+        assert_eq!(gun_choices(&g, &base, "ram").len(), 1);
+        assert!(gun_choices(&g, &Value::Null, "").iter().all(|c| c.tag.is_empty()), "no base: nothing marked");
     }
 
     #[test]

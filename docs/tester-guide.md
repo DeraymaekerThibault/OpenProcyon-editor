@@ -92,12 +92,22 @@ if you hit it, add the point again in the view instead.
 
 ## 4. Mount the gun on the ship
 
-1. Back on the Ships tab, select your ship.
-2. In the form open "Guns" (the key `guns`; form labels are the keys made readable, the key is in the hover text). Each mount you placed is an entry (named as you typed it in the 3D tab). Set `gun` to your gun's name
-   (a text field) and `arc_deg` to a firing arc. A mount name you did not place in 3D can be added with "Add" and a name under
-   "new entry name", but then it has no position: place it in 3D instead.
-3. Switch to "3D view" again: each gun shows its facing and arc.
-4. Save.
+1. Back on the Ships tab, select your ship and click "3D view".
+2. Click one of the gun mounts you placed (or its line in the list). Its details show under the list: "Name" with "Rename",
+   "Gun *" with "(pick a gun)" and "Required: pick the gun this mount carries.", "Firing arc (degrees)" with "Required: a gun mount
+   needs a firing arc.", "Weapon bank" ("not set, the engine fills it in (nearest free slot)"), "Starboard", "Forward", "Up",
+   "Heading" and "Delete point".
+3. Open the "Gun" list, type part of your gun's name in its box, click your gun (it reads "(added)"). Under it: "Mount type: ..."
+   and "Can be swapped for another ... gun on the Arms screen." (hover it for the game's rule), or "Fixed: cannot be swapped on the
+   Arms screen." for a Non-Selectable mount type. Click "Set" by "Firing arc (degrees)" and type an arc.
+4. Rename the mount: type a new name in the "Name" box, click "Rename". Type the name of another mount instead: the panel says it
+   is taken and "Rename" stays greyed out. A mount the original ship has, or one named after a point of the model, shows its
+   name with the reason it cannot change. One Undo takes a rename back.
+5. Type a number in "Up" and press Enter: the point moves up. "Heading" turns the mount (its arc turns in the view).
+6. Place a spare gun, then click "Delete point": it goes, one Undo brings it back.
+7. The Form view's "Guns" (the key `guns`) shows the same values. A mount name you add there with "Add" under "new entry name"
+   has no position: place it in 3D instead.
+8. Save.
 
 ## 5. Check (this is the gate)
 

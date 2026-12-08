@@ -669,6 +669,118 @@ fn the_ship_view_add_buttons_work_without_a_name_and_say_what_a_click_does() {
     assert!(rig.state().armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_))));
 }
 
+// ---- the selected point's details finish a gun mount without the Form view ----
+
+type View = openprocyon_editor::ship_view::ShipView;
+
+/// Replaces the text of the box `id` by `text` (click, End, erase, type).
+fn retype(rig: &mut Rig<View>, id: egui::Id, text: &str) {
+    rig.click(id);
+    rig.key(egui::Key::End);
+    for _ in 0..24 {
+        rig.key(egui::Key::Backspace);
+    }
+    rig.type_text(text);
+}
+
+/// The number box on the row of the label `label` (the first text drawn right of it on its line).
+fn number_box(rig: &Rig<View>, label: &str) -> egui::Pos2 {
+    let texts = rig.texts();
+    let l = texts.iter().rev().find(|d| d.text == label).unwrap_or_else(|| panic!("no label {label:?}")).rect;
+    texts
+        .iter()
+        .filter(|d| d.rect.left() > l.right() && (d.rect.center().y - l.center().y).abs() < 4.0)
+        .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+        .expect("a box")
+        .rect
+        .center()
+}
+
+/// Types `text` into the number box right of `label` and presses Enter.
+fn type_number(rig: &mut Rig<View>, label: &str, text: &str) {
+    let at = number_box(rig, label);
+    rig.click_at(at);
+    rig.key(egui::Key::End);
+    for _ in 0..12 {
+        rig.key(egui::Key::Backspace);
+    }
+    rig.type_text(text);
+    rig.key(egui::Key::Enter);
+}
+
+fn details_rig() -> Rig<'static, View> {
+    use openprocyon::data::derive::{Facts, Point};
+    use openprocyon_editor::ship_view::points::Kind;
+    let ship = json!({"guns": {
+        "Mount_1": {"gun": "Gun_M", "arc_deg": 90, "pos": [1, 2, 3], "rot": [0, 0, 0]},
+        "Mount_2": {"pos": [0, 0, 0], "rot": [0, 0, 0]},
+        "Gun_Node": {"gun": "Gun_R", "arc_deg": 30, "pos": [0, 5, 0], "rot": [0, 0, 0]}
+    }});
+    let facts = Facts { layers: vec![], points: vec![Point { kind: "GunPlacement".into(), inferred: false, name: "Gun_Node".into(), pos: [0.0, 5.0, 0.0], yaw: 0.0 }] };
+    let guns = json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_R": {"Mount Type": "Non-Selectable Special Mount"}, "Gun_H": {"Mount Type": "Heavy  Mount"}});
+    let guns_base = json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_R": {"Mount Type": "Non-Selectable Special Mount"}});
+    let mut view = View { ship, facts: Some(facts), selected: Some((Kind::Gun, "Mount_1".into())), guns_base, show_fixed: true, ..View::default() };
+    view.set_guns(guns, None);
+    Rig::new((420.0, 900.0), view, openprocyon_editor::ship_view::panel::controls)
+}
+
+#[test]
+fn a_gun_mount_is_renamed_in_one_step_and_a_taken_name_or_a_model_points_name_is_refused() {
+    use openprocyon_editor::ship_view::{details::name_box_id, points::Kind};
+    let mut rig = details_rig();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Mount type: Medium Mount"), "{t:?}");
+    assert!(t.iter().any(|x| x == "Can be swapped for another Medium Mount gun on the Arms screen."), "{t:?}");
+    retype(&mut rig, name_box_id(Kind::Gun, "Mount_1"), "Bow");
+    rig.click_text("Rename");
+    let v = rig.state();
+    assert_eq!(v.pending.len(), 1, "one undo step");
+    assert_eq!(v.pending[0].label, "Rename Mount_1 to Bow");
+    assert_eq!(v.ship["guns"].as_object().unwrap().keys().collect::<Vec<_>>(), ["Bow", "Mount_2", "Gun_Node"], "the mount keeps its place");
+    assert_eq!(v.selected, Some((Kind::Gun, "Bow".into())), "the renamed mount stays selected");
+    // a taken name (case ignored) is refused, with the reason in sight
+    retype(&mut rig, name_box_id(Kind::Gun, "Bow"), "mount_2");
+    assert!(texts_of(&rig).iter().any(|x| x == "mount_2 is taken: another gun has that name."), "{:?}", texts_of(&rig));
+    rig.click_text("Rename");
+    assert_eq!(rig.state().pending.len(), 1, "nothing renamed");
+    // a mount named after the model's own point shows its name read-only and why
+    rig.state_mut().selected = Some((Kind::Gun, "Gun_Node".into()));
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x.contains("would detach the mount")), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Rename"), "no Rename button: {t:?}");
+    assert!(t.iter().any(|x| x == "Fixed: cannot be swapped on the Arms screen."), "{t:?}");
+}
+
+#[test]
+fn a_gun_is_picked_and_the_position_heading_and_delete_of_the_details_edit_the_mount() {
+    use openprocyon_editor::ship_view::points::Kind;
+    let mut rig = details_rig();
+    rig.state_mut().selected = Some((Kind::Gun, "Mount_2".into()));
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Required: pick the gun this mount carries.") && t.iter().any(|x| x == "Required: a gun mount needs a firing arc."), "{t:?}");
+    rig.click_text("(pick a gun)");
+    rig.type_text("heavy");
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Heavy Mount") && t.iter().any(|x| x == "Gun_H (added)") && !t.iter().any(|x| x == "Gun_M"), "the filter and the groups: {t:?}");
+    rig.click_text("Gun_H (added)");
+    assert_eq!(rig.state().ship["guns"]["Mount_2"]["gun"], "Gun_H");
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Mount type: Heavy Mount") && t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
+    // the position in ship terms and the heading in degrees
+    type_number(&mut rig, "Up", "2.5");
+    assert_eq!(rig.state().ship["guns"]["Mount_2"]["pos"], json!([0.0, 0.0, 2.5]));
+    type_number(&mut rig, "Heading", "90");
+    let h = rig.state().ship["guns"]["Mount_2"]["rot"][0].as_f64().unwrap();
+    assert!((h - std::f64::consts::FRAC_PI_2).abs() < 1e-5, "{h}");
+    let steps = rig.state().pending.len();
+    rig.click_text("Delete point");
+    let v = rig.state();
+    assert!(v.ship["guns"].get("Mount_2").is_none() && v.pending.len() == steps + 1 && v.selected.is_none());
+    assert_eq!(v.pending.last().unwrap().label, "Delete gun Mount_2");
+}
+
 // ---- a new entry from scratch starts with the schema's defaults for its required fields ----
 
 #[test]

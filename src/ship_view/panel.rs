@@ -3,7 +3,6 @@
 //! [`ShipView::commit`].
 
 use super::points::{CrewKind, Kind};
-use super::scene::source_text;
 use super::{Armed, ShipView, load};
 use super::{place::add_refusal, points::section_for_layer};
 use bevy::math::Vec2;
@@ -21,8 +20,8 @@ const ADDABLE: [(Kind, &str); 7] = [
     (Kind::Homing, "homing"),
 ];
 
-/// Height of the status area: room for about four wrapped lines, scrolling beyond that.
-const STATUS_HEIGHT: f32 = 76.0;
+/// Height of the status area: room for about two wrapped lines, scrolling beyond that.
+const STATUS_HEIGHT: f32 = 44.0;
 
 /// Called while another tab is shown: the 3D camera switches off.
 pub fn hidden(view: &mut ShipView) {
@@ -138,32 +137,37 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     });
     ui.separator();
     let points = view.points();
-    // The list takes what the panel has left above the rows below it (about 4), never less than 3 rows.
+    let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).cloned();
+    // The list takes what the panel has left above the rows below it (about 4, and the selected point's details as tall as they were
+    // last frame), never less than 3 rows.
+    let details_key = egui::Id::new("ship3d details height");
+    let details_h: f32 = if selected.is_some() { ui.data(|d| d.get_temp(details_key)).unwrap_or(0.0) } else { 0.0 };
     let used = ui.cursor().top() - ui.max_rect().top();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-    let list_h = (full - used - 4.0 * row).clamp(3.0 * row, 260.0);
+    let list_h = (full - used - details_h - 4.0 * row).clamp(3.0 * row, 260.0);
+    // a point selected elsewhere (a click in the view, a point just placed or renamed) is scrolled into the list's sight once
+    let seen_key = egui::Id::new("ship3d list selection");
+    let shown_sel = view.selected.as_ref().map(|(k, l)| format!("{}: {l}", k.title()));
+    let fresh = ui.data(|d| d.get_temp::<Option<String>>(seen_key)) != Some(shown_sel.clone());
+    ui.data_mut(|d| d.insert_temp(seen_key, shown_sel));
     egui::ScrollArea::vertical().id_salt("ship3d_points").max_height(list_h).show(ui, |ui| {
         for h in &points {
             let selected = view.selected.as_ref().is_some_and(|(k, l)| *k == h.kind && *l == h.label);
-            if ui.selectable_label(selected, format!("{}: {}", h.kind.title(), h.label)).clicked() {
+            let r = ui.selectable_label(selected, format!("{}: {}", h.kind.title(), h.label));
+            if selected && fresh {
+                r.scroll_to_me(None);
+            }
+            if r.clicked() {
                 view.selected = Some((h.kind, h.label.clone()));
             }
         }
     });
-    if let Some(h) = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)) {
+    if let Some(h) = selected {
         ui.separator();
-        ui.label(format!("{} {}", h.kind.title(), h.label));
-        ui.label(format!("Position {:.3}, {:.3}, {:.3} (x starboard, y forward, z up)", h.pos[0], h.pos[1], h.pos[2]));
-        ui.label(source_text(h));
-        if let Some(a) = h.arc_deg {
-            ui.label(format!("arc {a} degrees (PROVISIONAL: arcs are drawn flat around the facing)"));
-        }
-        if h.kind == Kind::Boarding {
-            ui.label("Read-only: boarding points come only from the model.").on_hover_text("ship.json has no key for boarding points");
-        }
-        if view.is_locked(h) {
-            ui.label("Fixed gun: part of the ship. Tick \"Edit fixed guns\" to move it.");
-        }
+        let top = ui.cursor().top();
+        super::details::show(ui, view, &h);
+        let height = ui.cursor().top() - top;
+        ui.data_mut(|d| d.insert_temp(details_key, height));
     }
     fixed_guns(ui, view);
     ui.checkbox(&mut view.show_damage, "Show damage variants")

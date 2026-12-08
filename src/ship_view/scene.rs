@@ -80,8 +80,17 @@ struct Drag {
 #[derive(Resource, Default)]
 struct Dragging(Option<Drag>);
 
+/// The game axes in ship terms, in the order of a `pos` triple (x starboard, y forward, z up): the panel's position boxes and the
+/// arrows of the selected point use these names and [`axis_color`].
+pub const AXIS_NAMES: [&str; 3] = ["starboard", "forward", "up"];
+
+/// The colour of axis `i` (sRGB), the same for the arrow in the view and the position box in the panel.
+pub fn axis_color(i: usize) -> [f32; 3] {
+    [[0.95, 0.3, 0.3], [0.35, 0.9, 0.35], [0.4, 0.65, 1.0]][i.min(2)]
+}
+
 /// The game axes as Bevy vectors (x starboard, y forward, z up) and their colours.
-const AXES: [(Vec3, Color); 3] = [(Vec3::X, Color::srgb(0.95, 0.25, 0.25)), (Vec3::NEG_Z, Color::srgb(0.3, 0.9, 0.3)), (Vec3::Y, Color::srgb(0.3, 0.5, 1.0))];
+const AXES: [(Vec3, Color); 3] = [(Vec3::X, Color::srgb(0.95, 0.3, 0.3)), (Vec3::NEG_Z, Color::srgb(0.35, 0.9, 0.35)), (Vec3::Y, Color::srgb(0.4, 0.65, 1.0))];
 
 /// Flat-shaded triangle soup of a layer in Bevy axes: positions and one normal per vertex. Winding: the engine's (a, c, b) is
 /// handled by the `conv` axis change, which flips handedness, so the triangle is emitted (a, c, b).
@@ -302,7 +311,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
         if input.primary_released || !input.primary_down {
             let d = drag.0.take().expect("checked");
             if d.current != d.start {
-                match move_point(&view.ship, view.facts.as_ref(), &d.hp, d.current).and_then(|e| view.commit(e)) {
+                match move_point(&view.ship, view.facts.as_ref(), &d.hp, d.current).and_then(|e| view.commit(format!("Move {}", d.hp.label), e)) {
                     Ok(()) => view.status = format!("Moved {} {}", d.hp.kind.title(), d.hp.label),
                     Err(e) => view.status = e,
                 }
@@ -331,7 +340,8 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
             return;
         };
         let label = free_name(&view.ship, view.facts.as_ref(), armed.kind);
-        match add_point(&view.ship, view.facts.as_ref(), armed.kind, &label, hit).and_then(|e| view.commit(e)) {
+        let undo = format!("Add {} {label}", armed.kind.title());
+        match add_point(&view.ship, view.facts.as_ref(), armed.kind, &label, hit).and_then(|e| view.commit(undo, e)) {
             Ok(()) => {
                 let label = match armed.kind {
                     Kind::TowTower => "tower".into(),

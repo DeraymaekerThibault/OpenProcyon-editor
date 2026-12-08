@@ -409,6 +409,7 @@ pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut L
     let loaded = loaded_from_project(project, id)?;
     view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref()));
     view.set(loaded);
+    view.base = project.doc(&ship_rel(id)).map_or(Value::Null, |d| d.base.clone());
     view.guns_from = None;
     refresh_guns(project, view);
     *link = Linked { rel: Some(ship_rel(id)), generation: view.generation };
@@ -424,6 +425,11 @@ fn refresh_guns(project: &Project, view: &mut ShipView) {
     }
     let guns = project.doc(GUNS_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, GUNS_REL).ok()).unwrap_or(Value::Null);
     view.set_guns(guns, Some(&project.root));
+    // your game's guns, so the picker can tell the mod's own guns and changed ones
+    view.guns_base = match project.doc(GUNS_REL) {
+        Some(d) => d.base.clone(),
+        None => project.import.as_deref().and_then(|i| read_merged(i, GUNS_REL).ok()).unwrap_or(Value::Null),
+    };
     view.guns_from = Some(key);
 }
 
@@ -445,6 +451,7 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
             view.set(loaded);
             let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
+            view.guns_base = guns.clone();
             view.set_guns(guns, import);
             view.guns_from = None;
             *link = Linked::default();
@@ -462,9 +469,8 @@ pub fn sync_view(project: &mut Project, view: &mut ShipView, link: &Linked) -> O
         return None;
     }
     let mut error = None;
-    let label = format!("Move {}", view.selected.as_ref().map_or("point", |(_, l)| l.as_str()));
     for step in std::mem::take(&mut view.pending) {
-        if let Err(e) = project.do_step(rel, &label, step) {
+        if let Err(e) = project.apply_form(rel, &step.label, step.edits, step.typing) {
             error = Some(e);
             break;
         }
@@ -1061,7 +1067,7 @@ mod tests {
         assert!(view.status.starts_with("Ship_A original, from your game"), "a ship loaded from the import says so: {}", view.status);
         assert_eq!((view.ship_id.as_str(), view.facts.is_some(), view.ship["points"].as_i64()), ("Ship_A", true, Some(10)));
         // The view moves the homing point: one pending step.
-        view.commit(vec![Edit::set("/homing", json!([1, 2, 3]))]).unwrap();
+        view.commit("Move homing", vec![Edit::set("/homing", json!([1, 2, 3]))]).unwrap();
         view.selected = Some((crate::ship_view::points::Kind::Homing, "homing".into()));
         assert_eq!(sync_view(&mut p, &mut view, &link), None);
         assert!(view.pending.is_empty());
@@ -1078,9 +1084,19 @@ mod tests {
         p.redo();
         sync_view(&mut p, &mut view, &link);
         assert_eq!(view.ship["homing"], json!([1, 2, 3]));
+        // Typing in one box of the details is one step; a rename is a step of its own, and undo shows in the view.
+        let steps = p.steps();
+        view.commit_typed("Move homing", vec![Edit::set("/homing", json!([1, 2, 4]))], true).unwrap();
+        sync_view(&mut p, &mut view, &link);
+        view.commit_typed("Move homing", vec![Edit::set("/homing", json!([1, 2, 5]))], true).unwrap();
+        sync_view(&mut p, &mut view, &link);
+        assert_eq!(p.steps(), steps + 1, "the typing joined into one step");
+        p.undo();
+        sync_view(&mut p, &mut view, &link);
+        assert_eq!(view.ship["homing"], json!([1, 2, 3]), "one undo takes the typing back");
         // Loading anything else into the view unlinks it.
         view.set(Loaded { ship_id: "Ship_A".into(), ship: json!({}), glb: None, facts: None });
-        view.commit(vec![Edit::set("/homing", json!([9, 9, 9]))]).unwrap();
+        view.commit("Move homing", vec![Edit::set("/homing", json!([9, 9, 9]))]).unwrap();
         sync_view(&mut p, &mut view, &link);
         assert_eq!(p.doc(&rel).unwrap().edited["homing"], json!([1, 2, 3]), "an unlinked view is left alone");
         let _ = std::fs::remove_dir_all(&root);

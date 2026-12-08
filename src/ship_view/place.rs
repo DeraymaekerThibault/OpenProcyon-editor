@@ -172,6 +172,158 @@ pub fn free_name(ship: &Value, facts: Option<&Facts>, kind: Kind) -> String {
     }
 }
 
+/// Why a mount the parent has cannot be renamed or deleted: a mod's file is laid over its parent key by key, and cannot take a key
+/// away (`project::diff`).
+const INHERITED_MOUNT: &str = "The ship this one is based on (your game's original, or the ship it extends) has this mount. A mod cannot take a mount away, so it can be changed here but not renamed or deleted.";
+
+/// The model's point of `kind` named `label` (the engine matches gun mounts with the case ignored), if any.
+fn model_node<'a>(facts: Option<&'a Facts>, kind: Kind, label: &str) -> Option<&'a openprocyon::data::derive::Point> {
+    let model_kind = match kind {
+        Kind::Gun => "GunPlacement",
+        Kind::Engine => "EnginePortPlacement",
+        _ => return None,
+    };
+    facts.into_iter().flat_map(|f| f.points.iter()).find(|p| p.kind == model_kind && p.name.eq_ignore_ascii_case(label))
+}
+
+/// Why `hp` keeps its name, or `None` when it can be renamed ([`rename_point`]).
+/// - tow ends and homing have no name; boarding points and points only the model has are the model's;
+/// - a gun mount or an engine with a model point of the same name takes what the ship's file leaves out from that point, so a new
+///   name would detach it (the maintainer's call: such a mount keeps its name);
+/// - a mount the parent has cannot be removed by a mod, so not renamed either.
+pub fn name_lock(base: &Value, facts: Option<&Facts>, hp: &Hardpoint) -> Option<String> {
+    match (&hp.source, hp.kind) {
+        (_, Kind::Boarding) => Some("Boarding points come only from the model.".into()),
+        (_, Kind::TowTower | Kind::TowTowee | Kind::Homing) => Some("A ship has one of these: it has no name to change.".into()),
+        (Source::Model(n), _) => Some(format!("It is the model's own point {n}: the name is how the game finds that point, so it stays.")),
+        (Source::Json(_), Kind::Gun | Kind::Engine) if model_node(facts, hp.kind, &hp.label).is_some() => Some(format!(
+            "The model has a point of this name: the game takes what the ship's file leaves out ({}) from it, so a new name would detach the {} from it.",
+            if hp.kind == Kind::Gun { "its place, its turn, the part of the hull it sits on" } else { "its place, its turn, its effect" },
+            if hp.kind == Kind::Gun { "mount" } else { "engine" },
+        )),
+        (Source::Json(_), Kind::Gun) if base.pointer(&format!("/guns/{}", escape(&hp.label))).is_some() => Some(INHERITED_MOUNT.into()),
+        _ => None,
+    }
+}
+
+/// The edits that rename `hp` to `new` (one undo step; a gun mount keeps its place in the order of `guns`). Refused with the reason
+/// when [`name_lock`] says so, or the name is empty or taken by another point of the same kind (gun mounts: any mount or model
+/// mount point, case ignored as the engine matches them).
+pub fn rename_point(ship: &Value, base: &Value, facts: Option<&Facts>, hp: &Hardpoint, new: &str) -> Result<Vec<Edit>, String> {
+    if let Some(why) = name_lock(base, facts, hp) {
+        return Err(why);
+    }
+    let new = new.trim();
+    if new.is_empty() {
+        return Err("Type a name first.".into());
+    }
+    if new == hp.label {
+        return Ok(vec![]);
+    }
+    let points = hardpoints(ship, facts);
+    let same_kind = |h: &&Hardpoint| match hp.kind {
+        Kind::Crew(_) => matches!(h.kind, Kind::Crew(_)),
+        k => h.kind == k,
+    };
+    let mut taken: Vec<String> = points.iter().filter(same_kind).map(|h| h.label.clone()).collect();
+    if hp.kind == Kind::Gun {
+        taken.extend(ship.get("guns").and_then(Value::as_object).into_iter().flat_map(|g| g.keys().cloned()));
+        taken.extend(facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == "GunPlacement").map(|p| p.name.clone()));
+    }
+    // the point's own name does not count (a change of case only is allowed)
+    if taken.iter().any(|t| t.eq_ignore_ascii_case(new) && !t.eq_ignore_ascii_case(&hp.label)) {
+        return Err(format!("{new} is taken: another {} has that name.", hp.kind.title()));
+    }
+    let Source::Json(ptr) = &hp.source else { return Err("It has no entry in the ship's file to rename.".into()) };
+    match hp.kind {
+        Kind::Gun => {
+            let edits = crate::form::model::rename_key("/guns", &ship["guns"], &hp.label, new);
+            if edits.is_empty() { Err(format!("{new} is taken: another gun mount has that name.")) } else { Ok(edits) }
+        }
+        Kind::Crew(k) => {
+            if CrewKind::of_name(new) != Some(k) {
+                return Err(format!("A {} crew place's name starts with Crew_{}_ (the game reads its kind from the name).", k.word().to_lowercase(), k.word()));
+            }
+            Ok(vec![Edit::set(format!("{ptr}/name"), json!(new))])
+        }
+        Kind::Engine | Kind::Wake | Kind::Flag => Ok(vec![Edit::set(format!("{ptr}/label"), json!(new))]),
+        Kind::TowTower | Kind::TowTowee | Kind::Homing | Kind::Boarding => Err("It has no name to change.".into()),
+    }
+}
+
+/// The index of an array entry's pointer (`/engines/2` is 2).
+fn index_of(ptr: &str) -> Option<usize> {
+    ptr.rsplit('/').next()?.parse().ok()
+}
+
+/// The edits that delete `hp` (one undo step), or why it cannot be deleted. Consistent with [`move_point`]: a point only the model
+/// has is taken out by writing the ship's list without it where the list can be written from the model (engines, flags), and is
+/// refused where it cannot (a wake needs an fx; a gun mount, tow end or homing point of the model has no list to leave it out of).
+pub fn delete_point(ship: &Value, base: &Value, facts: Option<&Facts>, hp: &Hardpoint) -> Result<Vec<Edit>, String> {
+    let model_only = |n: &str| format!("It is the model's own point {n}: the ship's file cannot take it away (remove it from the model instead).");
+    match (&hp.source, hp.kind) {
+        (_, Kind::Boarding) => Err("Boarding points come only from the model.".into()),
+        (Source::Json(_), Kind::Gun) => {
+            if base.pointer(&format!("/guns/{}", escape(&hp.label))).is_some() {
+                return Err(INHERITED_MOUNT.into());
+            }
+            Ok(crate::form::model::map_remove("/guns", &ship["guns"], &hp.label))
+        }
+        (Source::Json(ptr), Kind::Engine | Kind::Wake | Kind::Flag | Kind::Crew(_)) => {
+            let (list_ptr, _) = ptr.rsplit_once('/').ok_or("not a list entry")?;
+            let i = index_of(ptr).ok_or("not a list entry")?;
+            let list = ship.pointer(list_ptr).ok_or("the list is gone")?;
+            Ok(crate::form::model::array_remove(list_ptr, list, i))
+        }
+        (Source::Json(_), Kind::TowTower | Kind::TowTowee | Kind::Homing) => {
+            let key = if hp.kind == Kind::Homing { "/homing" } else { "/tow" };
+            if base.pointer(key).is_some() {
+                return Err("The ship this one is based on (your game's original, or the ship it extends) sets this point: a mod can move it but not take it away.".into());
+            }
+            Ok(vec![Edit::remove(key)])
+        }
+        (Source::Model(n), Kind::Engine) => {
+            let list: Vec<Value> = engines_from_model(facts).into_iter().filter(|e| e["label"] != n.as_str()).collect();
+            Ok(vec![Edit::set("/engines", Value::Array(list))])
+        }
+        (Source::Model(n), Kind::Flag) => {
+            let list: Vec<Value> = flags_from_model(facts).into_iter().filter(|e| e["label"] != n.as_str()).collect();
+            Ok(vec![Edit::set("/flags", Value::Array(list))])
+        }
+        (Source::Model(_), Kind::Wake) => Err("The model's wake points cannot be taken away one by one: the ship's wakes list (in its file) would replace all of them, and each needs an effect only the engine works out.".into()),
+        (Source::Model(n), _) => Err(model_only(n)),
+    }
+}
+
+/// What deleting `hp` does, for the hover text of "Delete point" (said before the click).
+pub fn delete_hover(hp: &Hardpoint) -> String {
+    match (&hp.source, hp.kind) {
+        (_, Kind::TowTower | Kind::TowTowee) => "Takes both tow points out of the ship's file: the model's tow points (or the hull's ends) apply again. One step for Undo.".into(),
+        (_, Kind::Homing) => "Takes the homing point out of the ship's file: the model's point (or the hull's centre) applies again. One step for Undo.".into(),
+        (Source::Model(_), Kind::Engine) => "The model's engines are written into the ship's file without this one. One step for Undo.".into(),
+        (Source::Model(_), Kind::Flag) => "The model's flags are written into the ship's file without this one. One step for Undo.".into(),
+        (Source::Json(_), Kind::Gun) => "Takes the mount out of the ship's file (a model point of the same name stays). One step for Undo.".into(),
+        _ => "Takes the point out of the ship's file. One step for Undo.".into(),
+    }
+}
+
+/// The edit that turns gun mount `hp` to `degrees` from forward (stored as radians in the first number of its `rot`; the other two
+/// numbers are kept). PROVISIONAL: which way a positive heading turns follows the editor's copy of the engine's mount rotation
+/// ([`super::coords::mount_rotation`]: positive turns to port).
+pub fn set_heading(hp: &Hardpoint, degrees: f64) -> Result<Vec<Edit>, String> {
+    if hp.kind != Kind::Gun || !degrees.is_finite() {
+        return Err("only a gun mount has a heading here".into());
+    }
+    let mut rot = hp.rot.unwrap_or([0.0; 3]);
+    rot[0] = degrees.to_radians();
+    Ok(vec![Edit::set(format!("/guns/{}/rot", escape(&hp.label)), pos_value(rot))])
+}
+
+/// The edit that fits `gun` on mount `label`.
+pub fn set_gun(label: &str, gun: &str) -> Edit {
+    Edit::set(format!("/guns/{}/gun", escape(label)), json!(gun))
+}
+
 /// Why a wake cannot be added: its entry needs an fx the editor has no source for.
 fn no_wake_fx(key: &str) -> String {
     format!(
@@ -447,6 +599,82 @@ mod tests {
         let ship = json!({"guns": {"Mount_1": {"pos": [0, 0, 0]}}});
         let name = free_name(&ship, None, Kind::Gun);
         assert!(add_point(&ship, None, Kind::Gun, &name, [0.0; 3]).is_ok(), "{name}");
+    }
+
+    #[test]
+    fn a_rename_is_one_edit_that_keeps_the_order_and_refuses_a_taken_or_empty_name() {
+        let f = facts();
+        let ship = json!({"guns": {"A": {"gun": "G", "pos": [0, 0, 0]}, "B": {"gun": "G", "pos": [1, 0, 0]}, "C": {"pos": [2, 0, 0]}}});
+        let b = pick(&ship, Some(&f), Kind::Gun, "B");
+        let edits = rename_point(&ship, &Value::Null, Some(&f), &b, " Bow ").unwrap();
+        assert_eq!(edits.len(), 1, "one edit, one undo step");
+        let out = run(&ship, &edits);
+        assert_eq!(out["guns"].as_object().unwrap().keys().collect::<Vec<_>>(), ["A", "Bow", "C"], "the mount keeps its place");
+        assert_eq!(out["guns"]["Bow"], ship["guns"]["B"]);
+        assert!(rename_point(&ship, &Value::Null, Some(&f), &b, "c").unwrap_err().contains("taken"), "case ignored, as the engine matches");
+        assert!(rename_point(&ship, &Value::Null, Some(&f), &b, "gun_mount_a").unwrap_err().contains("taken"), "a model mount point's name is taken");
+        assert!(rename_point(&ship, &Value::Null, Some(&f), &b, "  ").is_err());
+        assert_eq!(rename_point(&ship, &Value::Null, Some(&f), &b, "B").unwrap(), vec![], "the same name: nothing to do");
+        assert_eq!(run(&ship, &rename_point(&ship, &Value::Null, Some(&f), &b, "b").unwrap())["guns"].as_object().unwrap().keys().nth(1).unwrap(), "b", "case only");
+        // engines, flags and crew places rename their label or name
+        let ship = json!({"engines": [{"label": "E1", "pos": [0, 0, 0]}], "crew_nodes": [{"name": "Crew_Walk_P_0", "pos": [0, 0, 0]}]});
+        let e = pick(&ship, None, Kind::Engine, "E1");
+        assert_eq!(rename_point(&ship, &Value::Null, None, &e, "Port").unwrap(), vec![Edit::set("/engines/0/label", json!("Port"))]);
+        let c = pick(&ship, None, Kind::Crew(CrewKind::Walk), "Crew_Walk_P_0");
+        assert_eq!(rename_point(&ship, &Value::Null, None, &c, "Crew_Walk_Deck_1").unwrap(), vec![Edit::set("/crew_nodes/0/name", json!("Crew_Walk_Deck_1"))]);
+        assert!(rename_point(&ship, &Value::Null, None, &c, "Crew_Gun_1").is_err(), "a crew place keeps its kind");
+    }
+
+    #[test]
+    fn a_mount_of_the_models_point_or_of_the_parent_keeps_its_name() {
+        let f = facts();
+        let ship = json!({"guns": {"Gun_Mount_A": {"gun": "G", "pos": [0, 0, 0], "rot": [0, 0, 0]}, "Mine": {"pos": [0, 0, 0]}}});
+        let node = pick(&ship, Some(&f), Kind::Gun, "Gun_Mount_A");
+        assert!(name_lock(&Value::Null, Some(&f), &node).is_some_and(|w| w.contains("detach")), "a JSON entry named after a model point");
+        let model_only = pick(&ship, Some(&f), Kind::Gun, "Gun_Mount_B");
+        assert!(name_lock(&Value::Null, Some(&f), &model_only).is_some_and(|w| w.contains("model's own point")));
+        let mine = pick(&ship, Some(&f), Kind::Gun, "Mine");
+        assert_eq!(name_lock(&Value::Null, Some(&f), &mine), None);
+        let base = json!({"guns": {"Mine": {"gun": "G"}}});
+        assert!(name_lock(&base, Some(&f), &mine).is_some_and(|w| w.contains("cannot take a mount away")), "the parent has it");
+        assert!(rename_point(&ship, &base, Some(&f), &mine, "Other").is_err());
+        for (k, l) in [(Kind::Homing, "homing"), (Kind::Boarding, "Boarding_1")] {
+            assert!(name_lock(&Value::Null, Some(&f), &pick(&json!({}), Some(&f), k, l)).is_some());
+        }
+    }
+
+    #[test]
+    fn delete_is_one_edit_and_refuses_what_the_ships_file_cannot_take_away() {
+        let f = facts();
+        let ship = json!({"guns": {"A": {"pos": [0, 0, 0]}, "B": {"pos": [1, 0, 0]}}, "homing": [0, 0, 1], "crew_nodes": [{"name": "Crew_Walk_P_0", "pos": [0, 0, 0]}]});
+        let a = pick(&ship, Some(&f), Kind::Gun, "A");
+        let edits = delete_point(&ship, &Value::Null, Some(&f), &a).unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(run(&ship, &edits)["guns"], json!({"B": {"pos": [1, 0, 0]}}));
+        assert!(delete_point(&ship, &json!({"guns": {"A": {}}}), Some(&f), &a).is_err(), "the parent's mount");
+        let node = pick(&ship, Some(&f), Kind::Gun, "Gun_Mount_A");
+        assert!(delete_point(&ship, &Value::Null, Some(&f), &node).unwrap_err().contains("model"), "the model's own mount point");
+        let h = pick(&ship, Some(&f), Kind::Homing, "homing");
+        assert!(run(&ship, &delete_point(&ship, &Value::Null, Some(&f), &h).unwrap()).get("homing").is_none());
+        let c = pick(&ship, Some(&f), Kind::Crew(CrewKind::Walk), "Crew_Walk_P_0");
+        assert_eq!(run(&ship, &delete_point(&ship, &Value::Null, Some(&f), &c).unwrap())["crew_nodes"], json!([]));
+        // a model engine is left out of the list written from the model; a model wake is refused, as a move is
+        let e = pick(&json!({}), Some(&f), Kind::Engine, "Engine_1");
+        assert_eq!(delete_point(&json!({}), &Value::Null, Some(&f), &e).unwrap(), vec![Edit::set("/engines", json!([]))]);
+        let w = pick(&json!({}), Some(&f), Kind::Wake, "Wake_1");
+        assert!(delete_point(&json!({}), &Value::Null, Some(&f), &w).is_err());
+        let fl = pick(&json!({}), Some(&f), Kind::Flag, "Flag_Top");
+        assert_eq!(run(&json!({}), &delete_point(&json!({}), &Value::Null, Some(&f), &fl).unwrap())["flags"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_heading_is_degrees_on_screen_and_radians_in_rot() {
+        let ship = json!({"guns": {"A": {"pos": [0, 0, 0], "rot": [0, 0.25, 0]}}});
+        let a = pick(&ship, None, Kind::Gun, "A");
+        let out = run(&ship, &set_heading(&a, 90.0).unwrap());
+        let rot = out["guns"]["A"]["rot"].as_array().unwrap();
+        assert!((rot[0].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-5 && rot[1] == 0.25, "{rot:?}");
+        assert_eq!(set_gun("A/B", "G"), Edit::set("/guns/A~1B/gun", json!("G")));
     }
 
     #[test]

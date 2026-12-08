@@ -523,7 +523,8 @@ impl<'a> St<'a> {
         let doc = self.doc;
         let value = doc.pointer(ptr);
         let inherited = self.ctx.base.and_then(|i| i.pointer(ptr));
-        let r = ui.horizontal(|ui| {
+        // wrapped: in a narrow column (the 3D ship view's details) a long "not set ..." goes to a next line instead of out of sight
+        let r = ui.horizontal_wrapped(|ui| {
             if self.ctx.read_only {
                 ui.disable();
             }
@@ -1371,8 +1372,17 @@ const SHOW_ALL_HOVER: &str = "Also list the optional fields that are not set, to
 /// (the schema's `x-default-from`), that the engine fills it in and from what (the engine's own word: `model`, `race and size`, ...).
 fn unset_text(node: &Node) -> String {
     match &node.default_from {
-        Some(from) => format!("not set, the engine fills it in ({})", from.replace('_', " ")),
+        Some(from) => format!("not set, the engine fills it in ({})", fill_words(from)),
         None => "not set".to_string(),
+    }
+}
+
+/// The engine's `x-default-from` word in plain words: `weapon_panel` (the slot nearest the gun on the weapon panel, the schema's
+/// description of `bank`) reads "nearest free slot"; the others are the engine's word with spaces (`race and size`).
+fn fill_words(from: &str) -> String {
+    match from {
+        "weapon_panel" => "nearest free slot".to_string(),
+        f => f.replace('_', " "),
     }
 }
 
