@@ -56,6 +56,11 @@ pub struct Node {
     pub description: String,
     /// The schema's `default`, when it has one other than `null`.
     pub default: Option<Value>,
+    /// The field's own `title` (a property's, not the name of a type its `$ref` names), empty when none: the form's label for it.
+    pub title: String,
+    /// The schema's hint that a text holds prose and wants a multi-line box (`x-multiline`, PROVISIONAL name: issue #15 asks the
+    /// engine for it); `None` when the schema says nothing.
+    pub multiline: Option<bool>,
     /// The section of the form the field belongs in (`x-group`; for now the editor's PROVISIONAL table, [`super::groups`], writes it).
     pub group: Option<String>,
     /// Where the engine takes the value when the file leaves the key out (`x-default-from`: `model`, `race_and_size`, ...), when it
@@ -106,12 +111,18 @@ impl Node {
 }
 
 fn any(description: String) -> Node {
-    Node { kind: Kind::Any, optional: false, description, default: None, group: None, default_from: None }
+    Node { kind: Kind::Any, optional: false, description, default: None, title: String::new(), multiline: None, group: None, default_from: None }
 }
 
 /// [`resolve_kind`], then the node's own annotations, which win over those of a `$ref`'s target.
 fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
     let mut node = resolve_kind(root, schema, depth);
+    if let Some(t) = schema["title"].as_str().filter(|t| !t.is_empty()) {
+        node.title = t.to_string();
+    }
+    if let Some(m) = schema["x-multiline"].as_bool() {
+        node.multiline = Some(m);
+    }
     if let Some(g) = schema["x-group"].as_str() {
         node.group = Some(g.to_string());
     }
@@ -129,6 +140,8 @@ fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
     if let Some(r) = schema["$ref"].as_str() {
         let Some(target) = root.pointer(r.trim_start_matches('#')) else { return any(description) };
         let mut node = resolve(root, target, depth + 1);
+        // a definition's title names its type (`GunDoc`), not the field: only the property's own title (added by `resolve`) is a label
+        node.title.clear();
         if !description.is_empty() {
             node.description = description;
         }
@@ -138,7 +151,16 @@ fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
         return node;
     }
     let default = schema.get("default").filter(|d| !d.is_null()).cloned();
-    let done = |kind: Kind, optional: bool, description: String, default: Option<Value>| Node { kind, optional, description, default, group: None, default_from: None };
+    let done = |kind: Kind, optional: bool, description: String, default: Option<Value>| Node {
+        kind,
+        optional,
+        description,
+        default,
+        title: String::new(),
+        multiline: None,
+        group: None,
+        default_from: None,
+    };
 
     // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; anything else is raw JSON.
     for key in ["anyOf", "oneOf"] {
@@ -559,6 +581,30 @@ mod tests {
         assert!(guns.contains(&"/MuzzleSpeed".to_string()) && guns.contains(&"/visual/pivot".to_string()), "{guns:?}");
         assert!(required_new(&schema("mod.schema.json")).is_empty());
         assert!(is_empty_value(None) && is_empty_value(Some(&json!(" "))) && !is_empty_value(Some(&json!(0))) && !is_empty_value(Some(&json!(false))));
+    }
+
+    #[test]
+    fn a_fields_own_title_and_long_text_hint_are_read_and_a_types_title_is_not() {
+        let s = json!({
+            "$defs": {"Doc": {"title": "Doc", "type": "object", "properties": {"x": {"type": "string"}}}},
+            "type": "object",
+            "properties": {
+                "core_hp": {"title": "Core hit points", "type": ["number", "null"]},
+                "notes": {"type": "string", "x-multiline": true},
+                "description": {"type": "string", "x-multiline": false},
+                "part": {"$ref": "#/$defs/Doc"},
+                "named": {"$ref": "#/$defs/Doc", "title": "Named part"},
+                "maybe": {"anyOf": [{"$ref": "#/$defs/Doc"}, {"type": "null"}]}
+            }
+        });
+        let n = Node::from_schema(&s);
+        assert_eq!(n.at("/core_hp").unwrap().title, "Core hit points");
+        assert_eq!(n.at("/notes").unwrap().multiline, Some(true));
+        assert_eq!(n.at("/description").unwrap().multiline, Some(false));
+        assert_eq!(n.at("/core_hp").unwrap().multiline, None);
+        assert_eq!(n.at("/part").unwrap().title, "", "the type's name is not the field's label");
+        assert_eq!(n.at("/named").unwrap().title, "Named part");
+        assert_eq!(n.at("/maybe").unwrap().title, "");
     }
 
     #[test]

@@ -159,6 +159,10 @@ Works (headless):
   (issue #10). A field that is not set and is optional is listed only with "Show all fields" (per form, for the session); a field
   with a value here or in the parent, a required one, one with a finding or the focus, or one already shown stays, so a field never
   moves when it is set or reset. A key with the engine's `x-default-from` reads "not set, the engine fills it in (<source>)".
+- Labels and text boxes (issue #15, editor half): a field's own schema `title` is its label and a schema `x-multiline` (PROVISIONAL
+  name) picks a one-line or a multi-line box. The engine's schemas carry neither yet, so labels are still the key made readable
+  (`core_hp` as "Core HP", the key on hover) and multi-line boxes are still chosen by key name (`description`, `text`, `briefing`,
+  `summary`, `notes`, `intro`), both PROVISIONAL until the engine adds them and a new tag is pinned.
 - New ship: extending an existing one (nothing is written until something changes), or from the author's own GLB, which is copied to
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry

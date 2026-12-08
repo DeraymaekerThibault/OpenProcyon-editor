@@ -263,8 +263,8 @@ impl<'a> St<'a> {
 
     fn label(&self, ui: &mut egui::Ui, text: &str, node: &Node, ptr: &str, slot: Slot) {
         let req = self.is_required(ptr);
-        let r = ui.label(self.label_text(text, ptr, slot));
-        label_hover(r, text, shown(text, slot), node, req);
+        let r = ui.label(self.label_text(text, node, ptr, slot));
+        label_hover(r, text, shown(text, node, slot), node, req);
     }
 
     /// Whether `ptr` is a field a new document must set, or holds one.
@@ -279,8 +279,8 @@ impl<'a> St<'a> {
 
     /// The label of a field: its readable name, with [`REQUIRED_MARK`] after a required one (tinted while it is empty, or while a
     /// section holds an empty required field).
-    fn label_text(&self, text: &str, ptr: &str, slot: Slot) -> RichText {
-        let shown = shown(text, slot);
+    fn label_text(&self, text: &str, node: &Node, ptr: &str, slot: Slot) -> RichText {
+        let shown = shown(text, node, slot);
         if !self.is_required(ptr) {
             return RichText::new(shown);
         }
@@ -414,7 +414,7 @@ impl<'a> St<'a> {
 
     /// A collapsible section: the heading, its set/reset or entry buttons, findings, then the contents.
     fn section(&mut self, ui: &mut egui::Ui, label: &str, node: &Node, ptr: &str, slot: Slot) {
-        let mut header = egui::CollapsingHeader::new(self.label_text(label, ptr, slot)).id_salt(ptr).default_open(self.is_required(ptr));
+        let mut header = egui::CollapsingHeader::new(self.label_text(label, node, ptr, slot)).id_salt(ptr).default_open(self.is_required(ptr));
         if self.fresh && self.focus_on_path(ptr) {
             header = header.open(Some(true));
         }
@@ -425,7 +425,7 @@ impl<'a> St<'a> {
             self.notes(ui, ptr);
             self.body(ui, node, ptr);
         });
-        label_hover(r.header_response.clone(), label, shown(label, slot), node, self.is_required(ptr));
+        label_hover(r.header_response.clone(), label, shown(label, node, slot), node, self.is_required(ptr));
         self.mark(ui, r.header_response.rect, ptr);
     }
 
@@ -612,7 +612,7 @@ impl<'a> St<'a> {
             }
             Kind::String => {
                 let mut s = v.as_str().unwrap_or_default().to_string();
-                let edit = if is_long_text(ptr) {
+                let edit = if node.multiline.unwrap_or_else(|| is_long_text(ptr)) {
                     egui::TextEdit::multiline(&mut s).desired_rows(3).desired_width(ui.available_width().max(180.0))
                 } else {
                     egui::TextEdit::singleline(&mut s).desired_width(180.0)
@@ -1149,6 +1149,39 @@ mod tests {
     }
 
     #[test]
+    fn the_schemas_title_is_the_label_and_its_long_text_hint_picks_the_box() {
+        let s = json!({"type": "object", "properties": {
+            "core_hp": {"title": "Core hit points", "type": "number"},
+            "blurb": {"type": "string", "x-multiline": true},
+            "description": {"type": "string", "x-multiline": false},
+            "sight": {"type": "number"}
+        }});
+        let doc = json!({"core_hp": 1, "blurb": "a", "description": "b", "sight": 2});
+        let t = painted(&s, &doc, &FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false });
+        assert!(has(&t, "Core hit points") && !has(&t, "Core HP") && has(&t, "Sight"), "the title, else the key made readable: {t:?}");
+        // the box: a multi-line one is as wide as the form; counted through the rects egui paints
+        let wide = |key: &str, prop: Value| {
+            let s = json!({"type": "object", "properties": {key: prop}});
+            let egui_ctx = egui::Context::default();
+            let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
+            let mut n = 0;
+            for _ in 0..2 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))), ..Default::default() };
+                let mut full = egui_ctx.run_ui(input, |ui| {
+                    show(ui, &s, &json!({key: "x"}), &ctx, egui::Id::new("ml"));
+                });
+                full.textures_delta.clear();
+                n = full.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.rect.width() > 500.0)).count();
+            }
+            n
+        };
+        assert_eq!(wide("t", json!({"type": "string", "x-multiline": true})), 1, "the schema's hint");
+        assert_eq!(wide("t", json!({"type": "string"})), 0, "no hint, a key `t`: one line");
+        assert_eq!(wide("description", json!({"type": "string"})), 1, "no hint: the fallback by key name");
+        assert_eq!(wide("description", json!({"type": "string", "x-multiline": false})), 0, "the schema's false wins over the key name");
+    }
+
+    #[test]
     fn hidden_fields_are_not_drawn() {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let doc = json!({"race": "Navy", "points": 10});
@@ -1158,9 +1191,14 @@ mod tests {
     }
 }
 
-/// The label shown for a key: humanised for a named property; map entries and list items keep their own names.
-fn shown(key: &str, slot: Slot) -> String {
-    if matches!(slot, Slot::Field) { humanise(key) } else { key.to_string() }
+/// The label shown for a key: for a named property the schema's `title` when it has one, else the key made readable ([`humanise`]);
+/// map entries and list items keep their own names.
+fn shown(key: &str, node: &Node, slot: Slot) -> String {
+    match slot {
+        Slot::Field if !node.title.is_empty() => node.title.clone(),
+        Slot::Field => humanise(key),
+        _ => key.to_string(),
+    }
 }
 
 /// Hover text of a label: the raw key (when the shown label differs) and the schema description.
@@ -1238,8 +1276,8 @@ pub fn humanise(key: &str) -> String {
         .join(" ")
 }
 
-/// Whether a string field holds prose and gets a multi-line box, judged by the last segment of its pointer.
-/// PROVISIONAL until the engine schema carries a hint for long text.
+/// Whether a string field holds prose and gets a multi-line box, judged by the last segment of its pointer: the fallback for a
+/// field whose schema has no hint ([`Node::multiline`]). PROVISIONAL until the engine schemas carry the hint (issue #15).
 pub fn is_long_text(ptr: &str) -> bool {
     const LONG: [&str; 6] = ["description", "text", "briefing", "summary", "notes", "intro"];
     ptr.rsplit('/').next().is_some_and(|k| LONG.contains(&k))
