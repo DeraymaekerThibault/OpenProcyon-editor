@@ -153,9 +153,10 @@ pub fn gun_names(table: &Value) -> Vec<String> {
 
 /// The rows of the ship list, sorted by id and filtered by `filter` (case-insensitive part of the id). `listing` is the ids found
 /// in the overlay root (or the import alone), `entry` what the engine says the mod does, `unsaved` the relative paths of documents
-/// with unsaved edits. A ship with only an unsaved document is `New`; an original ship with unsaved edits is `Extends` already (its
-/// document is unsaved only while it differs from the original, so undoing every edit makes it `Retail` again).
-pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], filter: &str) -> Vec<ShipRow> {
+/// with unsaved edits, `original` the ids your game has. A ship with only an unsaved document is `New`; an original ship with unsaved
+/// edits is `Extends` already (its document is unsaved only while it differs from the original, so undoing every edit makes it
+/// `Retail` again). A file that extends another ship under an id your game does not have is a ship only the mod has: `Added`.
+pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], original: &[String], filter: &str) -> Vec<ShipRow> {
     let mut ids: BTreeSet<String> = listing.iter().cloned().collect();
     ids.extend(unsaved.iter().filter_map(|r| ship_id_of(r)).map(str::to_string));
     let filter = filter.trim().to_lowercase();
@@ -167,7 +168,7 @@ pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String
             let status = if has(entry.map(|e| &e.added)) {
                 ShipStatus::Added
             } else if has(entry.map(|e| &e.extends)) {
-                ShipStatus::Extends
+                if original.contains(&id) { ShipStatus::Extends } else { ShipStatus::Added }
             } else if has(entry.map(|e| &e.overrides)) {
                 ShipStatus::Overrides
             } else if listing.contains(&id) {
@@ -556,13 +557,19 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         Some(p) => project_ship_ids(p),
         None => import_ship_ids(&root),
     };
+    let original = match ps.project.as_ref().map(|p| p.import.as_deref()) {
+        Some(Some(i)) => import_ship_ids(i),
+        Some(None) => vec![],
+        None => listing.clone(),
+    };
+    let rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
     // The list on the left and the form on the right, each with its own scroll area at the height left in the window, so the form
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
     let list_width = 260.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            list_column(ui, st, ps, &listing, entry.as_ref(), &unsaved, height);
+            list_column(ui, st, ps, &listing, &rows, height);
         });
         ui.separator();
         let width = ui.available_width();
@@ -570,7 +577,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             detail_column(ui, st, ps, &schema, &root, height);
         });
     });
-    let shown: Vec<String> = ship_rows(&listing, entry.as_ref(), &unsaved, "").into_iter().map(|r| r.id).collect();
+    let shown: Vec<String> = rows.into_iter().map(|r| r.id).collect();
     delete_window(ui.ctx(), st, ps, &shown);
 }
 
@@ -600,11 +607,10 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
 }
 
 /// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
-fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], height: f32) {
+fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], rows: &[ShipRow], height: f32) {
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
     }
-    let rows = ship_rows(listing, entry, unsaved, "");
     let deletable = |id: &str| ps.project.as_ref().is_some_and(|p| can_delete(p, id));
     let list: Vec<crate::entity_list::Row> =
         rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable(&r.id) }).collect();
@@ -903,21 +909,25 @@ mod tests {
 
     #[test]
     fn rows_mark_what_the_mod_does_and_filter_and_sort() {
-        let entry = ModEntry { extends: vec![ship_rel("Ship_A")], overrides: vec![ship_rel("Ship_C")], added: vec![ship_rel("Ship_N")], ..Default::default() };
-        let listing: Vec<String> = ["Ship_N", "Ship_C", "Ship_B", "Ship_A"].iter().map(|s| s.to_string()).collect();
-        let rows = ship_rows(&listing, Some(&entry), &[ship_rel("Ship_B"), ship_rel("Ship_Z"), "mod.json".into()], "");
+        // Ship_A_copy extends Ship_A under an id your game does not have: a ship only the mod has
+        let entry =
+            ModEntry { extends: vec![ship_rel("Ship_A"), ship_rel("Ship_A_copy")], overrides: vec![ship_rel("Ship_C")], added: vec![ship_rel("Ship_N")], ..Default::default() };
+        let listing: Vec<String> = ["Ship_N", "Ship_C", "Ship_B", "Ship_A", "Ship_A_copy"].iter().map(|s| s.to_string()).collect();
+        let original: Vec<String> = ["Ship_A", "Ship_B", "Ship_C"].iter().map(|s| s.to_string()).collect();
+        let rows = ship_rows(&listing, Some(&entry), &[ship_rel("Ship_B"), ship_rel("Ship_Z"), "mod.json".into()], &original, "");
         let got: Vec<(&str, ShipStatus, bool)> = rows.iter().map(|r| (r.id.as_str(), r.status, r.unsaved)).collect();
         assert_eq!(
             got,
             [
                 ("Ship_A", ShipStatus::Extends, false),
+                ("Ship_A_copy", ShipStatus::Added, false),
                 ("Ship_B", ShipStatus::Extends, true),
                 ("Ship_C", ShipStatus::Overrides, false),
                 ("Ship_N", ShipStatus::Added, false),
                 ("Ship_Z", ShipStatus::New, true),
             ]
         );
-        let f = ship_rows(&listing, None, &[], " b");
+        let f = ship_rows(&listing, None, &[], &original, " b");
         assert_eq!(f.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["Ship_B"]);
         assert!(f.iter().all(|r| r.status == ShipStatus::Retail));
     }
@@ -936,7 +946,7 @@ mod tests {
     #[test]
     fn editing_a_retail_ship_saves_an_extends_file_with_only_the_change() {
         let (root, assets, m) = setup("edit");
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         let rel = ship_rel("Ship_A");
         p.open_doc(&rel).unwrap();
         assert!(doc_note(p.doc(&rel).unwrap(), "Ship_A").0.contains("original ship Ship_A"));
@@ -945,7 +955,7 @@ mod tests {
         assert_eq!((report.written.as_slice(), report.errors.len()), ([rel.clone()].as_slice(), 0));
         let text = std::fs::read_to_string(m.join(&rel)).unwrap().replace([' ', '\n'], "");
         assert_eq!(text, r#"{"extends":"Ship_A","points":7}"#);
-        let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &[], "");
+        let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &[], &list_ship_ids(&assets), "");
         assert_eq!(rows[0].status, ShipStatus::Extends);
         assert_eq!(rows[1].status, ShipStatus::Retail);
         let _ = std::fs::remove_dir_all(&root);
@@ -954,14 +964,14 @@ mod tests {
     #[test]
     fn a_new_ship_extends_a_parent_and_is_written_after_a_change() {
         let (root, assets, m) = setup("extend");
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         assert!(new_ship_extending(&mut p, "bad/id", "Ship_A").is_err());
         assert!(new_ship_extending(&mut p, "Ship_A", "Ship_B").is_err(), "exists");
         new_ship_extending(&mut p, "Ship_A2", "Ship_A").unwrap();
         let rel = ship_rel("Ship_A2");
         assert_eq!(doc_note(p.doc(&rel).unwrap(), "Ship_A2").0, "Based on Ship_A: only what differs from it is saved.");
         assert_eq!(p.doc(&rel).unwrap().edited["points"], 10);
-        let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), "");
+        let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), &list_ship_ids(&assets), "");
         assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::New && r.unsaved));
         // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in
         assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &json!("Ship_A")));
@@ -969,6 +979,14 @@ mod tests {
         p.save();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
         assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "geometry": "Ship_A", "physics": {"MaxSpeed": 12}}));
+        // saved, it is in the mod's extends list, yet a ship only the mod has: "added", not "changed"
+        assert_eq!(p.entry().unwrap().extends, std::slice::from_ref(&rel));
+        let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), &list_ship_ids(&assets), "");
+        assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::Added && r.status.label() == "added"), "{rows:?}");
+        // its header still says what it is based on and offers Revert to parent, not Revert to original
+        let doc = p.doc(&rel).unwrap();
+        assert_eq!(doc_note(doc, "Ship_A2").0, "Based on Ship_A: only what differs from it is saved.");
+        assert!(doc.can_revert() && !doc.is_retail_layer());
         let _ = std::fs::remove_dir_all(&root);
     }
 

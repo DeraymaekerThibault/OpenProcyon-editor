@@ -160,7 +160,8 @@ even if you changed it.
 
 To make a ship from an existing one instead, open "New ship...", type the "Id", choose the ship under "Based on" and click
 "Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
-also right-click a ship in the list and click "Duplicate".
+also right-click a ship in the list and click "Duplicate". The new ship is tagged "[added]", before and after you save it (only
+your mod has it); its "Revert to parent" takes your changes back to the ship it is based on.
 
 ### Delete a ship of your mod
 

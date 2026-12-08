@@ -405,6 +405,8 @@ fn a_ship_only_the_mod_has_is_deleted_after_a_confirmation_and_an_original_one_o
     });
     let m = rig.state().0.project.as_ref().unwrap().dir.clone();
     rig.settle();
+    // based on an original ship, but only the mod has it: "added", not "changed"
+    assert!(texts_of(&rig).contains(&"Ship_New  [added]".to_string()), "{:?}", texts_of(&rig));
     rig.click_text("Delete ship...");
     let t = texts_of(&rig);
     for want in ["Delete ship Ship_New?", "ships/Ship_New/notes.txt", "ships/Ship_New/ship.json", openprocyon_editor::delete::NO_UNDO] {

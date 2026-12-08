@@ -301,6 +301,9 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   the focus; they are never changed. Delete removes the folder through the guard (`Project::delete_own_folder`, refused for a folder
   the import has and for a link), drops the document and every undo and redo step of it (undo cannot bring it back), selects the next
   ship, lets the 3D view go of it, says what was removed and checks again. A ship never saved has no file: the same window says so.
+- The Ships list tags a ship that extends another under an id the import does not have (a duplicate, "Based on") "added", not
+  "changed", once saved too: the engine lists its file under `extends`, but only the mod has the ship (`ship_rows` takes the import's
+  ship ids). Its header keeps "Based on ..." and "Revert to parent".
 - The same for a map only the mod has ("Delete map..." beside Refresh under the Maps tab's list and in its right-click menu; never a map the import
   has or one with an original mission's id): the whole `maps/<id>` folder goes, the map's mission with it (they share the folder), and
   the campaign order loses the id in the same action (an undo step of `mod.json`). Deleting a mission while keeping its map is not
