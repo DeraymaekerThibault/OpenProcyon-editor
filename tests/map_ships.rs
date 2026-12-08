@@ -4,8 +4,8 @@
 
 use openprocyon::authoring::{self, Level, schemas};
 use openprocyon_editor::form::model::Node;
-use openprocyon_editor::map::doc::{self, PlayerField};
-use openprocyon_editor::map::players::{add_player, add_team, set_field};
+use openprocyon_editor::map::doc;
+use openprocyon_editor::map::players::add_player;
 use openprocyon_editor::map::project::{merged_view, new_map};
 use openprocyon_editor::map::ships::add_ship;
 use openprocyon_editor::map::skirmish as sk;
@@ -45,14 +45,8 @@ fn a_set_fleet_map_built_in_the_editor_passes_the_mod_check_and_every_playable_p
     new_map(&mut p, "fleet").unwrap();
     sk::set_skirmish(&mut p, "fleet", true).unwrap();
     sk::set_assemble(&mut p, "fleet", false).unwrap();
-    add_team(&mut p, "fleet", "Team A").unwrap();
-    add_team(&mut p, "fleet", "Team B").unwrap();
-    add_player(&mut p, "fleet", Some("Alpha"), Some([-200.0, 0.0])).unwrap();
-    add_player(&mut p, "fleet", Some("Beta"), Some([200.0, 0.0])).unwrap();
-    for i in 0..2 {
-        set_field(&mut p, "fleet", i, PlayerField::Playable, json!(true)).unwrap();
-        set_field(&mut p, "fleet", i, PlayerField::Team, json!(i)).unwrap();
-    }
+    // a new map starts with two playable players on two teams (#57)
+    assert_eq!(doc::players(merged_view(&p, "fleet").unwrap()).iter().filter(|pl| doc::player_playable(pl)).count(), 2);
     // before any ship the lobby checklist says the set fleets are missing
     let map = merged_view(&p, "fleet").unwrap().clone();
     assert!(sk::checklist(&map).iter().any(|c| !c.ok && c.text.contains("placed ships")), "{:?}", sk::checklist(&map));
