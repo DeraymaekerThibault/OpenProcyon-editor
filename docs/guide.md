@@ -127,8 +127,9 @@ This makes a mod that changes one number on an original ship, then plays it.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
 7. Change one number whose effect you can see, for example "Core HP" (the ship's hit points). The field now says "changed", the
-   ship has "⏺" before its name, and the top bar says "⏺ 1 unsaved".
-8. Click "Save". The bottom line says "Saved 1 file.", and the ship's tag becomes "[changed]". The mod is checked again; the
+   ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
+   says "⏺ 1 unsaved".
+8. Click "Save". The bottom line says "Saved 1 file.", and the "⏺" goes. The mod is checked again; the
    counts at the top right should read 0 errors.
 9. Click the "Play-test" tab.
 10. Next to "Map", click "pick" and choose a map. Next to "Ship", click "pick" and choose the ship you changed.

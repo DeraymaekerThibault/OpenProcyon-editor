@@ -153,7 +153,8 @@ pub fn gun_names(table: &Value) -> Vec<String> {
 
 /// The rows of the ship list, sorted by id and filtered by `filter` (case-insensitive part of the id). `listing` is the ids found
 /// in the overlay root (or the import alone), `entry` what the engine says the mod does, `unsaved` the relative paths of documents
-/// with unsaved edits. A ship with only an unsaved document is `New`.
+/// with unsaved edits. A ship with only an unsaved document is `New`; an original ship with unsaved edits is `Extends` already (its
+/// document is unsaved only while it differs from the original, so undoing every edit makes it `Retail` again).
 pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], filter: &str) -> Vec<ShipRow> {
     let mut ids: BTreeSet<String> = listing.iter().cloned().collect();
     ids.extend(unsaved.iter().filter_map(|r| ship_id_of(r)).map(str::to_string));
@@ -170,7 +171,7 @@ pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String
             } else if has(entry.map(|e| &e.overrides)) {
                 ShipStatus::Overrides
             } else if listing.contains(&id) {
-                ShipStatus::Retail
+                if unsaved.contains(&rel) { ShipStatus::Extends } else { ShipStatus::Retail }
             } else {
                 ShipStatus::New
             };
@@ -744,7 +745,7 @@ mod tests {
             got,
             [
                 ("Ship_A", ShipStatus::Extends, false),
-                ("Ship_B", ShipStatus::Retail, true),
+                ("Ship_B", ShipStatus::Extends, true),
                 ("Ship_C", ShipStatus::Overrides, false),
                 ("Ship_N", ShipStatus::Added, false),
                 ("Ship_Z", ShipStatus::New, true),

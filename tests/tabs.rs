@@ -328,6 +328,26 @@ fn a_ship_that_extends_another_inherits_its_fields_and_marks_none() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn an_original_ship_reads_changed_as_soon_as_it_is_edited_and_original_again_after_undo() {
+    use openprocyon_editor::theme::UNSAVED_MARK;
+    let (mut rig, root) = ships_tab("ship_tag", |_| {});
+    rig.settle();
+    assert!(texts_of(&rig).contains(&"Ship_Retail  [original]".to_string()), "{:?}", texts_of(&rig));
+    let rel = "ships/Ship_Retail/ship.json";
+    {
+        let p = rig.state_mut().0.project.as_mut().unwrap();
+        p.open_doc(rel).unwrap();
+        p.do_edits(rel, "Edit points", vec![openprocyon_editor::edit::Edit::set("/points", json!(11))]).unwrap();
+    }
+    rig.settle();
+    assert!(texts_of(&rig).contains(&format!("{UNSAVED_MARK} Ship_Retail  [changed]")), "changed before any save: {:?}", texts_of(&rig));
+    rig.state_mut().0.project.as_mut().unwrap().undo();
+    rig.settle();
+    assert!(texts_of(&rig).contains(&"Ship_Retail  [original]".to_string()), "original again once every edit is undone: {:?}", texts_of(&rig));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn y_of_any<S>(rig: &Rig<S>, text: &str) -> f32 {
     rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.min.y
 }
