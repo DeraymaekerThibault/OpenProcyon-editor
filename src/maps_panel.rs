@@ -425,12 +425,6 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     let out = plan_canvas(ui, &mut st.view, &scene.markers, &mut st.sel);
     let rect = out.response.rect;
     st.rect = rect;
-    if let (Some(h), Some(m)) = (out.hovered, scene.markers.iter().find(|m| Some(m.index) == out.hovered)) {
-        let _ = h;
-        if !m.label.is_empty() {
-            out.response.clone().on_hover_text(&m.label);
-        }
-    }
 
     // The turn handle: above the selection's centre; a drag turns the selection, one step on release.
     let mut turn = None;

@@ -90,7 +90,8 @@ side column, so it never pushes the plan down. Under the toolbar one mode line s
 something to select it; ...", "Click the plan to place Test_Rock. Shift places more than one; Esc stops.", the selection and what a
 drag does), then the last message; an error comes first, in red. A "Legend" button at the plan's top right corner (closed at first,
 remembered for the session) lists every symbol the plan draws, each drawn by the plan's own painter (`src/map/legend.rs`; a test
-fails when a kind of marker is drawn without an entry).
+fails when a kind of marker is drawn without an entry). Labels on the plan never cover each other: one that would moves a line
+down or up, and when no place is free it is left out (hovering its marker shows it); the selection's labels are placed first.
 Not here: nebula polygons and teams (T8, T7), starts are moved and turned but not added, deleted or copied (T7), no z handle (T9),
 duplicates of several entries are one undo step each. `src/map_view.rs` is down to `short`. `--map <id>` shows a map at start
 (`tools/shot.sh ... --tab map --map test_map`; CI takes that picture of the synthetic map).

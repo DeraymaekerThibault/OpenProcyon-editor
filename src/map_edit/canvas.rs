@@ -198,6 +198,10 @@ pub fn plan_canvas(ui: &mut egui::Ui, view: &mut PlanView, markers: &[MarkerIn],
     }
 
     paint(ui, rect, view, markers, sel, out.moving.unwrap_or([0.0, 0.0]));
+    // the hovered marker's label, also when the plan had no room to draw it ([`place_labels`])
+    if let Some(m) = out.hovered.and_then(|h| markers.iter().find(|m| m.index == h)).filter(|m| !m.label.is_empty()) {
+        out.response = out.response.clone().on_hover_text(&m.label);
+    }
     out
 }
 
@@ -226,6 +230,8 @@ fn paint(ui: &egui::Ui, rect: Rect, view: &PlanView, markers: &[MarkerIn], sel: 
     }
     let h = view.world_half;
     paint_world_edge(&p, Rect::from_two_pos(view.to_screen(rect, [-h, -h]), view.to_screen(rect, [h, h])));
+    // labels after every marker, placed so that none covers another (selected ones first: they keep their place)
+    let mut labels = vec![];
     for m in markers {
         let moved = sel.contains(m.index);
         let w = if moved { [m.pos[0] + delta[0], m.pos[1] + delta[1]] } else { m.pos };
@@ -238,9 +244,39 @@ fn paint(ui: &egui::Ui, rect: Rect, view: &PlanView, markers: &[MarkerIn], sel: 
             paint_selected(&p, c);
         }
         if !m.label.is_empty() && view.scale > 0.1 {
-            p.text(c + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, &m.label, egui::FontId::monospace(10.0), Color32::GRAY);
+            let galley = p.layout_no_wrap(m.label.clone(), egui::FontId::monospace(10.0), Color32::GRAY);
+            labels.push((c + vec2(10.0, 0.0), galley, moved));
         }
     }
+    let places = place_labels(&labels.iter().map(|(at, g, first)| (*at, g.size(), *first)).collect::<Vec<_>>());
+    for ((_, galley, _), at) in labels.into_iter().zip(places) {
+        if let Some(at) = at {
+            p.galley(at, galley, Color32::GRAY);
+        }
+    }
+}
+
+/// Where each label goes (its top left corner), so that no two overlap: a label starts left-centred on its anchor (just right of
+/// its marker); when that covers a label already placed it moves a line down, then up, then two lines down or up; when all five
+/// are taken it is not drawn (`None`; hovering its marker still shows it). `first` labels (the selection's) are placed before
+/// the rest; otherwise the order is the markers' order, so the same plan always gets the same labels.
+pub fn place_labels(labels: &[(Pos2, egui::Vec2, bool)]) -> Vec<Option<Pos2>> {
+    let mut out = vec![None; labels.len()];
+    let mut taken: Vec<Rect> = vec![];
+    let order = (0..labels.len()).filter(|&i| labels[i].2).chain((0..labels.len()).filter(|&i| !labels[i].2));
+    for i in order {
+        let (anchor, size, _) = labels[i];
+        let line = size.y + 1.0;
+        for dy in [0.0, line, -line, 2.0 * line, -2.0 * line] {
+            let r = Rect::from_min_size(anchor + vec2(0.0, dy - size.y / 2.0), size);
+            if taken.iter().all(|t| !t.intersects(r)) {
+                taken.push(r);
+                out[i] = Some(r.min);
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// The square of the world's edge (`world` on screen). The legend draws a small one with it.
@@ -374,6 +410,33 @@ mod tests {
 
     fn button(p: Pos2, b: PointerButton, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
         egui::Event::PointerButton { pos: p, button: b, pressed, modifiers }
+    }
+
+    #[test]
+    fn labels_at_the_same_place_do_not_overlap_and_the_selected_one_keeps_its_place() {
+        let size = vec2(80.0, 12.0);
+        let at = pos2(100.0, 100.0);
+        let rects = |places: &[Option<Pos2>]| places.iter().map(|p| p.map(|p| Rect::from_min_size(p, size))).collect::<Vec<_>>();
+        // two labels at one spot: the second moves a line down, clear of the first
+        let two = rects(&place_labels(&[(at, size, false), (at, size, false)]));
+        let (a, b) = (two[0].unwrap(), two[1].unwrap());
+        assert!(!a.intersects(b), "{a:?} {b:?}");
+        assert_eq!(a.min, at - vec2(0.0, 6.0), "the first stays where it would be alone");
+        assert!(b.min.y > a.max.y && b.min.x == a.min.x, "the second goes under it");
+        // the selected one is placed first, at its own spot
+        let sel = place_labels(&[(at, size, false), (at, size, true)]);
+        assert_eq!(sel[1], Some(at - vec2(0.0, 6.0)));
+        // nearly the same spot (the two mines of the synthetic map), and many at one spot: none overlaps, extras are left out
+        let near = rects(&place_labels(&[(at, size, false), (at + vec2(-10.0, 9.0), size, false)]));
+        assert!(!near[0].unwrap().intersects(near[1].unwrap()));
+        let many: Vec<Rect> = rects(&place_labels(&[(at, size, false); 8])).into_iter().flatten().collect();
+        assert_eq!(many.len(), 5);
+        for (i, r) in many.iter().enumerate() {
+            assert!(many[..i].iter().all(|q| !q.intersects(*r)));
+        }
+        // apart, nothing moves
+        let apart = place_labels(&[(at, size, false), (at + vec2(0.0, 50.0), size, false)]);
+        assert_eq!(apart[1], Some(at + vec2(0.0, 44.0)));
     }
 
     #[test]
