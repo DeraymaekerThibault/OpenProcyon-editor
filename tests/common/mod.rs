@@ -121,7 +121,12 @@ impl<'a, S> Rig<'a, S> {
     pub fn texts(&self) -> Vec<Drawn> {
         fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Drawn>) {
             match shape {
-                egui::epaint::Shape::Text(t) => out.push(Drawn { text: t.galley.text().to_string(), rect: Rect::from_min_size(t.pos, t.galley.size()) }),
+                egui::epaint::Shape::Text(t) => {
+                    // the colour of its first section; a section without its own takes the shape's
+                    let first = t.galley.job.sections.first().map(|s| s.format.color).filter(|c| *c != egui::Color32::PLACEHOLDER);
+                    let color = t.override_text_color.or(first).unwrap_or(t.fallback_color);
+                    out.push(Drawn { text: t.galley.text().to_string(), rect: Rect::from_min_size(t.pos, t.galley.size()), color })
+                }
                 egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
                 _ => {}
             }
@@ -137,4 +142,6 @@ impl<'a, S> Rig<'a, S> {
 pub struct Drawn {
     pub text: String,
     pub rect: Rect,
+    /// The colour it is drawn in (of its first section).
+    pub color: egui::Color32,
 }

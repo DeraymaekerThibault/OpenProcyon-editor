@@ -929,6 +929,8 @@ fn script_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: 
         let text = format!("{count} rule{}, {errors} errors, {warnings} warnings (the engine's check of a skirmish script)", if count == 1 { "" } else { "s" });
         if errors > 0 {
             ui.colored_label(RED, text)
+        } else if warnings > 0 {
+            ui.colored_label(crate::theme::WARNING, text)
         } else {
             ui.label(text)
         };

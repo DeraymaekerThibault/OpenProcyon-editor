@@ -108,7 +108,7 @@ a field of each kind accepts, so a `group` field offers players and placed ships
 `known_names` with a PROVISIONAL note in `schema_form.rs:74-80`, which T3 replaces).
 New, the roadmap's "low-code mission editor" section made concrete:
 - **List:** every rule with its name, Run Once and Is Active toggles (JSON booleans, defaults `true` and `true`, `schema.rs:832-850`),
-  a count of conditions and actions, a red mark when it has findings; filter by text, by "has problems", by "uses <name>"; drag to
+  a count of conditions and actions, a mark when it has findings (red with an error among them, yellow for warnings only); filter by text, by "has problems", by "uses <name>"; drag to
   reorder (order matters: rules run in list order each step); duplicate; delete; "new rule" at the selection.
 - **Rule body:** Conditions then Actions, each item a collapsible row with its Type, retail or engine badge (`origin`),
   `campaign_only` badge, and its fields; items reorder by drag (order of actions is the sequence; `OP Wait` splits it).
