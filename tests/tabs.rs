@@ -502,11 +502,11 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
     assert!(!import.text.contains(&dir.display().to_string()) && !import.text.contains("PROCYON_ASSETS"), "{}", import.text);
     assert!(import.detail.contains(&dir.display().to_string()) && import.detail.contains("PROCYON_ASSETS"), "{}", import.detail);
     assert_eq!(import.link, Some(("Download OpenProcyon", project_panel::GAME_DOWNLOAD_HELP)));
-    // PROCYON_ASSETS set to a folder that does not exist: said to be ignored, not suggested
+    // PROCYON_ASSETS set to a folder that does not exist: the game still uses it, so it is an error even with a ready import elsewhere
     let typo = std::env::temp_dir().join("ope-start-no-such-folder");
-    let ignored = project_panel::import_check(Some(&dir), &Imported::Missing, Some(&typo));
-    assert!(ignored.detail.contains(&format!("PROCYON_ASSETS is set to {}, which does not exist, so it is ignored.", typo.display())), "{}", ignored.detail);
-    assert!(!ignored.detail.contains("Set PROCYON_ASSETS"), "{}", ignored.detail);
+    let bad = project_panel::import_check(Some(&dir), &Imported::Ready, Some(&typo));
+    assert!(!bad.ok && bad.text.contains("play-tests will fail"), "{}", bad.text);
+    assert!(bad.detail.contains(&typo.display().to_string()) && !bad.detail.contains("Set PROCYON_ASSETS"), "{}", bad.detail);
 
     let missing: Result<String, String> = Err(launch::GAME_NOT_FOUND.into());
     let game = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, false, None, None);
@@ -515,6 +515,8 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
     assert!(game.detail.contains("PROCYON_GAME_BIN"), "{}", game.detail);
     let picking = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, true, None, None);
     assert_eq!(picking.action, None, "no second pick while one is checked");
+    let env = playtest_panel::game_check(&Ok("0.0.1".into()), Path::new("openprocyon"), Source::Env, false, None, None);
+    assert!(env.action.is_none() && env.text.contains("PROCYON_GAME_BIN"), "the variable wins, so no Locate: {}", env.text);
 
     let start: Start = (project_panel::State::default(), vec![import, game], None);
     let mut rig = Rig::new((1400.0, 900.0), start, |ui, s: &mut Start| {
