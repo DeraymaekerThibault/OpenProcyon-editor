@@ -114,16 +114,18 @@ pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx,
     });
     let required = if ctx.base.is_none() && !ctx.read_only { model::required_new(schema) } else { vec![] };
     let (all_key, seen_key) = (id.with("show all fields"), id.with("seen fields"));
-    let mut show_all: bool = ui.data(|d| d.get_temp(all_key)).unwrap_or(false);
-    let seen = ui.data(|d| d.get_temp(seen_key)).unwrap_or_default();
     let groups = super::groups::order(schema);
+    // only forms with sections or required marks (ship, gun, bullet) hide the optional fields that are not set; others show them all
+    let hides = !groups.is_empty() || !model::required_new(schema).is_empty();
+    let mut show_all: bool = !hides || ui.data(|d| d.get_temp(all_key)).unwrap_or(false);
+    let seen = ui.data(|d| d.get_temp(seen_key)).unwrap_or_default();
     let mut st = St { ctx, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id, required, show_all, seen, groups };
     // An explicit id (not `push_id`): egui derives the ids of the widgets inside from the parent's widget count, so a button that appears
     // above the form (the first edit makes "Revert file" show up) would give every box a new id and the box being typed in would
     // lose focus and its text state.
     ui.scope_builder(egui::UiBuilder::new().id(id), |ui| {
         if root.is_compound() {
-            if matches!(root.kind, Kind::Object { .. }) {
+            if hides && matches!(root.kind, Kind::Object { .. }) {
                 // kept per form for the session (egui's memory); a change starts a new list of the rows that stay
                 let r = ui.checkbox(&mut show_all, SHOW_ALL).on_hover_text(SHOW_ALL_HOVER);
                 if r.changed() {
@@ -1100,6 +1102,15 @@ mod tests {
                 texts
             })
             .collect()
+    }
+
+    #[test]
+    fn a_form_without_sections_or_required_marks_shows_every_field_and_no_show_all() {
+        // mod.json's form: nothing is hidden, so there is nothing for the switch to show
+        let plain = json!({"type": "object", "properties": {"id": {"type": "string"}, "description": {"type": "string"}}});
+        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
+        let t = &frames(&plain, &[json!({"id": "m"})], &ctx, false)[0];
+        assert!(t.iter().any(|x| x == "Description") && !t.iter().any(|x| x == SHOW_ALL), "{t:?}");
     }
 
     #[test]
