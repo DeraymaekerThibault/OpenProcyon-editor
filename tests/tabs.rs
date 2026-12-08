@@ -367,12 +367,17 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
     use project_panel::SetupAction;
 
     let dir = std::env::temp_dir().join("ope-start-nothing-here");
-    let import = project_panel::import_check(Some(&dir), &Imported::Missing);
+    let import = project_panel::import_check(Some(&dir), &Imported::Missing, None);
     assert!(import.text.contains(&format!("Install OpenProcyon {ENGINE_VERSION} and start it once")), "{}", import.text);
     // the headline says what to do; the path and the variable are the detail
     assert!(!import.text.contains(&dir.display().to_string()) && !import.text.contains("PROCYON_ASSETS"), "{}", import.text);
     assert!(import.detail.contains(&dir.display().to_string()) && import.detail.contains("PROCYON_ASSETS"), "{}", import.detail);
     assert_eq!(import.link, Some(("Download OpenProcyon", project_panel::GAME_DOWNLOAD_HELP)));
+    // PROCYON_ASSETS set to a folder that does not exist: said to be ignored, not suggested
+    let typo = std::env::temp_dir().join("ope-start-no-such-folder");
+    let ignored = project_panel::import_check(Some(&dir), &Imported::Missing, Some(&typo));
+    assert!(ignored.detail.contains(&format!("PROCYON_ASSETS is set to {}, which does not exist, so it is ignored.", typo.display())), "{}", ignored.detail);
+    assert!(!ignored.detail.contains("Set PROCYON_ASSETS"), "{}", ignored.detail);
 
     let missing: Result<String, String> = Err(launch::GAME_NOT_FOUND.into());
     let game = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, false, None, None);
@@ -400,7 +405,7 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
 
     // all ready: no button, and the detail only in the hover text
     let ok_game = playtest_panel::game_check(&Ok(ENGINE_VERSION.into()), Path::new("openprocyon"), Source::Path, false, None, None);
-    rig.state_mut().1 = vec![project_panel::import_check(Some(&dir), &Imported::Ready), ok_game];
+    rig.state_mut().1 = vec![project_panel::import_check(Some(&dir), &Imported::Ready, None), ok_game];
     rig.settle();
     let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
     for gone in ["Locate the game...", "Check again", "Download OpenProcyon"] {

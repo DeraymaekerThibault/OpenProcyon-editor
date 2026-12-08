@@ -823,16 +823,27 @@ pub struct SetupCheck {
 }
 
 /// The setup line of the imported assets in `dir` (`None`: the system has no per-user folder), whose state is `status`. The
-/// editor never imports or writes to the import: the engine's first run does the import.
-pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported) -> SetupCheck {
+/// editor never imports or writes to the import: the engine's first run does the import. `env_ignored`: a `PROCYON_ASSETS` that
+/// names no folder, which the lookup passed over (the detail says so instead of suggesting to set it).
+pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported, env_ignored: Option<&Path>) -> SetupCheck {
     use openprocyon::authoring::ENGINE_VERSION;
     use openprocyon::setup::Imported;
     let dir = dir.map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
     let link = Some(("Download OpenProcyon", GAME_DOWNLOAD_HELP));
-    let elsewhere = "Imported somewhere else? Set PROCYON_ASSETS to that folder.";
+    let elsewhere = match env_ignored {
+        Some(v) => format!("PROCYON_ASSETS is set to {}, which does not exist, so it is ignored. Fix or remove it in .env or your environment.", v.display()),
+        None => "Imported somewhere else? Set PROCYON_ASSETS to that folder.".into(),
+    };
     match status {
         Imported::Ready => {
-            SetupCheck { ok: true, text: "Your game is imported.".into(), detail: format!("Imported assets: {dir}. The editor only reads them."), link: None, action: None }
+            let ignored = if env_ignored.is_some() { format!(" {elsewhere}") } else { String::new() };
+            SetupCheck {
+                ok: true,
+                text: "Your game is imported.".into(),
+                detail: format!("Imported assets: {dir}. The editor only reads them.{ignored}"),
+                link: None,
+                action: None,
+            }
         }
         Imported::Outdated { version, .. } => SetupCheck {
             ok: false,
