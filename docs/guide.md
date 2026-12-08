@@ -304,6 +304,15 @@ selected thing's height; "Duplicate", "Delete" and the turn buttons work as on t
 switch back to "2D plan": in the 3D view the "Add" group is greyed out. The one thing the 3D view adds is "Scenery points": with one scenery object of your own mod selected, it places dock points and crew places on its
 model, and "Generate collision" makes collision for it.
 
+### Delete a map of your mod
+
+A map only your mod has (tagged "[added]") can be deleted: select it and click "Delete map..." next to "Refresh" under the list, or right-click it
+in the list and click "Delete map...". A map and its mission share one folder, so this deletes the mission of that id too. The
+window lists every file of `maps/<id>` in your mod (map, mission, words, pictures, sounds) and says that deleted files cannot be
+brought back with Undo. If the campaign order lists the mission, the id is taken out of the list in the same step (save to keep
+that). Maps of your mod based on it are listed, not changed. "Delete" removes the folder and shows the next map; "Cancel" keeps
+everything. Your game's maps have no "Delete map...".
+
 ## 7. A mission
 
 The "Missions" tab has the list of missions at the top, then five pages: "Rules and plan", "Ships and players", "Tasks and the
@@ -450,8 +459,8 @@ The line at the bottom of the window shows the last message, cut short when long
 
 Some things the editor cannot do yet:
 
-- It has no button to delete a whole map or mission of your mod. Close the editor and remove its folder from your mod folder
-  by hand. (Ships: see "Delete a ship of your mod".)
+- It cannot delete a mission of your mod while keeping its map: "Delete map..." on the Maps tab deletes the folder with both
+  (see "Delete a map of your mod"). To keep the map, close the editor and remove the mission's files from `maps/<id>` by hand.
 - Boarding points cannot be placed; they come from the model.
 - The Maps tab cannot place ships on a map; missions place ships on "Ships and players".
 - A sound for a speech line is copied in by typing its path; there is no file picker for it.

@@ -301,6 +301,10 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   the focus; they are never changed. Delete removes the folder through the guard (`Project::delete_own_folder`, refused for a folder
   the import has and for a link), drops the document and every undo and redo step of it (undo cannot bring it back), selects the next
   ship, lets the 3D view go of it, says what was removed and checks again. A ship never saved has no file: the same window says so.
+- The same for a map only the mod has ("Delete map..." beside Refresh under the Maps tab's list and in its right-click menu; never a map the import
+  has or one with an original mission's id): the whole `maps/<id>` folder goes, the map's mission with it (they share the folder), and
+  the campaign order loses the id in the same action (an undo step of `mod.json`). Deleting a mission while keeping its map is not
+  offered (open question: which files are the mission's and which the map's).
 
 Also: the weapons tab keeps its buttons in place (the file's "Revert all guns to original" above the list, the entry's next to the entry form,
 both drawn disabled instead of disappearing); the 3D header counts shown layers ("10 layers (+2 damage variants)").

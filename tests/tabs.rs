@@ -426,6 +426,37 @@ fn a_ship_only_the_mod_has_is_deleted_after_a_confirmation_and_an_original_one_o
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A map only the mod has is deleted from the Maps tab after the same confirmation: Cancel keeps it, Delete removes its folder (its
+/// mission too) and shows the next map; an original map offers no Delete.
+#[test]
+fn a_map_only_the_mod_has_is_deleted_after_a_confirmation_and_an_original_one_offers_no_delete() {
+    let (root, assets, m) = world("delete_map");
+    put(&m, "maps/mine/map.json", &json!({"name": "Mine", "world_half": 500.0}));
+    put(&m, "maps/mine/mission.json", &json!({"players": ["P"], "ships": [], "rules": []}));
+    let mut rig = Rig::new((1100.0, 900.0), Tab { ps: open(&m, &assets), maps: maps_panel::State::default() }, |ui, t| maps_panel::tab(ui, &mut t.maps, &mut t.ps));
+    show_map(&mut rig, "mine");
+    rig.click_text("Delete map...");
+    let t = texts_of(&rig);
+    for want in ["Delete map mine?", "maps/mine/map.json", "maps/mine/mission.json"] {
+        assert!(t.contains(&want.to_string()), "{want} in {t:?}");
+    }
+    // the window's own Cancel and Delete are drawn last (over the tab, which has a Delete of its own)
+    let last = |rig: &Rig<Tab>, text: &str| rig.texts().into_iter().rfind(|d| d.text == text).unwrap_or_else(|| panic!("no {text:?}")).rect.center();
+    let at = last(&rig, "Cancel");
+    rig.click_at(at);
+    assert!(m.join("maps/mine/map.json").is_file() && rig.state().maps.confirm.is_none(), "Cancel removes nothing");
+    rig.click_text("Delete map...");
+    let at = last(&rig, "Delete");
+    rig.click_at(at);
+    rig.settle();
+    assert!(!m.join("maps/mine").exists(), "the folder is gone, mission and all");
+    assert_eq!(rig.state().maps.map.as_deref(), Some("red"), "the next map is shown");
+    assert!(texts_of(&rig).iter().any(|t| t.contains("Deleted map mine: removed maps/mine from the mod (2 files).")), "{:?}", texts_of(&rig));
+    assert!(!texts_of(&rig).contains(&"Delete map...".to_string()), "an original map has no Delete");
+    assert!(assets.join("maps/red/map.json").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn y_of_any<S>(rig: &Rig<S>, text: &str) -> f32 {
     rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.min.y
 }

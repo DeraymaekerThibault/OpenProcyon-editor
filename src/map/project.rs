@@ -245,3 +245,70 @@ pub fn delete_entry(project: &mut Project, id: &str, which: Array, index: usize)
     project.do_step(&rel, &label, vec![Edit::remove(pointer(&[which.key(), &index.to_string()]))])?;
     Ok(entry)
 }
+
+// ---------------------------------------------------------------- deleting a map of the mod
+
+/// Whether the map `id` can be deleted: a map only the mod has (its folder, or a new map not saved yet), never one your game has or
+/// whose id is an original mission's.
+pub fn can_delete_map(project: &Project, id: &str) -> bool {
+    let Ok(rel) = map_rel(id) else { return false };
+    let original = project.import.as_ref().is_some_and(|i| i.join("maps").join(id).exists()) || crate::mission::project::is_retail_id(id);
+    !original && (project.dir.join("maps").join(id).is_dir() || project.doc(&rel).is_some_and(|d| !d.edited.is_null()))
+}
+
+/// What else in the mod uses the map `id`: the mod's other maps and missions whose file is based on it (`extends`). PROVISIONAL:
+/// only those files are looked in.
+pub fn map_dependants(project: &Project, id: &str) -> Vec<String> {
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir(project.dir.join("maps")) else { return out };
+    let mut others: Vec<String> = rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|o| o != id).collect();
+    others.sort();
+    for o in others {
+        for file in [doc::MAP_FILE, doc::MISSION_FILE, doc::SCRIPT_FILE, doc::MEDIA_FILE] {
+            let rel = format!("maps/{o}/{file}");
+            let own = match project.doc(&rel) {
+                Some(d) => d.parent.clone(),
+                None => {
+                    std::fs::read(project.dir.join(&rel)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.get("extends")?.as_str().map(str::to_string))
+                }
+            };
+            if own.as_deref() == Some(id) {
+                out.push(format!("{rel} is based on it"));
+            }
+        }
+    }
+    out
+}
+
+/// The confirmation window's content for deleting the map `id`: every file of `maps/<id>` (the map, its mission or script, words,
+/// pictures and sounds), the mission that goes with it, the campaign order, and what uses it.
+pub fn map_delete_confirm(project: &Project, id: &str) -> crate::delete::Confirm {
+    let folder = format!("maps/{id}");
+    let files = project.files_under(&folder);
+    let mut notes = vec![];
+    let has = |f: &str| files.iter().any(|x| *x == format!("{folder}/{f}")) || project.doc(&format!("{folder}/{f}")).is_some_and(|d| !d.edited.is_null());
+    if has(doc::MISSION_FILE) {
+        notes.push(format!("The map's mission ({}) is in the same folder: it is deleted with the map.", doc::MISSION_FILE));
+    }
+    if !files.is_empty() && project.docs.iter().any(|d| d.dirty && d.rel.starts_with(&format!("{folder}/"))) {
+        notes.push("Its unsaved changes are dropped too.".to_string());
+    }
+    if crate::mission::campaign::order(project).iter().any(|m| m == id) {
+        notes.push(format!("The campaign order lists {id}: it is taken out of the list (an unsaved change of the mod's details; save to keep it)."));
+    }
+    crate::delete::Confirm { title: format!("Delete map {id}?"), folder, files, notes, dependants: map_dependants(project, id) }
+}
+
+/// Deletes the map `id` of the mod: its whole folder `maps/<id>` and every open document in it ([`Project::delete_own_folder`]), then
+/// takes the id out of the campaign order when it is listed there (an undo step of `mod.json`, saved with the next save). Refused for
+/// a map your game has. Returns the files removed (none for a map never saved).
+pub fn delete_map(project: &mut Project, id: &str) -> Result<Vec<String>, String> {
+    if !can_delete_map(project, id) {
+        return Err(format!("{id}: not a map only the mod has (one of your game's maps is changed, not deleted: revert its files instead)"));
+    }
+    let files = project.delete_own_folder(&format!("maps/{id}"))?;
+    if let Some(at) = crate::mission::campaign::order(project).iter().position(|m| m == id) {
+        crate::mission::campaign::remove_at(project, at)?;
+    }
+    Ok(files)
+}

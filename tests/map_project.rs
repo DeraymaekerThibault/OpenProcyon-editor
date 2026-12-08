@@ -4,7 +4,9 @@
 
 use openprocyon::authoring::read_merged;
 use openprocyon_editor::map::doc::{self, Array};
-use openprocyon_editor::map::project::{Change, add_entry, change_entries, delete_entry, list_maps, map_rel, merged_view, move_entry, new_map, open_map};
+use openprocyon_editor::map::project::{
+    Change, add_entry, can_delete_map, change_entries, delete_entry, delete_map, list_maps, map_delete_confirm, map_rel, merged_view, move_entry, new_map, open_map,
+};
 use openprocyon_editor::project::{Project, keyed};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -348,4 +350,49 @@ fn a_group_move_and_turn_is_one_undo_step_and_saves_as_keyed_entries() {
     p.undo();
     assert!(p.undo_label().is_none(), "one step took all of it back");
     assert_eq!(doc::pos(&doc::objects(merged_view(&p, "red").unwrap())[0]), Some([0.0, 0.0, 0.0]));
+}
+
+/// A map only the mod has is deleted with its whole folder (its mission too), the campaign order loses its id in the same step, and
+/// what is based on it is named and left alone; one of your game's maps (changed by the mod or not) is never deleted.
+#[test]
+fn a_map_only_the_mod_has_is_deleted_with_its_folder_and_an_original_one_never() {
+    use openprocyon_editor::edit::Edit;
+    let (root, assets, m) = setup("delete");
+    let before = files_under(&assets);
+    put(&m, "mod.json", &json!({"id": "t", "name": "T", "format": 1, "missions": ["mine"]}));
+    put(&m, "maps/mine/map.json", &json!({"name": "Mine", "objects": []}));
+    put(&m, "maps/mine/mission.json", &json!({"players": ["P"], "ships": [], "rules": []}));
+    put(&m, "maps/mine/media.json", &json!({"speech": {}, "messages": {}, "ship_names": {}}));
+    put(&m, "maps/mine/sounds/line.json", &json!({}));
+    put(&m, "maps/other/map.json", &json!({"extends": "mine", "name": "Other"}));
+    put(&m, "maps/red/map.json", &json!({"extends": "red", "name": "Red again"}));
+    put(&m, "maps/mission01/map.json", &json!({"name": "an original mission's id"}));
+    let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+    assert!(!can_delete_map(&p, "red") && !can_delete_map(&p, "blue") && !can_delete_map(&p, "mission01") && !can_delete_map(&p, "nope"));
+    assert!(delete_map(&mut p, "red").is_err() && m.join("maps/red/map.json").is_file(), "the mod's change to an original map stays");
+    assert!(can_delete_map(&p, "mine"));
+    let c = map_delete_confirm(&p, "mine");
+    assert_eq!(c.title, "Delete map mine?");
+    assert_eq!(c.files, ["maps/mine/map.json", "maps/mine/media.json", "maps/mine/mission.json", "maps/mine/sounds/line.json"]);
+    assert!(c.notes.iter().any(|n| n.contains("mission")) && c.notes.iter().any(|n| n.starts_with("The campaign order lists mine")), "{:?}", c.notes);
+    assert_eq!(c.dependants, ["maps/other/map.json is based on it"]);
+    open_map(&mut p, "mine").unwrap();
+    p.do_edits("maps/mine/map.json", "Rename", vec![Edit::set("/name", json!("Mine 2"))]).unwrap();
+    let files = delete_map(&mut p, "mine").unwrap();
+    assert_eq!(files, c.files);
+    assert!(!m.join("maps/mine").exists() && p.doc("maps/mine/map.json").is_none());
+    assert!(m.join("maps/other/map.json").is_file(), "what is based on it is not deleted");
+    assert!(openprocyon_editor::mission::campaign::order(&p).is_empty(), "the campaign order keeps no dangling id");
+    assert!(!list_maps(&p).iter().any(|e| e.id == "mine"));
+    // undo takes back the campaign step only; the map's edit went with it
+    assert_eq!(p.undo_label(), Some("Remove mission mine from the campaign"));
+    while p.undo().is_some() {}
+    assert!(p.doc("maps/mine/map.json").is_none() && !m.join("maps/mine").exists());
+    // a new map never saved has no folder: its document is dropped
+    new_map(&mut p, "fresh").unwrap();
+    assert!(can_delete_map(&p, "fresh") && map_delete_confirm(&p, "fresh").files.is_empty());
+    assert!(delete_map(&mut p, "fresh").unwrap().is_empty() && p.doc("maps/fresh/map.json").is_none());
+    assert_eq!(files_under(&assets), before, "the import is untouched");
+    drop(p);
+    let _ = std::fs::remove_dir_all(&root);
 }
