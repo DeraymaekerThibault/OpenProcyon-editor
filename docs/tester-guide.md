@@ -43,7 +43,9 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    similar). A field a new ship must set is marked `*` and comes first, under "Required" (the "Physics *" section holds some of them and
    opens by itself); while one is empty its label is yellow and it reads "required, not set" (or "required: empty" for an empty
    race). Click "Check" at the right of the mod bar: the problems drawer at the bottom lists what the check asks for, and each
-   message also shows under its field; click a problem to jump to its field. Set values and read the errors again until the ship has none.
+   message also shows under its field; click a problem to jump to its field. A misspelt field name the check knows the right name
+   for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. Set
+   values and read the errors again until the ship has none.
 5. Save with "Save (Ctrl+S)". A save runs the check again.
 
 Place the points in 3D:

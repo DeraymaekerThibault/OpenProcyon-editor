@@ -583,3 +583,62 @@ fn the_ship_view_controls_stay_inside_a_low_panel_and_the_point_list_scrolls() {
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "gun: G19"), "the wheel over the list brings its last row in: {t:?}");
 }
+
+// ---- a misspelt key is fixed from the problems list, as one undoable step (roadmap B3) ----
+
+/// Frames until the check under way has finished and its findings are in.
+fn wait_check<S>(rig: &mut Rig<S>, ps: impl Fn(&S) -> &project_panel::State) {
+    for _ in 0..400 {
+        rig.frame();
+        if !ps(rig.state()).checking() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    rig.settle();
+}
+
+#[test]
+fn a_misspelt_key_has_a_fix_button_that_renames_it_and_one_undo_takes_it_back() {
+    let (root, assets, m) = world("fix");
+    put(&assets, "data/weapons/guns.json", &json!({"Gun_A": {"MuzzleSpeed": 10}}));
+    // a misspelt key (the engine names the nearest key) and a misspelt gun name (the engine names the nearest gun: a value, not a key)
+    put(&m, "ships/Ship_Typo/ship.json", &json!({"extends": "Ship_Retail", "sigth": 5, "guns": {"M": {"gun": "Gun_Ax", "pos": [0, 0, 0], "rot": [0, 0, 0]}}}));
+    let mut rig = Rig::new((900.0, 400.0), (open(&m, &assets), Focus::default()), |ui, (ps, focus)| {
+        ps.tick(0.0);
+        project_panel::problems_panel(ui, ps, focus);
+    });
+    wait_check(&mut rig, |s| &s.0);
+    let found = rig.state().0.findings.clone();
+    let typo = found.iter().find(|f| f.pointer == "/sigth").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(typo.suggestion.as_deref(), Some("sight"));
+    let gun = found.iter().find(|f| f.pointer == "/guns/M/gun").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(gun.suggestion.as_deref(), Some("Gun_A"), "the other finding has a suggestion too");
+    // only the misspelt key has the button
+    assert_eq!(texts_of(&rig).iter().filter(|t| *t == "Fix").count(), 1, "{:?}", texts_of(&rig));
+    let fix_y = rig.texts().into_iter().find(|d| d.text == "Fix").unwrap().rect.center().y;
+    let row_y = rig.texts().into_iter().find(|d| d.text.contains("unknown key 'sigth'")).unwrap().rect.center().y;
+    assert!((fix_y - row_y).abs() < 4.0, "the button is on the misspelt key's row");
+    let hover = hovering(&mut rig, "Fix");
+    assert!(hover.iter().any(|t| t == "Rename sigth to sight, in ships/Ship_Typo/ship.json. One Undo takes it back."), "{hover:?}");
+    rig.click_text("Fix");
+    {
+        let ps = &rig.state().0;
+        let p = ps.project.as_ref().unwrap();
+        let doc = &p.doc("ships/Ship_Typo/ship.json").unwrap().edited;
+        assert_eq!((doc.get("sight"), doc.get("sigth")), (Some(&json!(5)), None), "renamed, value kept");
+        assert_eq!(p.undo_label(), Some("Rename sigth to sight"));
+        assert!(ps.checking(), "the mod is checked again");
+    }
+    wait_check(&mut rig, |s| &s.0);
+    assert!(!rig.state().0.findings.iter().any(|f| f.pointer == "/sigth"), "the check no longer finds it");
+    assert!(rig.state().0.findings.iter().any(|f| f.pointer == "/guns/M/gun"), "the gun is still wrong");
+    assert!(!texts_of(&rig).contains(&"Fix".to_string()), "no fix left");
+    // one undo takes it back
+    let p = rig.state_mut().0.project.as_mut().unwrap();
+    assert_eq!(p.undo().as_deref(), Some("Rename sigth to sight"));
+    let doc = &p.doc("ships/Ship_Typo/ship.json").unwrap().edited;
+    assert_eq!((doc.get("sigth"), doc.get("sight")), (Some(&json!(5)), None));
+    assert!(p.undo_label().is_none(), "the fix was one step");
+    let _ = std::fs::remove_dir_all(&root);
+}
