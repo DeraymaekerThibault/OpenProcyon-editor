@@ -59,7 +59,7 @@ pub fn central(ui: &mut egui::Ui, view: &mut ShipView) {
     }
     if view.armed.is_some() && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-    } else if view.hovered_handle && response.hovered() {
+    } else if view.hovered_handle.is_some() && response.hovered() {
         ui.ctx().set_cursor_icon(if down { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
     }
     // the names of the selected point's handles at their tips, in their colours

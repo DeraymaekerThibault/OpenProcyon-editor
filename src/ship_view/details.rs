@@ -81,13 +81,17 @@ fn capital(s: &str) -> String {
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-/// Commits `edits` as one step named `label`; a refusal goes to the status line.
-fn commit(view: &mut ShipView, label: String, edits: Vec<Edit>, typing: bool) {
+/// Commits `edits` as one step named `label`; a refusal goes to the status line. Returns whether the edits were made.
+fn commit(view: &mut ShipView, label: String, edits: Vec<Edit>, typing: bool) -> bool {
     if edits.is_empty() {
-        return;
+        return false;
     }
-    if let Err(e) = view.commit_typed(label, edits, typing) {
-        view.status = e;
+    match view.commit_typed(label, edits, typing) {
+        Ok(_) => true,
+        Err(e) => {
+            view.status = e;
+            false
+        }
     }
 }
 
@@ -122,10 +126,11 @@ fn name_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     }
     if go && let Ok(edits) = rename_point(&view.ship, &view.base, view.facts.as_ref(), h, &text) {
         let new = text.trim().to_string();
-        commit(view, format!("Rename {} to {new}", h.label), edits, false);
-        view.status = format!("Renamed {} to {new}", h.label);
-        view.selected = Some((h.kind, new));
-        ui.data_mut(|d| d.remove_temp::<String>(key));
+        if commit(view, format!("Rename {} to {new}", h.label), edits, false) {
+            view.status = format!("Renamed {} to {new}", h.label);
+            view.selected = Some((h.kind, new));
+            ui.data_mut(|d| d.remove_temp::<String>(key));
+        }
     }
 }
 
@@ -257,7 +262,7 @@ fn position_rows(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
             let r = ui.add(egui::DragValue::new(&mut deg).speed(1.0).max_decimals(1).suffix(" degrees").update_while_editing(false));
             if r.changed() {
                 match set_heading(h, deg) {
-                    Ok(e) => commit(view, format!("Turn {}", h.label), e, true),
+                    Ok(e) => _ = commit(view, format!("Turn {}", h.label), e, true),
                     Err(e) => view.status = e,
                 }
             }
@@ -266,7 +271,7 @@ fn position_rows(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     });
     if changed {
         match move_point(&view.ship, view.facts.as_ref(), h, pos) {
-            Ok(e) => commit(view, format!("Move {}", h.label), e, true),
+            Ok(e) => _ = commit(view, format!("Move {}", h.label), e, true),
             Err(e) => view.status = e,
         }
     }
@@ -278,8 +283,8 @@ fn delete_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     let why = result.as_ref().err().cloned();
     if crate::layout::add_unless(ui, why.as_deref(), egui::Button::new("Delete point")).on_hover_text(delete_hover(h)).clicked()
         && let Ok(edits) = result
+        && commit(view, format!("Delete {} {}", h.kind.title(), h.label), edits, false)
     {
-        commit(view, format!("Delete {} {}", h.kind.title(), h.label), edits, false);
         view.status = format!("Deleted {} {}", h.kind.title(), h.label);
         view.selected = None;
     }

@@ -308,7 +308,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     view.hover_label = None;
     view.hovered_layer = None;
     view.hovered_point = None;
-    view.hovered_handle = false;
+    view.hovered_handle = None;
     view.handle_labels.clear();
     let input: ViewInput = view.input;
     let Some(_) = input.rect else {
@@ -383,7 +383,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
         }
         on_handle = cursor.and_then(|c| pick_handle(c, project, anchor, axes, handle_len, has_ring(h).then_some(ring_r)));
     }
-    view.hovered_handle = on_handle.is_some();
+    view.hovered_handle = on_handle;
     let positions: Vec<[f64; 3]> = points.iter().map(|h| h.pos).collect();
     if let Some(ray) = ray {
         let (origin, dir) = (ray.origin, *ray.direction);
@@ -489,13 +489,14 @@ fn draw(mut gizmos: Gizmos, mut handles: Gizmos<HandleGizmos>, view: Res<ShipVie
         let anchor = to_bevy(h.pos);
         let active = drag.0.as_ref().map(|d| d.handle);
         let handle_len = orbit.dist * HANDLE_SHARE;
+        let lit = |g: Grip| active == Some(g) || (active.is_none() && view.hovered_handle == Some(g));
         for (i, (axis, color)) in AXES.into_iter().enumerate() {
-            let lit = active == Some(Grip::Axis(i)) || (active.is_none() && view.hovered_handle);
-            handles.arrow(anchor, anchor + axis * handle_len, if lit { color.lighter(0.15) } else { color });
+            handles.arrow(anchor, anchor + axis * handle_len, if lit(Grip::Axis(i)) { color.lighter(0.15) } else { color });
         }
         if has_ring(h) {
             let [r, g, b] = RING_RGB;
-            handles.linestrip(ring_points(anchor, orbit.dist * RING_SHARE, 48), Color::srgb(r, g, b));
+            let color = Color::srgb(r, g, b);
+            handles.linestrip(ring_points(anchor, orbit.dist * RING_SHARE, 48), if lit(Grip::Turn) { color.lighter(0.15) } else { color });
         }
     }
 }
