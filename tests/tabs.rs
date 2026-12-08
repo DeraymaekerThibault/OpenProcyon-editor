@@ -381,6 +381,8 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
     assert!(game.detail.contains("PROCYON_GAME_BIN"), "{}", game.detail);
     let picking = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, true, None, None);
     assert_eq!(picking.action, None, "no second pick while one is checked");
+    let env = playtest_panel::game_check(&Ok("0.0.1".into()), Path::new("openprocyon"), Source::Env, false, None, None);
+    assert!(env.action.is_none() && env.text.contains("PROCYON_GAME_BIN"), "the variable wins, so no Locate: {}", env.text);
 
     let start: Start = (project_panel::State::default(), vec![import, game], None);
     let mut rig = Rig::new((1400.0, 900.0), start, |ui, s: &mut Start| {

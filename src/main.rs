@@ -238,8 +238,8 @@ fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
 }
 
 /// The Start screen's setup checks: the imported assets and the game binary (for play-testing).
-fn setup_checks(assets: &Assets, playtest: &mut playtest_panel::State) -> Vec<project_panel::SetupCheck> {
-    vec![project_panel::import_check(assets.dir.as_deref(), &assets.status), playtest_panel::setup_check(playtest)]
+fn setup_checks(ctx: &egui::Context, assets: &Assets, playtest: &mut playtest_panel::State) -> Vec<project_panel::SetupCheck> {
+    vec![project_panel::import_check(assets.dir.as_deref(), &assets.status), playtest_panel::setup_check(ctx, playtest)]
 }
 
 /// The Mod tab's first lines: where the imported assets are and whether they can be used.
@@ -420,7 +420,7 @@ fn panel(
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
             Tab::Mod if project.project.is_none() => {
                 playtest_panel::poll_locate(ui.ctx(), &mut playtest);
-                let checks = setup_checks(&assets, &mut playtest);
+                let checks = setup_checks(ui.ctx(), &assets, &mut playtest);
                 match project_panel::start_screen(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()), &checks) {
                     Some(project_panel::SetupAction::LocateGame) => playtest_panel::locate(&mut playtest),
                     Some(project_panel::SetupAction::CheckAgain) => {
