@@ -1042,7 +1042,7 @@ fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with
 }
 
 #[test]
-fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_the_reason_in_sight() {
+fn maps_are_grouped_by_kind_and_a_mission_takes_the_ship_and_greys_out_the_lobby_with_the_reason_in_sight() {
     use openprocyon_editor::playtest_panel::{self, LOBBY_ONLY_SKIRMISH, NO_MAP, SHIP_MISSION};
     let (mut rig, root, m) = playtest_tab("kinds", |assets, _| {
         put(assets, "maps/open_sea/map.json", &json!({"name": "Open", "world_half": 1500.0, "skirmish": true, "assemble": true, "objects": []}));
@@ -1055,20 +1055,19 @@ fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_
     // the maps where your ship is used first; the missions last
     assert!(at("Skirmish maps: your ship is used") < at("open_sea") && at("open_sea") < at("red"), "{t:?}");
     assert!(at("red") < at("Other maps: your ship is used") && at("Other maps: your ship is used") < at("mine (added)"), "{t:?}");
-    assert!(at("mine (added)") < at("Missions: they place their own ships") && at("Missions: they place their own ships") < at("mission01"), "{t:?}");
+    let missions = "Missions: your ship replaces the one you command";
+    assert!(at("mine (added)") < at(missions) && at(missions) < at("mission01"), "{t:?}");
     rig.click_text("mission01");
     rig.state_mut().ship = "Ship_Retail".into();
     rig.settle();
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "Mission"), "the kind beside the map: {t:?}");
-    assert!(t.iter().any(|x| x.starts_with(SHIP_MISSION) && x.contains("to play Ship_Retail")), "the reason, in sight: {t:?}");
+    assert!(t.iter().any(|x| x.starts_with("A mission: Ship_Retail replaces the class of the ship you command")), "what happens, in sight: {t:?}");
     assert!(t.iter().any(|x| x == LOBBY_ONLY_SKIRMISH), "{t:?}");
-    assert!(hovering(&mut rig, "Ship_Retail (changed)").iter().any(|x| x == SHIP_MISSION), "and on the greyed-out picker");
-    // greyed out: a click does not open the list
-    rig.click_text("Ship_Retail (changed)");
-    assert!(!texts_of(&rig).iter().any(|x| x == "Your game's ships"));
+    assert!(hovering(&mut rig, "Ship").iter().any(|x| x == SHIP_MISSION), "and on the picker's label");
+    // the game uses the ship on a mission (the human's own ship becomes that class): the picker stays open
     let args = playtest_panel::planned_launch(rig.state(), &m).args();
-    assert!(!args.iter().any(|a| a == "--ship") && args.iter().any(|a| a == "mission01"), "{args:?}");
+    assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Retail") && args.iter().any(|a| a == "mission01"), "{args:?}");
     // a skirmish map: the ship is used, and the line says so
     rig.state_mut().map = "red".into();
     rig.settle();

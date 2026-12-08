@@ -118,12 +118,12 @@ enum Action {
 /// What sort of map a map is, for a play-test: what the game does with it and with the ship chosen here. Decided from the map's
 /// files as the rest of the editor reads them ([`map_kind`]); the order is the order the Map picker lists them in.
 ///
-/// What the game does with each (PROVISIONAL: engine v0.3.1, read in its source, not played here):
+/// What the game does with each (PROVISIONAL: the pinned engine, read in its source, not played here):
 /// - a battle straight on the map (`--map`, no lobby) on any map that is not a mission: your ship (`--ship`, else the game's
 ///   default ship) at the map's first player's start, the game's default enemy ships at the first player of another team
 ///   (`scenario/spawn.rs` `spawn_skirmish`). The ships the map places for its players are not placed then;
 /// - a mission (`campaign::is_mission`: the map folder has `mission.json`): the mission places every ship, yours included
-///   (`campaign::spawn`); `--ship` is not read;
+///   (`campaign::spawn`); `--ship` replaces the class of the human's own ship (`campaign::human_ship`; not a lifeboat class);
 /// - through the skirmish lobby (`--lobby`, a skirmish map only): an open map lets the players assemble fleets; any other skirmish
 ///   map gives each player the ships it places for that player (`menu/skirmish.rs` `new_slots`, `ships_of`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -327,7 +327,7 @@ pub fn map_group(kind: Option<MapKind>, lobby: bool) -> &'static str {
         (Some(MapKind::Open | MapKind::Fleets), false) => "Skirmish maps: your ship is used",
         (Some(MapKind::Other), false) => "Other maps: your ship is used",
         (Some(MapKind::Other), true) => "Other maps, not in the skirmish lobby: played straight, your ship is used",
-        (Some(MapKind::Mission), _) => "Missions: they place their own ships",
+        (Some(MapKind::Mission), _) => "Missions: your ship replaces the one you command",
         (Some(MapKind::Open), true) => OPEN_LOBBY_GROUP,
         (Some(MapKind::Fleets), true) => "Skirmish maps with their own fleets: your ship is not used",
         (None, _) => "Maps",
@@ -401,7 +401,8 @@ fn map_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
 fn ship_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
     let why_not = st.ship_why_not();
     ui.horizontal(|ui| {
-        ui.label("Ship").on_hover_text("Your ship in a battle straight on the map (--ship)");
+        let hover = if st.kind == Some(MapKind::Mission) { SHIP_MISSION } else { "Your ship in a battle straight on the map (--ship)" };
+        ui.label("Ship").on_hover_text(hover);
         ui.add_enabled_ui(why_not.is_none(), |ui| ship_combo(ui, st, choices, why_not));
     });
     if let Some(w) = unknown_warning("ship", &st.ship, &choices.ships).filter(|_| why_not.is_none()) {
@@ -427,8 +428,9 @@ fn ship_combo(ui: &mut egui::Ui, st: &mut State, choices: &Choices, why_not: Opt
     }
 }
 
-/// Why the Ship picker is greyed out: the game does not use a ship chosen here for this map.
-pub const SHIP_MISSION: &str = "A mission places its own ships, so the game ignores a ship chosen here.";
+/// What the game does with a ship chosen here on a mission (`campaign::human_ship` of the engine).
+pub const SHIP_MISSION: &str =
+    "A mission places its own ships; a ship chosen here replaces the class of the one you command (it keeps its name, place and the rules that name it).";
 /// Why the Ship picker is greyed out with the lobby ticked on a skirmish map with its own fleets.
 pub const SHIP_LOBBY: &str = "Through the lobby this map gives every player the fleet it places, so the ship is not used.";
 /// The hover text of the line for an open map through the lobby: what the game does with the ship there (PROVISIONAL: read in the
@@ -444,7 +446,8 @@ pub fn what_happens(map: &str, ship: &str, kind: Option<MapKind>, lobby: bool) -
     let kind = kind.filter(|_| !map.is_empty())?;
     let way_out = |how: &str| if ship.is_empty() { String::new() } else { format!(" {how} to play {ship}.") };
     Some(match (kind, lobby) {
-        (MapKind::Mission, _) => format!("{SHIP_MISSION}{}", way_out(&format!("Choose a map from \"{}\"", map_group(Some(MapKind::Open), false)))),
+        (MapKind::Mission, _) if ship.is_empty() => "A mission: it places every ship, yours included.".to_string(),
+        (MapKind::Mission, _) => format!("A mission: {ship} replaces the class of the ship you command; the mission places every other ship."),
         (MapKind::Open, true) if ship.is_empty() => "Through the skirmish lobby: its Auto Assign builds your fleet; the computers assemble theirs.".to_string(),
         (MapKind::Open, true) => format!("Through the skirmish lobby: {ship} is your fleet; the computers assemble theirs."),
         (MapKind::Fleets, true) => format!(
@@ -483,20 +486,14 @@ impl State {
 
     /// Why the game does not use the ship chosen here, `None` when it does (or the map is not known).
     fn ship_why_not(&self) -> Option<&'static str> {
-        if self.kind == Some(MapKind::Mission) {
-            Some(SHIP_MISSION)
-        } else if self.lobby_used() && self.kind == Some(MapKind::Fleets) {
-            Some(SHIP_LOBBY)
-        } else {
-            None
-        }
+        if self.lobby_used() && self.kind == Some(MapKind::Fleets) { Some(SHIP_LOBBY) } else { None }
     }
 
     fn launch(&self, dir: &Path, with_shot: bool) -> Launch {
         let mut l = Launch::new(dir, self.map.trim());
         // a ship the game does not use is not sent (a preview never goes through the lobby); through the lobby it is the human's
         // fleet, which the game reads on an open map only
-        let used = self.kind != Some(MapKind::Mission) && (with_shot || !self.lobby_used() || self.kind != Some(MapKind::Fleets));
+        let used = with_shot || !self.lobby_used() || self.kind != Some(MapKind::Fleets);
         l.ship = Some(self.ship.trim().to_string()).filter(|s| used && !s.is_empty());
         l.only_mod = self.only_mod;
         if with_shot {
@@ -602,7 +599,7 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
         return Err("A play-test is already running: close the game, or press Stop on the Play-test tab, first.".into());
     }
     st.map = r.map;
-    // the request says the whole play: no ship is no `--ship` (a mission places its own), not the one last typed in the tab. The
+    // the request says the whole play: no ship is no `--ship` (a mission flies its own), not the one last typed in the tab. The
     // tab's own choices of how to run (only this mod, save first) are the user's and stay.
     st.ship = r.ship.unwrap_or_default();
     st.kind = None;
@@ -1397,7 +1394,7 @@ mod tests {
             assert!(has(&a, "--map") && has(&a, "--ship") && has(&a, "Ship_X") && !has(&a, "--lobby"), "{kind:?}: {a:?}");
         }
         let a = args_for(Some(MapKind::Mission), false);
-        assert!(has(&a, "--map") && !has(&a, "--ship"), "a mission: no ship {a:?}");
+        assert!(has(&a, "--map") && has(&a, "--ship") && has(&a, "Ship_X"), "a mission: the human's ship becomes Ship_X {a:?}");
         // the lobby: only for a skirmish map (or one the lists do not have); a mission or another map is played straight
         for kind in [None, Some(MapKind::Open), Some(MapKind::Fleets)] {
             assert!(has(&args_for(kind, true), "--lobby") && !has(&args_for(kind, true), "--ship"), "{kind:?}");
@@ -1408,12 +1405,12 @@ mod tests {
         assert!(!spec(Some(MapKind::Fleets)).contains("fleet="));
         assert!(!has(&args_for(Some(MapKind::Other), true), "--lobby") && has(&args_for(Some(MapKind::Other), true), "--ship"));
         let a = args_for(Some(MapKind::Mission), true);
-        assert!(!has(&a, "--lobby") && !has(&a, "--ship"), "{a:?}");
+        assert!(!has(&a, "--lobby") && has(&a, "--ship"), "{a:?}");
         // a preview never goes through the lobby, so it takes the ship; not on a mission
         let st = State { map: "m".into(), ship: "Ship_X".into(), lobby: true, kind: Some(MapKind::Open), ..State::default() };
         assert_eq!(st.launch(Path::new("/mods/x"), true).ship.as_deref(), Some("Ship_X"));
         let st = State { kind: Some(MapKind::Mission), ..st };
-        assert!(st.launch(Path::new("/mods/x"), true).ship.is_none());
+        assert_eq!(st.launch(Path::new("/mods/x"), true).ship.as_deref(), Some("Ship_X"), "a mission too");
     }
 
     #[test]
@@ -1436,9 +1433,8 @@ mod tests {
         assert_eq!(w(MapKind::Open, false, "Ship_X"), "A battle straight on red: Ship_X is your ship, against the game's default enemy ships.");
         assert!(w(MapKind::Other, false, "").contains(&format!("No ship chosen: the game uses its default ship, {}", openprocyon::ship::DEFAULT_SHIP)));
         assert!(w(MapKind::Fleets, false, "Ship_X").contains("used only through the skirmish lobby"));
-        let m = w(MapKind::Mission, false, "Ship_X");
-        assert!(m.starts_with(SHIP_MISSION) && m.contains("Choose a map from \"Skirmish maps: your ship is used\" to play Ship_X."), "{m}");
-        assert_eq!(w(MapKind::Mission, false, ""), SHIP_MISSION, "no ship, no way out to name");
+        assert_eq!(w(MapKind::Mission, false, "Ship_X"), "A mission: Ship_X replaces the class of the ship you command; the mission places every other ship.");
+        assert_eq!(w(MapKind::Mission, false, ""), "A mission: it places every ship, yours included.");
         assert_eq!(w(MapKind::Open, true, "Ship_X"), "Through the skirmish lobby: Ship_X is your fleet; the computers assemble theirs.");
         assert!(w(MapKind::Open, true, "").contains("Auto Assign builds your fleet"));
         let l = w(MapKind::Fleets, true, "Ship_X");

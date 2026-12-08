@@ -146,8 +146,8 @@ if you hit it, add the point again in the view instead.
    lists hold the import's and the open mod's own, the mod's first with "(added)" or "(changed)". Typing an id that is not
    listed offers "Use "..." (not in the list)" and then warns that the game may not find it.
    Choose a map under "Skirmish maps: your ship is used". Check the line under the pickers: "A battle straight on <map>: <your
-   ship> is your ship, ...". Then choose a map under "Missions": the Ship list greys out and the line says "A mission places its
-   own ships, so the game ignores a ship chosen here." Tick "Play through the skirmish lobby": on a map under "Skirmish maps,
+   ship> is your ship, ...". Then choose a map under "Missions": the line says "A mission: <your ship> replaces the class of the
+   ship you command; ...". Tick "Play through the skirmish lobby": on a map under "Skirmish maps,
    open: your ship is used" the line says "<your ship> is your fleet"; on a map with its own fleets the Ship list greys out and
    the line says to untick the box or choose an open map. Untick it and choose the skirmish map again before step 4.
 4. Keep "Save unsaved changes first" ticked. Click "Play-test": the game opens on your ship. Fire your gun.

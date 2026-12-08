@@ -525,12 +525,13 @@ the tab says what is saved and what cannot be changed that way.
   keeps the map and ship of each mod you open until you close the editor.
 - The Map list is grouped by what the game does with the map (PROVISIONAL: read in the engine's source, not yet played):
   "Skirmish maps: your ship is used", "Other maps: your ship is used" (maps the skirmish lobby does not list), and "Missions:
-  they place their own ships" (a map whose folder has a `mission.json`). The mod's own maps come first in each group. Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
+  your ship replaces the one you command" (a map whose folder has a `mission.json`). The mod's own maps come first in each group. Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
   its own fleets", "Not a skirmish map" or "Mission".
 - A line under the pickers says what will happen (PROVISIONAL, as above). On a skirmish or other map: "A battle straight on <map>: <ship> is your ship,
   against the game's default enemy ships." With no ship chosen the game uses its default ship (the line names it). On a mission
-  the Ship list is greyed out: "A mission places its own ships, so the game ignores a ship chosen here.", and the line names the
-  way out (choose a map from "Skirmish maps: your ship is used").
+  the mission places every ship, yours included; a ship chosen here replaces the class of the ship you command (it keeps its name,
+  place and the rules that name it; the game refuses a lifeboat class): "A mission: <ship> replaces the class of the ship you
+  command; the mission places every other ship." With no ship chosen: "A mission: it places every ship, yours included."
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
   ship on the map. The Map list then puts the open maps first, under "Skirmish maps, open: your ship is used", and the other
   maps under "Other maps, not in the skirmish lobby: played straight, your ship is used". On an open map
