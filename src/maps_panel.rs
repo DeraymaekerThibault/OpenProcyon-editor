@@ -203,7 +203,7 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
     let id = id.clone();
     st.confirm = None;
     let Some(project) = ps.project.as_mut().filter(|_| answer == crate::delete::Answer::Delete) else { return };
-    let shown: Vec<String> = st.maps.iter().map(|m| m.id.clone()).collect();
+    let shown: Vec<String> = st.maps.iter().map(|m| m.id.clone()).filter(|id| crate::entity_list::passes(&st.list_filter, id)).collect();
     match maps::delete_map(project, &id) {
         Ok(files) => {
             st.maps_stale = true;
@@ -614,8 +614,14 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             (m.id.clone(), tag, unsaved)
         })
         .collect();
+    // memoised: the check looks at the disk, and the list is drawn every frame
+    thread_local! {
+        static DELETABLE: crate::memo::Memo<(crate::project::CacheKey, Vec<String>), Vec<bool>> = Default::default();
+    }
+    let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let deletable = DELETABLE.with(|m| m.get((project.cache_key(), ids.clone()), || ids.iter().map(|id| maps::can_delete_map(project, id)).collect()));
     let list: Vec<crate::entity_list::Row> =
-        rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable: maps::can_delete_map(project, id) }).collect();
+        rows.iter().zip(deletable).map(|((id, tag, unsaved), deletable)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable }).collect();
     // room under the list: its right-click hint (two lines when a map can be deleted), New map, Refresh and the map's line
     let height = (ui.available_height() - if list.iter().any(|r| r.deletable) { 150.0 } else { 110.0 }).max(100.0);
     let menu = crate::entity_list::Menu { duplicate: None, delete: Some("Delete map...") };
