@@ -441,21 +441,23 @@ the tab says what is saved and what cannot be changed that way.
   and ships and your mod's own, which come first and read "(added)" or "(changed)". An id the list does not have can still be
   used: type it and click "Use "..." (not in the list)" (or press Enter); a warning then says the game may not find it. The tab
   keeps the map and ship of each mod you open until you close the editor.
-- The Map list is grouped by what the game does with the map: "Skirmish maps: your ship is used", "Other maps: your ship is
-  used" (maps the skirmish lobby does not list), and "Missions: they place their own ships" (a map whose folder has a
-  `mission.json`). Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
+- The Map list is grouped by what the game does with the map (PROVISIONAL: read in the engine's source, not yet played):
+  "Skirmish maps: your ship is used", "Other maps: your ship is used" (maps the skirmish lobby does not list), and "Missions:
+  they place their own ships" (a map whose folder has a `mission.json`). The mod's own maps come first in each group. Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
   its own fleets", "Not a skirmish map" or "Mission".
-- A line under the pickers says what will happen. On a skirmish or other map: "A battle straight on <map>: <ship> is your ship,
+- A line under the pickers says what will happen (PROVISIONAL, as above). On a skirmish or other map: "A battle straight on <map>: <ship> is your ship,
   against the game's default enemy ships." With no ship chosen the game uses its default ship (the line names it). On a mission
   the Ship list is greyed out: "A mission places its own ships, so the game ignores a ship chosen here.", and the line names the
   way out (choose a map from "Skirmish maps: your ship is used").
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
-  ship on the map. The Map list then puts the open maps first, under "Skirmish maps, open: your ship is used". On an open map
+  ship on the map. The Map list then puts the open maps first, under "Skirmish maps, open: your ship is used", and the other
+  maps under "Other maps, not in the skirmish lobby: played straight, your ship is used". On an open map
   your chosen ship is your fleet: "Through the skirmish lobby: <ship> is your fleet; the computers assemble theirs." (with no
   ship, the lobby's Auto Assign builds one). The game takes the ship as it is: Points and Fleet limit are the computers' budget,
-  not yours. A map with its own fleets gives every player the fleet it places, so the "Ship" is greyed out there and the line
-  names the way out: untick the box, or choose an open map. On a mission or another map the box is greyed out: "Only a skirmish
-  map can be played through the skirmish lobby."
+  not yours (PROVISIONAL: read in the engine's source, not yet played). A map with its own fleets gives every player the fleet it places, so the "Ship" is greyed out there and the line
+  names the way out: untick the box, or choose an open map. Choosing a mission or another map unticks the box and greys it
+  out: "Only a skirmish map can be played through the skirmish lobby." Through the lobby, a map or ship id with ";", "=" or ","
+  cannot be sent: choose them from the lists.
 - "Leave out your other mods" (ticked by default): the game loads this mod alone, without the other mods you have enabled in it.
   Untick it to test this mod together with them; the tab then lists which.
 - "Save unsaved changes first" (ticked by default): the game reads your saved files, so this saves before starting.
