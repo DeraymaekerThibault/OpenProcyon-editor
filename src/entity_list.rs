@@ -6,7 +6,7 @@ use bevy_egui::egui;
 /// One entry of the list.
 pub struct Row<'a> {
     pub id: &'a str,
-    /// What the mod does with it, in the layer words: `retail`, `changed`, `added` ... (shown in brackets).
+    /// What the mod does with it, in the layer words: `original`, `changed`, `added` ... (shown in brackets).
     pub tag: &'a str,
     /// Its document has edits not saved.
     pub unsaved: bool,
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn a_click_selects_and_the_row_menu_duplicates() {
         use egui_kittest::kittest::Queryable;
-        let rows = [Row { id: "Alpha", tag: "retail", unsaved: false }, Row { id: "Beta", tag: "added", unsaved: true }];
+        let rows = [Row { id: "Alpha", tag: "original", unsaved: false }, Row { id: "Beta", tag: "added", unsaved: true }];
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 300.0)).build_ui_state(
             |ui, (filter, acts): &mut (String, Vec<Act>)| {
                 if let Some(a) = show(ui, "t", &rows, filter, None, 200.0, Some("Copy it")) {
@@ -105,10 +105,10 @@ mod tests {
             (String::new(), Vec::new()),
         );
         h.run();
-        h.get_by_label("Alpha  [retail]").click();
+        h.get_by_label("Alpha  [original]").click();
         h.run();
         assert!(h.query_by_label(&format!("{} Beta  [added]", crate::theme::UNSAVED_MARK)).is_some(), "the unsaved mark leads the row");
-        h.get_by_label("Alpha  [retail]").click_secondary();
+        h.get_by_label("Alpha  [original]").click_secondary();
         h.run();
         h.get_by_label("Duplicate").click();
         h.run();

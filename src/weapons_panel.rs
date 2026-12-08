@@ -107,7 +107,7 @@ pub struct EntryRow {
 
 impl EntryRow {
     /// The tag shown after the name, like the ship list's: `[added]` (the import has no such entry), `[changed]` (the mod changes it)
-    /// or `[retail]` (the import's entry as it is).
+    /// or `[original]` (the import's entry as it is).
     pub fn tag(&self) -> &'static str {
         if self.added {
             "[added]"

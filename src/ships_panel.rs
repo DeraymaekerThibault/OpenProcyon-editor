@@ -33,8 +33,8 @@ pub enum ShipStatus {
 }
 
 impl ShipStatus {
-    /// The word shown beside the ship, in the layer words every list uses (retail, changed, added); "replaced" for a file that
-    /// replaces the retail ship whole rather than changing it.
+    /// The word shown beside the ship, in the layer words every list uses (original, changed, added); "replaced" for a file that
+    /// replaces the original ship whole rather than changing it.
     pub fn label(self) -> &'static str {
         match self {
             ShipStatus::Retail => "original",
@@ -279,8 +279,8 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
     Ok(Loaded { ship_id: id.to_string(), ship: doc.edited.clone(), glb, facts })
 }
 
-/// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("from the mod project"), a retail
-/// ship the mod leaves alone ("retail"), or a retail ship the mod's file changes.
+/// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("the mod's own ship"), a retail
+/// ship the mod leaves alone ("original, from your game"), or a retail ship the mod's file changes ("original, changed by the mod").
 pub fn ship_origin(project: &Project, id: &str) -> &'static str {
     let rel = ship_rel(id);
     let retail = project.doc(&rel).is_some_and(|d| !d.base.is_null());
