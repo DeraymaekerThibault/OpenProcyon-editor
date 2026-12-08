@@ -299,3 +299,61 @@ fn the_skirmish_sections_button_opens_the_script_in_the_missions_tab_without_the
     assert!(!has("Add volume"), "one page at a time");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- the Start screen's setup lines for a newcomer: no import, no game ----
+
+/// The Start screen, its setup lines and the last setup action clicked.
+type Start = (project_panel::State, Vec<project_panel::SetupCheck>, Option<project_panel::SetupAction>);
+
+#[test]
+fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and_check_again_there() {
+    use openprocyon::authoring::ENGINE_VERSION;
+    use openprocyon::setup::Imported;
+    use openprocyon_editor::game_path::Source;
+    use openprocyon_editor::{launch, playtest_panel};
+    use project_panel::SetupAction;
+
+    let dir = std::env::temp_dir().join("ope-start-nothing-here");
+    let import = project_panel::import_check(Some(&dir), &Imported::Missing);
+    assert!(import.text.contains(&format!("Install OpenProcyon {ENGINE_VERSION} and start it once")), "{}", import.text);
+    // the headline says what to do; the path and the variable are the detail
+    assert!(!import.text.contains(&dir.display().to_string()) && !import.text.contains("PROCYON_ASSETS"), "{}", import.text);
+    assert!(import.detail.contains(&dir.display().to_string()) && import.detail.contains("PROCYON_ASSETS"), "{}", import.detail);
+    assert_eq!(import.link, Some(("Download OpenProcyon", project_panel::GAME_DOWNLOAD_HELP)));
+
+    let missing: Result<String, String> = Err(launch::GAME_NOT_FOUND.into());
+    let game = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, false, None, None);
+    assert!(!game.ok && game.action == Some(SetupAction::LocateGame));
+    assert!(!game.text.contains("Play-test tab") && !game.text.contains("PROCYON_GAME_BIN"), "fixed here, not in another tab: {}", game.text);
+    assert!(game.detail.contains("PROCYON_GAME_BIN"), "{}", game.detail);
+    let picking = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, true, None, None);
+    assert_eq!(picking.action, None, "no second pick while one is checked");
+    let env = playtest_panel::game_check(&Ok("0.0.1".into()), Path::new("openprocyon"), Source::Env, false, None, None);
+    assert!(env.action.is_none() && env.text.contains("PROCYON_GAME_BIN"), "the variable wins, so no Locate: {}", env.text);
+
+    let start: Start = (project_panel::State::default(), vec![import, game], None);
+    let mut rig = Rig::new((1400.0, 900.0), start, |ui, s: &mut Start| {
+        if let Some(a) = project_panel::start_screen(ui, &mut s.0, None, &s.1) {
+            s.2 = Some(a);
+        }
+    });
+    let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
+    for shown in ["Download OpenProcyon", "Locate the game...", "Check again"] {
+        assert!(texts.iter().any(|t| t == shown), "{shown:?} is on the Start screen: {texts:?}");
+    }
+    assert!(texts.iter().any(|t| t.contains("PROCYON_ASSETS")), "the detail of a line that is not ok is shown under it");
+    rig.click_text("Locate the game...");
+    assert_eq!(rig.state().2, Some(SetupAction::LocateGame));
+    rig.click_text("Check again");
+    assert_eq!(rig.state().2, Some(SetupAction::CheckAgain));
+
+    // all ready: no button, and the detail only in the hover text
+    let ok_game = playtest_panel::game_check(&Ok(ENGINE_VERSION.into()), Path::new("openprocyon"), Source::Path, false, None, None);
+    rig.state_mut().1 = vec![project_panel::import_check(Some(&dir), &Imported::Ready), ok_game];
+    rig.settle();
+    let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
+    for gone in ["Locate the game...", "Check again", "Download OpenProcyon"] {
+        assert!(!texts.iter().any(|t| t == gone), "{gone:?} is not shown when all is ready");
+    }
+    assert!(!texts.iter().any(|t| t.contains("Imported assets:")), "the path is in the hover text: {texts:?}");
+}

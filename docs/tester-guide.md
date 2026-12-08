@@ -12,9 +12,9 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 - The editor reads your own import of the game, only at run time. It finds it through `PROCYON_ASSETS`, else the per-user folder
   (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships and
   Weapons tabs say "No imported assets found" and you cannot go on.
-- Play-test and preview run the game: press "Locate the game" in the Play-test tab and pick the `openprocyon` binary, or set
-  `PROCYON_GAME_BIN` to it, or have `openprocyon` next to the editor or on the path. The
-  same binary gives you `--check-mod` in step 5.
+- Play-test and preview run the game: press "Locate the game" on the Start screen or in the Play-test tab and pick the
+  `openprocyon` binary, or set `PROCYON_GAME_BIN` to it, or have `openprocyon` next to the editor or on the path. The same binary
+  gives you `--check-mod` in step 5.
 - A model of your own: a binary glTF (`.glb`) made in Blender, with a hull and hardpoint nodes if you like. Never use a model
   from the game. The editor refuses a GLB that is byte-identical to a model of your import (it does not catch an edited copy: do
   not try).
