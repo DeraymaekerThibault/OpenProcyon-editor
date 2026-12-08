@@ -2,9 +2,8 @@
 //! is only a transparent rect that records the pointer for `scene`; nothing here edits `ship.json` except through
 //! [`ShipView::commit`].
 
-use super::points::{CrewKind, Kind};
+use super::points::{CrewKind, Kind, section_for_layer};
 use super::{ShipView, load};
-use super::{place::add_refusal, points::section_for_layer};
 use bevy::math::Vec2;
 use bevy_egui::egui;
 use std::path::Path;
@@ -130,7 +129,7 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     ui.horizontal_wrapped(|ui| {
         for (kind, text) in ADDABLE {
             let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
-            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind, &view.new_gun);
+            let refusal = view.add_refusal(kind);
             let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
             if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, format!("Add {text}"))).on_hover_text(hover).clicked() {
                 view.arm((!armed).then_some(kind));
@@ -210,14 +209,16 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
 fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label("A new mount (Add gun) gets:");
+        // a gun no longer in the table (deleted, or another mod's) reads as unpicked
+        let picked = view.picked_gun().to_string();
         ui.horizontal(|ui| {
             ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Pick one before \"Add gun\": the game refuses a mount without a gun.");
-            if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &view.new_gun, &view.guns, &view.guns_base) {
+            if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &picked, &view.guns, &view.guns_base) {
                 view.new_gun = g;
             }
         });
-        if !view.new_gun.is_empty() {
-            super::details::gun_lines(ui, &view.guns, &view.new_gun);
+        if !picked.is_empty() {
+            super::details::gun_lines(ui, &view.guns, &picked);
         }
         ui.horizontal(|ui| {
             ui.label("Firing arc (degrees)")

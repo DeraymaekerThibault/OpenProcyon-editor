@@ -78,7 +78,7 @@ impl ShipView {
         let label = place::free_name(&self.ship, self.facts.as_ref(), kind);
         let undo = format!("Add {} {label}", kind.title());
         let edits = match kind {
-            Kind::Gun => place::add_gun(&self.ship, &label, pos, &self.new_gun, self.new_arc),
+            Kind::Gun => place::add_gun(&self.ship, &label, pos, self.picked_gun(), self.new_arc),
             _ => place::add_point(&self.ship, self.facts.as_ref(), kind, &label, pos),
         };
         match edits.and_then(|e| self.commit(undo, e)) {
@@ -103,11 +103,27 @@ impl ShipView {
         self.armed = kind.map(|kind| Armed { kind });
     }
 
+    /// The gun a mount placed with "Add gun" gets: [`ShipView::new_gun`] while the guns table has it, else none (a gun deleted
+    /// since it was picked, or picked in another mod, is not written onto a new mount).
+    pub fn picked_gun(&self) -> &str {
+        if self.guns.get(&self.new_gun).is_some() { &self.new_gun } else { "" }
+    }
+
+    /// Why "Add `kind`" is refused right now ([`place::add_refusal`]); with no guns table, "Add gun" says so instead of asking for
+    /// a gun the list cannot offer.
+    pub fn add_refusal(&self, kind: Kind) -> Option<String> {
+        if kind == Kind::Gun && !self.guns.is_object() {
+            return Some("No guns table to pick the new mount's gun from: open a mod, or import your game.".into());
+        }
+        place::add_refusal(&self.ship, self.facts.as_ref(), kind, self.picked_gun())
+    }
+
     /// The panel's line while an Add button is armed: what a click does, and how to stop.
     pub fn mode_line(&self) -> Option<String> {
         let a = self.armed.as_ref()?;
         let name = self.armed_name().unwrap_or_default();
-        let with = if a.kind == Kind::Gun && !self.new_gun.is_empty() { format!(" with {}", self.new_gun) } else { String::new() };
+        let gun = self.picked_gun();
+        let with = if a.kind == Kind::Gun && !gun.is_empty() { format!(" with {gun}") } else { String::new() };
         Some(if name.is_empty() {
             format!("Click the hull to place {}. Esc stops.", a.kind.noun())
         } else {
@@ -454,10 +470,24 @@ mod tests {
         v.arm(Some(Kind::Gun));
         v.place_at(Kind::Gun, [1.0, 2.0, 3.0]);
         assert_eq!((v.status.as_str(), v.pending.len(), v.ship.get("guns")), (place::NO_GUN, 0, None), "nothing written");
+        assert!(v.add_refusal(Kind::Gun).is_some_and(|r| r.contains("No guns table")), "no table: the real cause");
+        v.set_guns(json!({"Gun_T": {"Mount Type": "Medium Mount"}}), None);
         v.new_gun = "Gun_T".into();
+        assert_eq!(v.add_refusal(Kind::Gun), None);
         v.place_at(Kind::Gun, [1.0, 2.0, 3.0]);
         assert_eq!(v.pending.len(), 1);
         assert_eq!(v.ship["guns"]["Mount_1"], json!({"gun": "Gun_T", "arc_deg": 90.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}));
+    }
+
+    #[test]
+    fn a_picked_gun_gone_from_the_guns_table_is_not_written_on_a_new_mount() {
+        let mut v = ShipView { ship: json!({}), new_gun: "Gun_X".into(), ..Default::default() };
+        // picked in another mod, or deleted on the Weapons tab since
+        v.set_guns(json!({"Gun_T": {"Mount Type": "Medium Mount"}}), None);
+        assert_eq!((v.picked_gun(), v.add_refusal(Kind::Gun)), ("", Some(place::NO_GUN.to_string())));
+        v.arm(Some(Kind::Gun));
+        v.place_at(Kind::Gun, [0.0; 3]);
+        assert_eq!((v.pending.len(), v.ship.get("guns")), (0, None), "nothing written");
     }
 
     #[test]
@@ -465,6 +495,7 @@ mod tests {
         let mut v = ShipView::default();
         v.set(Loaded { ship_id: "S".into(), ship: json!({"guns": {"A": {"gun": "G", "arc_deg": 45}}}), glb: None, facts: None });
         assert_eq!(v.new_arc, 45.0, "the box starts at the ship's last arc");
+        v.set_guns(json!({"G": {}}), None);
         (v.new_arc, v.new_gun) = (120.0, "G".into());
         v.arm(Some(Kind::Gun));
         assert_eq!(v.new_arc, 120.0, "arming keeps the typed arc");
