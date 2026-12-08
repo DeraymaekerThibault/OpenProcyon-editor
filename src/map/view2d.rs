@@ -90,16 +90,21 @@ fn label(e: &Value, which: Array) -> String {
     }
 }
 
+/// How the plan draws the entries of a [`DRAWN`] array.
+pub fn marker_kind(which: Array) -> MarkerKind {
+    match which {
+        Array::Objects => MarkerKind::Scenery,
+        Array::Ships => MarkerKind::Ship,
+        Array::Mines => MarkerKind::Mine,
+        _ => MarkerKind::Start,
+    }
+}
+
 /// The plan of a map document: scenery, ships, mines and players' starts that have a position.
 pub fn build_scene(map: &Value) -> Scene {
     let mut scene = Scene::default();
     for which in DRAWN {
-        let kind = match which {
-            Array::Objects => MarkerKind::Scenery,
-            Array::Ships => MarkerKind::Ship,
-            Array::Mines => MarkerKind::Mine,
-            _ => MarkerKind::Start,
-        };
+        let kind = marker_kind(which);
         for (i, e) in doc::array_entries(map, which).iter().enumerate() {
             let Some(p) = position(e, which) else { continue };
             let mut m = MarkerIn::new(scene.refs.len(), kind, [p[0] as f32, p[1] as f32]);

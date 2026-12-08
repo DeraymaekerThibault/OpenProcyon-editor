@@ -355,16 +355,29 @@ struct Style<'a> {
     handles: Option<Option<usize>>,
 }
 
+/// The colour of a nebula on the plan.
+const NEBULA: Color32 = Color32::from_rgb(170, 110, 220);
+
+/// A closed area as the plan draws a nebula (points on screen).
+fn paint_area(p: &egui::Painter, points: Vec<Pos2>, col: Color32) {
+    p.add(egui::Shape::Path(egui::epaint::PathShape {
+        points,
+        closed: true,
+        fill: Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 36),
+        stroke: Stroke::new(1.5, col).into(),
+    }));
+}
+
+/// A small nebula in `r`, as the plan draws one (the legend's sample).
+pub fn paint_nebula_sample(p: &egui::Painter, r: Rect) {
+    paint_area(p, vec![r.left_top() + vec2(2.0, 3.0), r.right_top() + vec2(-1.0, 0.0), r.right_bottom() + vec2(-3.0, -1.0), r.left_bottom() + vec2(0.0, -2.0)], NEBULA);
+}
+
 fn paint_polygon(p: &egui::Painter, view: &PlanView, rect: Rect, pts: &[[f64; 2]], style: Style) {
     let Style { col, name, closed, handles } = style;
     let s: Vec<Pos2> = pts.iter().map(|&q| to_screen(view, rect, q)).collect();
     if closed && s.len() >= 3 {
-        p.add(egui::Shape::Path(egui::epaint::PathShape {
-            points: s.clone(),
-            closed: true,
-            fill: Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 36),
-            stroke: Stroke::new(1.5, col).into(),
-        }));
+        paint_area(p, s.clone(), col);
     } else {
         p.add(egui::Shape::line(s.clone(), Stroke::new(1.5, col)));
     }
@@ -392,7 +405,7 @@ pub fn overlay(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str
         if editing == Some(i) {
             continue;
         }
-        paint_polygon(&painter, view, rect, pts, Style { col: Color32::from_rgb(170, 110, 220), name, closed: true, handles: None });
+        paint_polygon(&painter, view, rect, pts, Style { col: NEBULA, name, closed: true, handles: None });
     }
     if !t.active() {
         return;

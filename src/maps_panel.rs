@@ -70,6 +70,8 @@ pub struct State {
     // T10
     skirmish: skirmish::Panel,
     // end T10
+    /// The plan's legend is open (stays as the user leaves it for the session, across maps and mods).
+    pub legend: bool,
     // T9: the 3D view's state; the Bevy systems of `view3d::plugin` read and answer through it
     pub v3: crate::map::view3d::View3d,
     // T12: the scenery-points mode of the 3D view (dock points and crew places of a mod's own scenery)
@@ -108,6 +110,7 @@ impl Default for State {
             // T10
             skirmish: skirmish::Panel::default(),
             // end T10
+            legend: false,
             v3: Default::default(),  // T9
             t12: Default::default(), // T12
         }
@@ -138,7 +141,7 @@ impl State {
     /// would forget the map just shown.
     pub fn catch_up(&mut self, opened: u64) {
         if self.seen_opened != opened {
-            *self = State { seen_opened: opened, ..State::default() };
+            *self = State { seen_opened: opened, legend: self.legend, ..State::default() };
         }
     }
 
@@ -498,6 +501,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // T8 begin: nebula polygons and the nebula and mine tools, on top of the plan (they take the pointer only while a tool is on)
     crate::map_edit::t8_tools::overlay(ui, &mut st.t8, project, &id, &st.view, rect);
     // T8 end
+    crate::map::legend::show(ui, &mut st.legend, rect);
 }
 
 /// The mode line, one line of height always ([`crate::layout::status_line_parts`]): an error first, in red; else `mode` (what a
@@ -710,7 +714,7 @@ fn turn_handle(ui: &mut egui::Ui, st: &mut State, rect: Rect, centre: [f32; 2]) 
     let resp = resp.on_hover_text("Drag to turn the selection about its centre").on_hover_cursor(egui::CursorIcon::Grab);
     let now: Option<Pos2> = ui.input(|i| i.pointer.latest_pos());
     let p = ui.painter_at(rect);
-    let col = Color32::from_rgb(255, 170, 60);
+    let col = crate::map_edit::canvas::TURN_HANDLE;
     let mut released = None;
     if resp.dragged()
         && let Some(now) = now
@@ -725,8 +729,7 @@ fn turn_handle(ui: &mut egui::Ui, st: &mut State, rect: Rect, centre: [f32; 2]) 
     if resp.drag_stopped() {
         released = st.turning.take().filter(|y| *y != 0.0);
     }
-    p.circle_filled(hp, 6.0, col);
-    p.circle_stroke(hp, 6.0, egui::Stroke::new(1.0, Color32::WHITE));
+    crate::map_edit::canvas::paint_turn_handle(&p, hp);
     released
 }
 

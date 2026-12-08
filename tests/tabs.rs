@@ -177,6 +177,23 @@ fn the_mode_line_says_what_a_click_does_and_changes_when_a_tool_is_chosen() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// UX review: a "Legend" button over the plan opens a list of every symbol the plan draws with its meaning; closed at first.
+#[test]
+fn the_plan_legend_opens_on_demand_and_lists_every_symbol() {
+    let (mut rig, root) = maps_tab("legend", 1000.0);
+    show_map(&mut rig, "red");
+    let has = |rig: &Rig<Tab>, text: &str| rig.texts().iter().any(|d| d.text == text);
+    let meanings = openprocyon_editor::map::legend::ENTRIES.map(|(_, text)| text);
+    assert!(has(&rig, "Legend") && !has(&rig, meanings[0]), "closed at first");
+    rig.click_text("Legend");
+    for m in meanings {
+        assert!(has(&rig, m), "the legend lists {m:?}");
+    }
+    rig.click_text("Legend");
+    assert!(!has(&rig, meanings[0]), "closed again");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---- step 7: the Missions tab at narrow and wide sizes ----
 
 /// The Missions tab of a small mission (`m`: two players, two ships, a volume, a point, two rules) in a window `w` wide.

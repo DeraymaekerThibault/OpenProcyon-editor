@@ -225,8 +225,7 @@ fn paint(ui: &egui::Ui, rect: Rect, view: &PlanView, markers: &[MarkerIn], sel: 
         }
     }
     let h = view.world_half;
-    let world = Rect::from_two_pos(view.to_screen(rect, [-h, -h]), view.to_screen(rect, [h, h]));
-    p.rect_stroke(world, 0.0, Stroke::new(1.5, Color32::from_rgb(200, 90, 90)), StrokeKind::Middle);
+    paint_world_edge(&p, Rect::from_two_pos(view.to_screen(rect, [-h, -h]), view.to_screen(rect, [h, h])));
     for m in markers {
         let moved = sel.contains(m.index);
         let w = if moved { [m.pos[0] + delta[0], m.pos[1] + delta[1]] } else { m.pos };
@@ -236,12 +235,36 @@ fn paint(ui: &egui::Ui, rect: Rect, view: &PlanView, markers: &[MarkerIn], sel: 
         }
         draw_marker(&p, view, m, c);
         if moved {
-            p.circle_stroke(c, 9.0, Stroke::new(1.5, Color32::WHITE));
+            paint_selected(&p, c);
         }
         if !m.label.is_empty() && view.scale > 0.1 {
             p.text(c + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, &m.label, egui::FontId::monospace(10.0), Color32::GRAY);
         }
     }
+}
+
+/// The square of the world's edge (`world` on screen). The legend draws a small one with it.
+pub fn paint_world_edge(p: &egui::Painter, world: Rect) {
+    p.rect_stroke(world, 0.0, Stroke::new(1.5, Color32::from_rgb(200, 90, 90)), StrokeKind::Middle);
+}
+
+/// The ring around a selected marker centred at `c`.
+pub fn paint_selected(p: &egui::Painter, c: Pos2) {
+    p.circle_stroke(c, 9.0, Stroke::new(1.5, Color32::WHITE));
+}
+
+/// The turn handle above a selection, at `c`.
+pub fn paint_turn_handle(p: &egui::Painter, c: Pos2) {
+    p.circle_filled(c, 6.0, TURN_HANDLE);
+    p.circle_stroke(c, 6.0, Stroke::new(1.0, Color32::WHITE));
+}
+
+/// The turn handle's colour (its line to the selection's centre too).
+pub const TURN_HANDLE: Color32 = Color32::from_rgb(255, 170, 60);
+
+/// A marker of `kind` at `c`, facing up, as the plan draws it (the legend's samples).
+pub fn paint_marker(p: &egui::Painter, kind: MarkerKind, c: Pos2) {
+    draw_marker(p, &PlanView::default(), &MarkerIn::new(0, kind, [0.0, 0.0]), c);
 }
 
 fn draw_marker(p: &egui::Painter, view: &PlanView, m: &MarkerIn, c: Pos2) {

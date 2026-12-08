@@ -88,7 +88,9 @@ player on plan"; greyed out in the 3D view, which does not place); Selection (Du
 view a "3D view" row (Frame selection, Reload models, Scenery points). The picked nebula's form is in a "Nebulae" section of the
 side column, so it never pushes the plan down. Under the toolbar one mode line says what a click on the plan does now ("Click
 something to select it; ...", "Click the plan to place Test_Rock. Shift places more than one; Esc stops.", the selection and what a
-drag does), then the last message; an error comes first, in red.
+drag does), then the last message; an error comes first, in red. A "Legend" button at the plan's top right corner (closed at first,
+remembered for the session) lists every symbol the plan draws, each drawn by the plan's own painter (`src/map/legend.rs`; a test
+fails when a kind of marker is drawn without an entry).
 Not here: nebula polygons and teams (T8, T7), starts are moved and turned but not added, deleted or copied (T7), no z handle (T9),
 duplicates of several entries are one undo step each. `src/map_view.rs` is down to `short`. `--map <id>` shows a map at start
 (`tools/shot.sh ... --tab map --map test_map`; CI takes that picture of the synthetic map).
