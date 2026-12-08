@@ -73,6 +73,7 @@ a newer release exists, and the bottom line of the window links to it. Untick it
 
 **A mod is a folder.** "New mod..." makes one, "Open mod..." opens one. The name of the open mod is at the top left
 ("Mod: ..."); click it for "Open mod...", "New mod..." and "Close mod". Everything you change is saved in that folder.
+A folder is a mod when it has a `mod.json`: "Open mod..." refuses any other folder ("... is not a mod") and writes nothing there.
 
 **Original, changed, added.** Lists of ships, guns, bullets, maps and missions tag each entry:
 
@@ -121,8 +122,11 @@ where the two differ, the hover text includes "Key: ...". Hovering a problem sho
 This makes a mod that changes one number on an original ship, then plays it.
 
 1. On the Start screen, click "New mod...". A "New mod" window opens.
-2. Next to "Folder", click "Pick..." and choose an empty folder (not inside your game or the OpenProcyon folder). The "Id" box
-   fills in with the folder's name; change it if you like (letters, digits, `_` and `-`).
+2. Next to "Keep it in", click "Choose..." and choose the folder where you keep your mods (Documents, say; not inside your game).
+   This is not the mod itself: the mod gets a new folder of its own inside it. Type an "Id" (letters, digits, `-`, `_` and `.`,
+   no spaces): it names that new folder, and the window shows it ("The mod will be made in ..."). "Create mod" stays greyed out,
+   with the reason under it, while the id is missing or not allowed, a folder of that name already holds files, or the place is
+   inside your game's import or cannot be written to. The next "New mod..." starts in the same place (until you quit).
 3. Type your name in "Author" and choose a "Licence" (CC-BY-4.0 is the default).
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".

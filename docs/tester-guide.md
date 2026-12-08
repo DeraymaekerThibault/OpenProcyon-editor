@@ -25,9 +25,12 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 ## 1. Make a new mod
 
-1. Click "Mod: No mod open" at the top left, then "New mod...". Pick an empty folder outside your import and outside this repository, set the
-   Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
-2. The status line says "Made a new mod in <folder>." (the folder now has `mod.json` and `LICENSE`). The Mod tab shows the mod's
+1. Click "Mod: No mod open" at the top left, then "New mod...". Next to "Keep it in", "Choose..." a folder outside your import and outside this
+   repository (where you keep mods: the mod gets a new folder named after the Id inside it; "The mod will be made in ..." shows
+   it), set the Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
+2. The status line says "Made a new mod in <folder>/<id>." (that new folder has `mod.json` and `LICENSE`; nothing else is written
+   in the folder you chose). An Id whose folder already holds files is refused with the reason under "Create mod"; "Open mod..."
+   on a folder without `mod.json` says it "is not a mod" and writes nothing. The Mod tab shows the mod's
    details (`mod.json`) as a form, and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
    The problems drawer at the bottom opens by itself when a check finds problems and is closed while there are none; click the
    counts to open or close it.
