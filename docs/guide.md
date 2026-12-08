@@ -139,8 +139,9 @@ This makes a mod that changes one number on an original ship, then plays it.
 8. Click "Save". The bottom line says "Saved 1 file.", and the "⏺" goes. The mod is checked again; the
    counts at the top right should read 0 errors.
 9. Click the "Play-test" tab.
-10. Next to "Map", click "(choose a map)" and choose a map; type part of its name to shorten the list. Next to "Ship", click
-    "(no ship chosen)" and choose the ship you changed (it reads "(changed)").
+10. Next to "Map", click "(choose a map)" and choose a map under "Skirmish maps: your ship is used"; type part of its name to
+    shorten the list. Next to "Ship", click "(no ship chosen)" and choose the ship you changed (it reads "(changed)"). The line
+    under them says "A battle straight on ...: ... is your ship, against the game's default enemy ships."
 11. Click "Play-test". The editor checks the mod, then the game opens on that map with your ship. Close the game when you are done.
 12. To take your change back: on the Ships tab, select the ship and click "Revert to original", then "Save". Or press Ctrl+Z
     ("Undo") before you save.
@@ -440,8 +441,19 @@ the tab says what is saved and what cannot be changed that way.
   and ships and your mod's own, which come first and read "(added)" or "(changed)". An id the list does not have can still be
   used: type it and click "Use "..." (not in the list)" (or press Enter); a warning then says the game may not find it. The tab
   keeps the map and ship of each mod you open until you close the editor.
+- The Map list is grouped by what the game does with the map: "Skirmish maps: your ship is used", "Other maps: your ship is
+  used" (maps the skirmish lobby does not list), and "Missions: they place their own ships" (a map whose folder has a
+  `mission.json`). Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
+  its own fleets", "Not a skirmish map" or "Mission".
+- A line under the pickers says what will happen. On a skirmish or other map: "A battle straight on <map>: <ship> is your ship,
+  against the game's default enemy ships." With no ship chosen the game uses its default ship (the line names it). On a mission
+  the Ship list is greyed out: "A mission places its own ships, so the game ignores a ship chosen here.", and the line names the
+  way out (choose a map from "Skirmish maps: your ship is used").
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
-  ship on the map. The "Ship" is not used then.
+  ship on the map. An open map's players assemble their fleets; a map with its own fleets gives every player the fleet it places.
+  The "Ship" is greyed out then ("The skirmish lobby builds the fleets, so the ship is not used."); the line says to untick the
+  box to play your ship. On a mission or another map the box is greyed out: "Only a skirmish map can be played through the
+  skirmish lobby."
 - "Leave out your other mods" (ticked by default): the game loads this mod alone, without the other mods you have enabled in it.
   Untick it to test this mod together with them; the tab then lists which.
 - "Save unsaved changes first" (ticked by default): the game reads your saved files, so this saves before starting.

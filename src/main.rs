@@ -108,6 +108,7 @@ fn apply_flags(
     mut view: ResMut<ShipView>,
     mut link: ResMut<ships_panel::Linked>,
     mut maps: ResMut<maps_panel::State>,
+    mut playtest: ResMut<playtest_panel::State>,
 ) {
     let f = &flags.0;
     // The recently opened mods (the Start screen). A screenshot run (CI, scripts) leaves the list alone.
@@ -144,6 +145,11 @@ fn apply_flags(
         && let Some(p) = &mut project.project
     {
         maps.show_map(p, id);
+    }
+    // the Play-test tab starts with them chosen too
+    if *tab == Tab::Playtest {
+        playtest.map = f.map.clone().unwrap_or_default();
+        playtest.ship = f.ship.clone().unwrap_or_default();
     }
     maps.select_at_start(&f.select);
     maps.t12.on = f.points; // T12

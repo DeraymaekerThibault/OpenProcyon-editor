@@ -629,7 +629,7 @@ fn a_greyed_out_play_test_says_why_in_sight_and_the_reason_goes_once_it_can_star
     let (root, _assets, m) = world("playtest-why");
     let mut st = playtest_panel::State::default();
     playtest_panel::set_game_version(&mut st, Err(launch::GAME_NOT_FOUND.into()));
-    let choices = playtest_panel::Choices { maps: vec![playtest_panel::Choice { id: "red".into(), tag: "" }], ships: vec![] };
+    let choices = playtest_panel::Choices { maps: vec![playtest_panel::Choice { id: "red".into(), tag: "", kind: Some(playtest_panel::MapKind::Open) }], ships: vec![] };
     let mut rig = Rig::new((1000.0, 700.0), st, move |ui, st| playtest_panel::show(ui, st, Some(&m), 0, &choices));
     let has = |t: &[String], needle: &str| t.iter().filter(|x| x.contains(needle)).count();
     const NO_GAME: &str = "Locate the game first";
@@ -1026,5 +1026,52 @@ fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with
     rig.type_text("retail");
     rig.key(egui::Key::Enter);
     assert_eq!(rig.state().ship, "Ship_Retail");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_the_reason_in_sight() {
+    use openprocyon_editor::playtest_panel::{self, LOBBY_ONLY_SKIRMISH, NO_MAP, SHIP_MISSION};
+    let (mut rig, root, m) = playtest_tab("kinds", |assets, _| {
+        put(assets, "maps/open_sea/map.json", &json!({"name": "Open", "world_half": 1500.0, "skirmish": true, "assemble": true, "objects": []}));
+        put(assets, "maps/mission01/map.json", &json!({"name": "M1", "world_half": 1500.0, "objects": []}));
+        put(assets, "maps/mission01/mission.json", &json!({"ships": [], "rules": []}));
+    });
+    rig.click_text(NO_MAP);
+    let t = texts_of(&rig);
+    let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
+    // the maps where your ship is used first; the missions last
+    assert!(at("Skirmish maps: your ship is used") < at("open_sea") && at("open_sea") < at("red"), "{t:?}");
+    assert!(at("red") < at("Other maps: your ship is used") && at("Other maps: your ship is used") < at("mine (added)"), "{t:?}");
+    assert!(at("mine (added)") < at("Missions: they place their own ships") && at("Missions: they place their own ships") < at("mission01"), "{t:?}");
+    rig.click_text("mission01");
+    rig.state_mut().ship = "Ship_Retail".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Mission"), "the kind beside the map: {t:?}");
+    assert!(t.iter().any(|x| x.starts_with(SHIP_MISSION) && x.contains("to play Ship_Retail")), "the reason, in sight: {t:?}");
+    assert!(t.iter().any(|x| x == LOBBY_ONLY_SKIRMISH), "{t:?}");
+    assert!(hovering(&mut rig, "Ship_Retail (changed)").iter().any(|x| x == SHIP_MISSION), "and on the greyed-out picker");
+    // greyed out: a click does not open the list
+    rig.click_text("Ship_Retail (changed)");
+    assert!(!texts_of(&rig).iter().any(|x| x == "Your game's ships"));
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(!args.iter().any(|a| a == "--ship") && args.iter().any(|a| a == "mission01"), "{args:?}");
+    // a skirmish map: the ship is used, and the line says so
+    rig.state_mut().map = "red".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Skirmish map with its own fleets"), "{t:?}");
+    assert!(t.iter().any(|x| x.starts_with("A battle straight on red: Ship_Retail is your ship")), "{t:?}");
+    assert!(!t.iter().any(|x| x == LOBBY_ONLY_SKIRMISH));
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Retail"), "{args:?}");
+    // the lobby on a map with its own fleets: the ship is not used, and the way out is named
+    rig.click_text("Play through the skirmish lobby");
+    let t = texts_of(&rig);
+    assert!(
+        t.iter().any(|x| x.contains("every player gets the fleet red places for it") && x.ends_with("Untick \"Play through the skirmish lobby\" to play Ship_Retail.")),
+        "{t:?}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
