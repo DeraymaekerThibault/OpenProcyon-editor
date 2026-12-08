@@ -502,7 +502,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         });
     }
     // The mode line: what a click on the plan does now, then the last message.
-    let mode = mode_text(st, &selection_text);
+    let mode = mode_text(st, &selection_text, turnable);
     message(ui, st, &mode);
     // T7: a player picked in the side column selects its start on the plan
     if let Some(r) = st.players.take_plan_select() {
@@ -692,7 +692,7 @@ fn message(ui: &mut egui::Ui, st: &State, mode: &str) {
 
 /// What a click on the plan (or in the 3D view) does right now, in one sentence: the placing tool that is on, else what selecting
 /// and dragging do. `selection` is [`view2d::describe`] of the selection.
-fn mode_text(st: &State, selection: &str) -> String {
+fn mode_text(st: &State, selection: &str, turnable: bool) -> String {
     let selected = !st.sel.is_empty();
     if st.v3.on {
         return if selected {
@@ -714,7 +714,8 @@ fn mode_text(st: &State, selection: &str) -> String {
         (None, None) => {}
     }
     if selected {
-        format!("{selection}. Drag to move it; the orange handle turns it.")
+        // placed ships have no heading of their own: no handle to turn them
+        format!("{selection}. Drag to move it{}.", if turnable { "; the orange handle turns it" } else { "" })
     } else {
         "Click something to select it; drag to move it, or drag on empty space to select several.".into()
     }
@@ -1254,7 +1255,7 @@ mod tests {
             let mut h = 0.0;
             ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() }, |ui| {
                 let before = ui.cursor().min.y;
-                message(ui, &st, &mode_text(&st, ""));
+                message(ui, &st, &mode_text(&st, "", true));
                 h = ui.cursor().min.y - before;
             })
             .textures_delta
@@ -1531,7 +1532,7 @@ mod tests {
     fn the_mode_line_says_what_a_click_does_for_each_tool() {
         let (root, mut rig) = Rig::new("mode");
         rig.open_red();
-        let mode = |rig: &Rig| mode_text(&rig.st, "Scenery Isle_A #1: x -100.0");
+        let mode = |rig: &Rig| mode_text(&rig.st, "Scenery Isle_A #1: x -100.0", true);
         assert!(mode(&rig).starts_with("Click something to select it"), "{}", mode(&rig));
         rig.st.place = Some("Rock_B".into());
         assert_eq!(mode(&rig), "Click the plan to place Rock_B. Shift places more than one; Esc stops.");
@@ -1546,6 +1547,8 @@ mod tests {
         rig.st.players.armed = None;
         rig.st.sel.add(0);
         assert!(mode(&rig).starts_with("Scenery Isle_A #1: x -100.0. Drag to move it"), "{}", mode(&rig));
+        assert!(mode(&rig).contains("orange handle"), "{}", mode(&rig));
+        assert_eq!(mode_text(&rig.st, "Ship 1", false), "Ship 1. Drag to move it.", "a placed ship has no handle to turn it");
         rig.st.v3.on = true;
         assert!(mode(&rig).contains("blue arrow"), "{}", mode(&rig));
         let _ = std::fs::remove_dir_all(&root);
