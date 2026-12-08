@@ -599,6 +599,17 @@ pub fn place_click(st: &mut Panel, project: &mut Project, id: &str, at: [f32; 2]
     }
 }
 
+/// One ship's place of a formation preview at `c`, linked to the lead ship at `lead`, radius `r` on screen; `number` when its
+/// player is selected (drawn brighter, numbered). The legend draws one with it.
+pub fn paint_slot(painter: &egui::Painter, lead: egui::Pos2, c: egui::Pos2, r: f32, number: Option<usize>) {
+    let col = if number.is_some() { Color32::from_rgb(140, 255, 160) } else { Color32::from_rgb(90, 200, 110).gamma_multiply(0.55) };
+    painter.line_segment([lead, c], Stroke::new(1.0, col.gamma_multiply(0.5)));
+    painter.circle_stroke(c, r, Stroke::new(if number.is_some() { 1.5 } else { 1.0 }, col));
+    if let Some(n) = number {
+        painter.text(c, egui::Align2::CENTER_CENTER, n.to_string(), egui::FontId::monospace(10.0), col);
+    }
+}
+
 /// Draws every start's formation slots on the plan: a circle of the previewed ship's size at each slot, the selected player's
 /// brighter, and its slot numbers.
 pub fn draw_formations(painter: &egui::Painter, view: &PlanView, rect: Rect, map: &Value, st: &Panel) {
@@ -611,16 +622,10 @@ pub fn draw_formations(painter: &egui::Painter, view: &PlanView, rect: Rect, map
             continue;
         }
         let on = st.selected == Some(i);
-        let col = if on { Color32::from_rgb(140, 255, 160) } else { Color32::from_rgb(90, 200, 110).gamma_multiply(0.55) };
         let r = (st.radius * view.scale).max(3.0);
         let lead = view.to_screen(rect, slots[0]);
         for (n, s) in slots.iter().enumerate().skip(1) {
-            let c = view.to_screen(rect, *s);
-            painter.line_segment([lead, c], Stroke::new(1.0, col.gamma_multiply(0.5)));
-            painter.circle_stroke(c, r, Stroke::new(if on { 1.5 } else { 1.0 }, col));
-            if on {
-                painter.text(c, egui::Align2::CENTER_CENTER, n.to_string(), egui::FontId::monospace(10.0), col);
-            }
+            paint_slot(painter, lead, view.to_screen(rect, *s), r, on.then_some(n));
         }
     }
 }

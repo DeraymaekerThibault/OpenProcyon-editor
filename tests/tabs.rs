@@ -114,19 +114,83 @@ fn the_backdrop_path_and_message_of_one_map_are_not_shown_on_another() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Round-4 backlog: the "Place scenery" list's filter has the focus when the list opens, so typing filters at once.
+/// Round-4 backlog: the "Scenery..." list's filter has the focus when the list opens, so typing filters at once.
 #[test]
 fn the_place_scenery_filter_takes_the_focus_when_the_list_opens() {
     let (mut rig, root) = maps_tab("place-filter", 1000.0);
     show_map(&mut rig, "red");
-    rig.click_text("Place scenery...");
+    rig.click_text("Scenery...");
     assert!(rig.focused(), "a widget has the focus once the list is open");
     rig.type_text("Isle");
     assert!(rig.texts().iter().any(|d| d.text == "Isle"), "the typed text went into the filter box");
     // closed and opened again: the filter takes the focus again
     rig.key(egui::Key::Escape);
-    rig.click_text("Place scenery...");
+    rig.click_text("Scenery...");
     assert!(rig.focused(), "the filter has the focus again after reopening");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// UX review: the toolbar reads as labelled groups (View, Snap, Add, Selection), left to right then top to bottom, and each
+/// group's controls sit to the right of its name.
+#[test]
+fn the_maps_toolbar_is_in_labelled_groups_in_reading_order() {
+    let (mut rig, root) = maps_tab("groups", 1000.0);
+    show_map(&mut rig, "red");
+    let at = |rig: &Rig<Tab>, text: &str| rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect;
+    let (view, add, selection) = (at(&rig, "View"), at(&rig, "Add"), at(&rig, "Selection"));
+    assert!(view.min.y < add.min.y && add.min.y < selection.min.y, "View, then Add, then Selection: {view:?} {add:?} {selection:?}");
+    assert!(at(&rig, "Snap").min.x > view.min.x, "Snap follows View");
+    // a narrow canvas wraps a group's controls onto more lines, still to the right of its name and above the next group
+    let below = |r: egui::Rect| r.translate(egui::vec2(0.0, 1000.0));
+    for (group, next, controls) in [
+        (view, add, &["2D plan", "3D view", "Fit"][..]),
+        (add, selection, &["Scenery...", "Mine...", "New nebula", "Player"]),
+        (selection, below(selection), &["Duplicate", "Delete", "Turn"]),
+    ] {
+        for c in controls {
+            let r = at(&rig, c);
+            assert!(r.min.x > group.max.x && r.min.y > group.min.y - 4.0 && r.max.y < next.min.y, "{c} is in its group: {r:?} {group:?}");
+        }
+    }
+    let column = at(&rig, "Map settings").min.x;
+    for c in ["Fit", "Grid", "Angle", "Objects", "Player", "Turn"] {
+        assert!(at(&rig, c).max.x < column, "{c} wraps before the side column at {column}: {:?}", at(&rig, c));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// UX review: one line under the toolbar says what a click on the plan does now; choosing a placing tool changes it, in place.
+#[test]
+fn the_mode_line_says_what_a_click_does_and_changes_when_a_tool_is_chosen() {
+    let (mut rig, root) = maps_tab("mode-line", 1000.0);
+    show_map(&mut rig, "red");
+    let line = |rig: &Rig<Tab>| rig.texts().into_iter().find(|d| d.text.starts_with("Click ")).unwrap_or_else(|| panic!("no mode line"));
+    let idle = line(&rig);
+    assert!(idle.text.starts_with("Click something to select it"), "{}", idle.text);
+    assert!(!rig.texts().iter().any(|d| d.text == "Nothing selected."), "the selection is said on the mode line, not a line of its own");
+    rig.click_text("Scenery...");
+    let item = rig.texts().into_iter().find(|d| d.text.starts_with("Isle_A")).expect("Isle_A is offered").text;
+    rig.click_text(&item);
+    let placing = line(&rig);
+    assert!(placing.text.starts_with("Click the plan to place Isle_A."), "{}", placing.text);
+    assert_eq!(placing.rect.min.y, idle.rect.min.y, "the mode line stays where it was");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// UX review: a "Legend" button over the plan opens a list of every symbol the plan draws with its meaning; closed at first.
+#[test]
+fn the_plan_legend_opens_on_demand_and_lists_every_symbol() {
+    let (mut rig, root) = maps_tab("legend", 1000.0);
+    show_map(&mut rig, "red");
+    let has = |rig: &Rig<Tab>, text: &str| rig.texts().iter().any(|d| d.text == text);
+    let meanings = openprocyon_editor::map::legend::ENTRIES.map(|(_, text)| text);
+    assert!(has(&rig, "Legend") && !has(&rig, meanings[0]), "closed at first");
+    rig.click_text("Legend");
+    for m in meanings {
+        assert!(has(&rig, m), "the legend lists {m:?}");
+    }
+    rig.click_text("Legend");
+    assert!(!has(&rig, meanings[0]), "closed again");
     let _ = std::fs::remove_dir_all(&root);
 }
 

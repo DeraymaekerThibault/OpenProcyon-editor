@@ -6,13 +6,24 @@ use bevy_egui::egui::{self, Color32};
 /// The status line (error or info). It always takes one line of height, empty or not, and is cut with "..." when long (the whole text
 /// on hover), so that what is below it does not jump when a message comes or goes.
 pub fn status_line(ui: &mut egui::Ui, text: &str, colour: Option<Color32>) {
+    let mut rich = egui::RichText::new(text);
+    if let Some(c) = colour {
+        rich = rich.color(c);
+    }
+    status_line_parts(ui, &[rich]);
+}
+
+/// [`status_line`] of several pieces in a row, each with its own colour (the Maps tab's mode line: what a click does, then the last
+/// message). One line of height always, cut with "..." when long; the whole text on hover.
+pub fn status_line_parts(ui: &mut egui::Ui, parts: &[egui::RichText]) {
     let height = ui.text_style_height(&egui::TextStyle::Body);
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let mut rich = egui::RichText::new(text);
-        if let Some(c) = colour {
-            rich = rich.color(c);
+        let mut job = egui::text::LayoutJob::default();
+        for p in parts {
+            p.clone().append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
         }
-        ui.add(egui::Label::new(rich).truncate()).on_hover_text(text);
+        let whole: String = parts.iter().map(|p| p.text()).collect();
+        ui.add(egui::Label::new(job).truncate()).on_hover_text(whole);
     });
 }
 
@@ -56,6 +67,23 @@ pub fn reserved(ui: &mut egui::Ui, height: &mut f32, show: bool, add: impl FnOnc
         }
     });
     *height = height.max(r.response.rect.height());
+}
+
+/// The width of a toolbar group's name ([`group_row`]): wide enough for "Selection", so the groups' controls line up.
+pub const GROUP_NAME_W: f32 = 64.0;
+
+/// One group of a toolbar: its `name` in weak text in a column of [`GROUP_NAME_W`] (`hover` says what the group is for), then the
+/// group's controls, which wrap under each other when the row is too narrow.
+pub fn group_row<R>(ui: &mut egui::Ui, name: &str, hover: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let size = egui::vec2(GROUP_NAME_W, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(size);
+            ui.weak(name).on_hover_text(hover);
+        });
+        ui.horizontal_wrapped(add).inner
+    })
+    .inner
 }
 
 /// `widget`, greyed out while `why_not` is given: then hovering it shows that text, which says in plain words what to do to enable
