@@ -5,7 +5,8 @@
 //! `classic/menu.rs`, `docs/missions.md` section 2) and are PROVISIONAL as a format: the engine has no map schema and no `format`
 //! key yet. What the engine reads, and what this file assumes beyond it:
 //!
-//! - read in engine code: `objects[]` (`type`, `scene`, `id`, `pos`, `rot`), `ships[]` (`id`, `type`, `player`, `pos`, `rot`),
+//! - read in engine code: `objects[]` (`type`, `scene`, `id`, `pos`, `rot`), `ships[]` (`id`, `type`, `player`, `pos`,
+//!   `name`, `primary`; not `rot`: a placed fleet faces its player's `forward`),
 //!   `mines[]` (`type`, `id`, `pos`), `players[]` (`name`, `team`, `start`, `forward`, `formation`, `playable`, `race`), `teams[]`
 //!   (`name_id`), `nebulae[]` (`name`, `polygon`, `cloud`, `storm`, `sound_distance`), `world_half`, `sky`, `lighting`, `backdrop`.
 //! - PROVISIONAL (not seen read by the engine here, or only documented): `name` and `skirmish` as top-level keys
@@ -420,6 +421,13 @@ pub const TEAM_NAME_KEY: &str = "name_id";
 
 /// The key of the owner of a pre-placed ship, as the last pointer segment of an edit.
 pub const SHIP_PLAYER_KEY: &str = "player";
+
+/// A new pre-placed ship of class `ty` for player `owner` at `pos` (engine `MapShipDoc`: `type`, `player`, `pos`; `id` is the
+/// project's to give). No `rot`: the engine turns a placed fleet to its player's `forward`, and no `name` or `primary`: the class's
+/// name pool and the map order stand in for them (v0.3.1 `menu/skirmish.rs` `placed_fleet`).
+pub fn new_ship(ty: &str, owner: usize, pos: [f64; 3]) -> Value {
+    serde_json::json!({"type": ty, SHIP_PLAYER_KEY: owner, "pos": pos})
+}
 
 /// The key of the owner of a scenery object (a base): an index into the map's (or its mission's) players, -1 for nobody.
 pub const OBJECT_PLAYER_KEY: &str = "player";
