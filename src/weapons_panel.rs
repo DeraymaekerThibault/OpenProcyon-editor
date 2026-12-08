@@ -303,9 +303,11 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             let rows = entry_rows(&project.docs[i], "");
-            let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false }).collect();
+            let list: Vec<crate::entity_list::Row> =
+                rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false, deletable: false }).collect();
             let hover = "A copy of this entry under a new name (an original entry's copy carries the game's data: change what you need)";
-            match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), Some(hover)) {
+            let menu = crate::entity_list::Menu { duplicate: Some(hover), delete: None };
+            match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), menu) {
                 Some(crate::entity_list::Act::Select(name)) => {
                     st.selected = Some(name);
                     st.focus = None;
@@ -323,7 +325,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Err(e) => st.status = e,
                     }
                 }
-                None => {}
+                // the weapons list offers no Delete (a gun or bullet entry is removed in its form)
+                Some(crate::entity_list::Act::Delete(_)) | None => {}
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("New {}", table.word()));
@@ -454,9 +457,9 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             let names: Vec<&str> = doc.as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str).filter(|k| !k.starts_with('$')).collect();
             // every entry of the import is retail
-            let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "original", unsaved: false }).collect();
+            let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "original", unsaved: false, deletable: false }).collect();
             if let Some(crate::entity_list::Act::Select(name)) =
-                crate::entity_list::show(ui, "weapon-list-retail", &list, &mut st.filter, st.selected.as_deref(), (height - 40.0).max(120.0), None)
+                crate::entity_list::show(ui, "weapon-list-retail", &list, &mut st.filter, st.selected.as_deref(), (height - 40.0).max(120.0), Default::default())
             {
                 st.selected = Some(name);
                 st.focus = None;

@@ -3,6 +3,7 @@
 
 pub mod checks;
 pub mod compare;
+pub mod delete;
 pub mod dotenv;
 pub mod edit;
 pub mod entity_list;

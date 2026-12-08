@@ -395,6 +395,37 @@ fn an_original_mission_reads_changed_as_soon_as_it_is_edited_and_original_again_
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The maintainer's report: a duplicated ship can be deleted again from the Ships tab. The window lists the files and Cancel keeps
+/// them; Delete removes the mod's folder, drops the document and selects the next ship; an original ship offers no Delete.
+#[test]
+fn a_ship_only_the_mod_has_is_deleted_after_a_confirmation_and_an_original_one_offers_no_delete() {
+    let (mut rig, root) = ships_tab("delete_ship", |m| {
+        put(m, "ships/Ship_New/ship.json", &json!({"extends": "Ship_Retail", "model": "Ship_Retail", "points": 12}));
+        std::fs::write(m.join("ships/Ship_New/notes.txt"), "mine").unwrap();
+    });
+    let m = rig.state().0.project.as_ref().unwrap().dir.clone();
+    rig.settle();
+    rig.click_text("Delete ship...");
+    let t = texts_of(&rig);
+    for want in ["Delete ship Ship_New?", "ships/Ship_New/notes.txt", "ships/Ship_New/ship.json", openprocyon_editor::delete::NO_UNDO] {
+        assert!(t.contains(&want.to_string()), "{want} in {t:?}");
+    }
+    rig.click_text("Cancel");
+    assert!(m.join("ships/Ship_New/ship.json").is_file() && rig.state().1.confirm.is_none(), "Cancel removes nothing");
+    rig.click_text("Delete ship...");
+    rig.click_text("Delete");
+    rig.settle();
+    assert!(!m.join("ships/Ship_New").exists(), "the folder is gone");
+    let (ps, st, _) = rig.state();
+    assert!(ps.project.as_ref().unwrap().doc("ships/Ship_New/ship.json").is_none());
+    assert_eq!(st.selected.as_deref(), Some("Ship_Retail"), "the next ship is selected");
+    assert_eq!(st.released.as_deref(), Some("ships/Ship_New/ship.json"), "the 3D view is asked to let go of it");
+    assert!(st.status.starts_with("Deleted ship Ship_New"), "{}", st.status);
+    assert!(!texts_of(&rig).contains(&"Delete ship...".to_string()), "an original ship has no Delete");
+    assert!(root.join("assets/ships/Ship_Retail/ship.json").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn y_of_any<S>(rig: &Rig<S>, text: &str) -> f32 {
     rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.min.y
 }

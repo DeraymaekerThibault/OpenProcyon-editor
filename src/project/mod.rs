@@ -761,6 +761,54 @@ impl Project {
         self.do_step(rel, &format!("Revert {pointer} in {rel}"), vec![edit])
     }
 
+    /// The files in the mod's folder `rel_dir` and below it, relative to the mod folder and sorted; empty when there is no such folder.
+    pub fn files_under(&self, rel_dir: &str) -> Vec<String> {
+        fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let (p, r) = (e.path(), format!("{rel}/{name}"));
+                if e.file_type().is_ok_and(|t| t.is_dir()) { walk(&p, &r, out) } else { out.push(r) }
+            }
+        }
+        let mut out = vec![];
+        if check_rel(rel_dir).is_ok() {
+            walk(&self.dir.join(rel_dir), rel_dir, &mut out);
+        }
+        out.sort();
+        out
+    }
+
+    /// Deletes the mod's own folder `rel_dir` (`ships/<id>`, `maps/<id>`) with every file in it, through the write guard, and forgets
+    /// every open document below it with its undo and redo steps (an undo must not bring back a document whose file is gone, nor
+    /// edit one that is not there). Refused when the import has that folder (an original ship or map: the mod's changes to it are
+    /// reverted, not deleted) and when the folder is a link. A folder that does not exist (a document never saved) only drops the
+    /// documents. Not an undo step. Rebuilds the overlay; returns the files removed.
+    pub fn delete_own_folder(&mut self, rel_dir: &str) -> Result<Vec<String>, String> {
+        check_rel(rel_dir)?;
+        if self.import.as_ref().is_some_and(|i| i.join(rel_dir).exists()) {
+            return Err(format!("{rel_dir}: your game has this folder too; only the mod's own folders are deleted (revert the changes instead)"));
+        }
+        let path = self.dir.join(rel_dir);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{rel_dir}: a link to another folder, not deleted (remove the link by hand)"));
+        }
+        let files = self.files_under(rel_dir);
+        if path.exists() {
+            guard::remove_dir_all(&path, self.import.as_deref())?;
+            // the folder above (`ships`, `maps`) goes too when it is left empty, never the mod folder itself
+            if let Some(up) = path.parent().filter(|u| *u != self.dir && u.starts_with(&self.dir)) {
+                let _ = guard::remove_empty_dir(up, self.import.as_deref());
+            }
+        }
+        let prefix = format!("{rel_dir}/");
+        self.docs.retain(|d| !d.rel.starts_with(&prefix));
+        self.undo.retain(|c| !c.rel.starts_with(&prefix));
+        self.redo.retain(|c| !c.rel.starts_with(&prefix));
+        self.rebuild()?;
+        Ok(files)
+    }
+
     /// Looks at the files of the open documents (about once a second). A changed file of a clean document is reloaded; one of a
     /// document with unsaved edits is announced as a conflict (once) and both versions are kept until [`Project::resolve_reload`] or
     /// [`Project::resolve_keep`]. The overlay is rebuilt when anything changed.

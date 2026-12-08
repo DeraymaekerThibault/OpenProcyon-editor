@@ -294,6 +294,13 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   another ship goes back to its parent but stays; a ship new in the mod has nothing to revert to and offers nothing. Deletion goes through
   the guard and shows as "deleted: back to the original".
 - A document is unsaved only when saving would change the file: undoing back, or resetting every field by hand, is clean again.
+- Delete a ship only the mod has ("Delete ship..." in the ship's header and in the list's right-click menu; absent on one of your game's
+  ships, which has "Revert to original"): a confirmation window (`delete::window`) names the ship, lists every file of `ships/<id>` in the
+  mod, says Undo cannot bring them back, and lists what in the mod uses it (other ships of the mod based on it or naming it as `model` /
+  `geometry`, missions of the mod placing it; PROVISIONAL: only those places are looked in). With dependants Cancel comes first and has
+  the focus; they are never changed. Delete removes the folder through the guard (`Project::delete_own_folder`, refused for a folder
+  the import has and for a link), drops the document and every undo and redo step of it (undo cannot bring it back), selects the next
+  ship, lets the 3D view go of it, says what was removed and checks again. A ship never saved has no file: the same window says so.
 
 Also: the weapons tab keeps its buttons in place (the file's "Revert all guns to original" above the list, the entry's next to the entry form,
 both drawn disabled instead of disappearing); the 3D header counts shown layers ("10 layers (+2 damage variants)").

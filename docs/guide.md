@@ -162,6 +162,20 @@ To make a ship from an existing one instead, open "New ship...", type the "Id", 
 "Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
 also right-click a ship in the list and click "Duplicate".
 
+### Delete a ship of your mod
+
+A ship only your mod has (tagged "[added]", for example a duplicate you no longer want) can be deleted from the editor:
+
+1. Select it in the Ships tab and click "Delete ship..." under its name, or right-click it in the list and click "Delete ship...".
+2. A window lists the folder that goes (`ships/<id>` in your mod) and every file in it, and says that deleted files cannot be brought
+   back with Undo. If other ships of your mod are based on it or use its model, or a mission of your mod places it, the window
+   lists them too: they are not changed, and the check shows what no longer works. "Cancel" is then the default button.
+3. Click "Delete" to remove the folder, or "Cancel" to keep everything. The bottom line says what was removed; the next ship in the
+   list is selected.
+
+A ship you started and never saved has no files: the same window says so, and deleting drops it. One of your game's ships has no
+"Delete ship...": "Revert to original" takes your mod's changes to it back instead.
+
 ### Place its points in 3D
 
 Guns, engines, wakes, flags and the other points sit on the hull. You place them in the 3D view.
@@ -436,8 +450,8 @@ The line at the bottom of the window shows the last message, cut short when long
 
 Some things the editor cannot do yet:
 
-- It has no button to delete a whole ship, map or mission of your mod. Close the editor and remove its folder from your mod folder
-  by hand.
+- It has no button to delete a whole map or mission of your mod. Close the editor and remove its folder from your mod folder
+  by hand. (Ships: see "Delete a ship of your mod".)
 - Boarding points cannot be placed; they come from the model.
 - The Maps tab cannot place ships on a map; missions place ships on "Ships and players".
 - A sound for a speech line is copied in by typing its path; there is no file picker for it.

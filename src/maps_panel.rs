@@ -574,9 +574,9 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             (m.id.clone(), tag, unsaved)
         })
         .collect();
-    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();
+    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable: false }).collect();
     let height = (ui.available_height() - 110.0).max(100.0);
-    if let Some(crate::entity_list::Act::Select(id)) = crate::entity_list::show(ui, "map-list", &list, &mut st.list_filter, st.map.as_deref(), height, None) {
+    if let Some(crate::entity_list::Act::Select(id)) = crate::entity_list::show(ui, "map-list", &list, &mut st.list_filter, st.map.as_deref(), height, Default::default()) {
         st.show_map(project, &id);
     }
     ui.horizontal(|ui| {

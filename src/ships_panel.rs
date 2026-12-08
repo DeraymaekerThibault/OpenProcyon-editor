@@ -260,6 +260,108 @@ pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Resu
     Ok(())
 }
 
+// ---------------------------------------------------------------- deleting a ship of the mod
+
+/// The hover text of a Delete control's absence on one of your game's ships (the header shows no Delete there).
+pub const ORIGINAL_NOT_DELETED: &str = "This is one of your game's ships: use Revert to original to drop the mod's changes";
+
+/// Whether your game has the ship `id` (an original ship: never deleted, its changes are reverted).
+pub fn is_original_ship(project: &Project, id: &str) -> bool {
+    project.import.as_ref().is_some_and(|i| i.join(ship_rel(id)).is_file())
+}
+
+/// Whether the ship `id` can be deleted: a ship only the mod has, saved in its folder or started in this session; never one of
+/// your game's.
+pub fn can_delete(project: &Project, id: &str) -> bool {
+    check_new_id(id).is_ok() && !is_original_ship(project, id) && (project.dir.join("ships").join(id).is_dir() || project.doc(&ship_rel(id)).is_some_and(|d| !d.edited.is_null()))
+}
+
+/// What else in the mod uses the ship `id`, one sentence each: the mod's other ships whose file is based on it (`extends`) or names
+/// it as `model` / `geometry`, and the mod's missions that place it (`ships` of `mission.json`, by `type`). Unsaved documents count
+/// as they are now. PROVISIONAL: only these places are looked in (a ship id named elsewhere, e.g. a script, is not found).
+pub fn ship_dependants(project: &Project, id: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut others: BTreeSet<String> = mod_ship_ids(project).into_iter().collect();
+    others.extend(project.docs.iter().filter(|d| !d.edited.is_null()).filter_map(|d| ship_id_of(&d.rel)).map(str::to_string));
+    others.remove(id);
+    let raw = |rel: &str| std::fs::read(project.dir.join(rel)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+    for o in &others {
+        let rel = ship_rel(o);
+        let (extends, file) = match project.doc(&rel) {
+            Some(d) => (d.parent.clone(), d.edited.clone()),
+            None => {
+                let f = raw(&rel);
+                (f.get("extends").and_then(Value::as_str).map(str::to_string), f)
+            }
+        };
+        let names = |k: &str| file.get(k).and_then(Value::as_str) == Some(id);
+        let how: Vec<&str> = [(extends.as_deref() == Some(id), "is based on it"), (names("model"), "uses its model"), (names("geometry"), "uses its geometry")]
+            .into_iter()
+            .filter_map(|(yes, s)| yes.then_some(s))
+            .collect();
+        if !how.is_empty() {
+            out.push(format!("Ship {o} {}", crate::delete::and_list(&how)));
+        }
+    }
+    let mut missions: BTreeSet<String> = std::fs::read_dir(project.dir.join("maps"))
+        .map(|rd| rd.flatten().filter(|e| e.path().join(crate::mission::doc::MISSION_FILE).is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    let mission_id = |rel: &str| rel.strip_prefix("maps/")?.strip_suffix(&format!("/{}", crate::mission::doc::MISSION_FILE)).filter(|m| !m.contains('/')).map(str::to_string);
+    missions.extend(project.docs.iter().filter(|d| d.dirty || !d.own.is_null()).filter_map(|d| mission_id(&d.rel)));
+    for m in missions {
+        let rel = format!("maps/{m}/{}", crate::mission::doc::MISSION_FILE);
+        let mission = project.doc(&rel).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, &rel).ok()).unwrap_or_else(|| raw(&rel));
+        let n = mission.get("ships").and_then(Value::as_array).map_or(0, |s| s.iter().filter(|s| s.get("type").and_then(Value::as_str) == Some(id)).count());
+        if n > 0 {
+            out.push(format!("Mission {m} places it ({n} ship{})", if n == 1 { "" } else { "s" }));
+        }
+    }
+    out
+}
+
+/// The confirmation window's content for deleting the ship `id`: its folder's files, unsaved changes, and what uses it.
+pub fn delete_confirm(project: &Project, id: &str) -> crate::delete::Confirm {
+    let folder = format!("ships/{id}");
+    let files = project.files_under(&folder);
+    let mut notes = vec![];
+    if !files.is_empty() && project.doc(&ship_rel(id)).is_some_and(|d| d.dirty) {
+        notes.push("Its unsaved changes are dropped too.".to_string());
+    }
+    crate::delete::Confirm { title: format!("Delete ship {id}?"), folder, files, notes, dependants: ship_dependants(project, id) }
+}
+
+/// Deletes the ship `id` of the mod (its folder `ships/<id>` and its document, see [`Project::delete_own_folder`]); refused for one
+/// of your game's ships. Returns the files removed (none for a ship never saved).
+pub fn delete_ship(project: &mut Project, id: &str) -> Result<Vec<String>, String> {
+    if !can_delete(project, id) {
+        return Err(if is_original_ship(project, id) { ORIGINAL_NOT_DELETED.to_string() } else { format!("{id}: no ship of the mod to delete") });
+    }
+    project.delete_own_folder(&format!("ships/{id}"))
+}
+
+/// What the status line says after `id` was deleted with `files`.
+pub fn deleted_status(id: &str, files: &[String]) -> String {
+    match files.len() {
+        0 => format!("Deleted the new ship {id} (it was never saved)."),
+        n => format!("Deleted ship {id}: removed ships/{id} from the mod ({n} file{}).", if n == 1 { "" } else { "s" }),
+    }
+}
+
+/// The entry to select once `id` is gone from `ids` (the list as it was shown): the one after it, else the one before, else none.
+pub fn neighbour(ids: &[String], id: &str) -> Option<String> {
+    let at = ids.iter().position(|i| i == id)?;
+    ids.get(at + 1).or_else(|| at.checked_sub(1).and_then(|b| ids.get(b))).cloned()
+}
+
+/// After a delete: the 3D view lets go of the deleted ship if it shows it (it is emptied and unlinked).
+pub fn release_view(st: &mut State, view: &mut ShipView, link: &mut Linked) {
+    let Some(rel) = st.released.take() else { return };
+    if link.rel.as_deref() == Some(rel.as_str()) || ship_id_of(&rel) == Some(view.ship_id.as_str()) {
+        view.clear();
+        *link = Linked::default();
+    }
+}
+
 // ---------------------------------------------------------------- the 3D link
 
 /// Which project ship the 3D view shows, so its edits go to that document. Cleared by loading anything else into the view.
@@ -405,6 +507,10 @@ pub struct State {
     schema: Option<Value>,
     /// Edit the mounts of fixed guns in the form too (off: listed read-only above it, [`crate::ship_view::guns`]).
     pub edit_fixed: bool,
+    /// The ship being asked about in the delete window, and what the window shows.
+    pub confirm: Option<(String, crate::delete::Confirm)>,
+    /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
+    pub released: Option<String>,
 }
 
 impl State {
@@ -414,6 +520,7 @@ impl State {
         self.focus = None;
         self.status.clear();
         self.compare_with.clear();
+        self.confirm = None;
     }
 
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
@@ -463,6 +570,33 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             detail_column(ui, st, ps, &schema, &root, height);
         });
     });
+    let shown: Vec<String> = ship_rows(&listing, entry.as_ref(), &unsaved, "").into_iter().map(|r| r.id).collect();
+    delete_window(ui.ctx(), st, ps, &shown);
+}
+
+/// Asks [`State::confirm`]'s question; on Delete deletes the ship, selects its neighbour in `shown` (the list as it was), lets the
+/// 3D view go of it, says what was removed and checks the mod again (as after a save).
+fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::State, shown: &[String]) {
+    let Some((id, confirm)) = &st.confirm else { return };
+    let Some(answer) = crate::delete::window(ctx, confirm) else { return };
+    let id = id.clone();
+    st.confirm = None;
+    if answer == crate::delete::Answer::Cancel {
+        return;
+    }
+    let Some(p) = &mut ps.project else { return };
+    match delete_ship(p, &id) {
+        Ok(files) => {
+            if st.selected.as_deref() == Some(id.as_str()) {
+                st.selected = neighbour(shown, &id);
+                st.focus = None;
+            }
+            st.released = Some(ship_rel(&id));
+            st.status = deleted_status(&id, &files);
+            ps.check();
+        }
+        Err(e) => st.status = e,
+    }
 }
 
 /// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
@@ -471,9 +605,14 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         ui.weak("No mod open: the game's own ships, read-only.");
     }
     let rows = ship_rows(listing, entry, unsaved, "");
-    let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved }).collect();
-    let duplicate = ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)");
-    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 120.0).max(120.0), duplicate) {
+    let deletable = |id: &str| ps.project.as_ref().is_some_and(|p| can_delete(p, id));
+    let list: Vec<crate::entity_list::Row> =
+        rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable(&r.id) }).collect();
+    let menu = crate::entity_list::Menu {
+        duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
+        delete: Some("Delete ship..."),
+    };
+    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 120.0).max(120.0), menu) {
         Some(crate::entity_list::Act::Select(id)) => {
             st.selected = Some(id);
             st.focus = None;
@@ -490,6 +629,11 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     }
                     Err(e) => st.status = e,
                 }
+            }
+        }
+        Some(crate::entity_list::Act::Delete(id)) => {
+            if let Some(p) = &ps.project {
+                st.confirm = Some((id.clone(), delete_confirm(p, &id)));
             }
         }
         None => {}
@@ -544,18 +688,28 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut edits = vec![];
     let mut typing = false;
     let mut revert = false;
+    let mut ask_delete = false;
+    let deletable = can_delete(project, &id);
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
         let (note, how) = doc_note(doc, &id);
         ui.label(note).on_hover_text(how);
-        if doc.can_revert()
-            && ui
-                .button(if doc.is_retail_layer() { "Revert to original" } else { "Revert to parent" })
-                .on_hover_text("Take every change of the mod in this ship back to the ship below it (one undo step); saving deletes the mod's file when nothing is left")
-                .clicked()
-        {
-            revert = true;
+        if doc.can_revert() || deletable {
+            ui.horizontal(|ui| {
+                if doc.can_revert()
+                    && ui
+                        .button(if doc.is_retail_layer() { "Revert to original" } else { "Revert to parent" })
+                        .on_hover_text("Take every change of the mod in this ship back to the ship below it (one undo step); saving deletes the mod's file when nothing is left")
+                        .clicked()
+                {
+                    revert = true;
+                }
+                // only a ship the mod has alone; one of your game's ships has Revert to original instead
+                if deletable && ui.button("Delete ship...").on_hover_text(format!("Remove ships/{id} from the mod: a window lists its files and asks first")).clicked() {
+                    ask_delete = true;
+                }
+            });
         }
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
@@ -581,6 +735,9 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     }
     if revert && let Err(e) = project.revert_file(&rel) {
         st.status = e;
+    }
+    if ask_delete {
+        st.confirm = Some((id.clone(), delete_confirm(project, &id)));
     }
 }
 
@@ -908,6 +1065,120 @@ mod tests {
         view.commit(vec![Edit::set("/homing", json!([9, 9, 9]))]).unwrap();
         sync_view(&mut p, &mut view, &link);
         assert_eq!(p.doc(&rel).unwrap().edited["homing"], json!([1, 2, 3]), "an unlinked view is left alone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every file below `dir`, relative, sorted (to see the import is untouched).
+    fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        fn walk(d: &Path, base: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), base, out);
+                } else {
+                    out.push((e.path().strip_prefix(base).unwrap().display().to_string(), std::fs::read(e.path()).unwrap()));
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn an_added_ship_is_deleted_with_its_folder_and_an_original_one_never() {
+        let (root, assets, m) = setup("delete");
+        let before = snapshot(&assets);
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        new_ship_extending(&mut p, "Ship_A2", "Ship_A").unwrap();
+        p.do_edits(&ship_rel("Ship_A2"), "Edit", vec![Edit::set("/points", json!(11))]).unwrap();
+        p.do_edits(&ship_rel("Ship_A"), "Edit A", vec![Edit::set("/points", json!(12))]).unwrap();
+        p.save();
+        write(&m, "ships/Ship_A2/model.glb", "own model");
+        p.do_edits(&ship_rel("Ship_A2"), "Edit again", vec![Edit::set("/points", json!(13))]).unwrap();
+        // one of your game's ships, even changed by the mod, is never deleted
+        assert!(!can_delete(&p, "Ship_A") && !can_delete(&p, "Ship_B") && !can_delete(&p, "Nope"));
+        assert_eq!(delete_ship(&mut p, "Ship_A").unwrap_err(), ORIGINAL_NOT_DELETED);
+        assert!(p.delete_own_folder("ships/Ship_A").is_err(), "the project refuses a folder your game has too");
+        assert!(m.join(ship_rel("Ship_A")).is_file(), "the mod's change to the original is kept");
+        // the ship only the mod has
+        assert!(can_delete(&p, "Ship_A2"));
+        let c = delete_confirm(&p, "Ship_A2");
+        assert_eq!((c.title.as_str(), c.folder.as_str()), ("Delete ship Ship_A2?", "ships/Ship_A2"));
+        assert_eq!(c.files, ["ships/Ship_A2/model.glb", "ships/Ship_A2/ship.json"]);
+        assert_eq!(c.notes, ["Its unsaved changes are dropped too."]);
+        assert!(c.dependants.is_empty(), "{:?}", c.dependants);
+        let files = delete_ship(&mut p, "Ship_A2").unwrap();
+        assert_eq!(files, c.files);
+        assert_eq!(deleted_status("Ship_A2", &files), "Deleted ship Ship_A2: removed ships/Ship_A2 from the mod (2 files).");
+        assert!(!m.join("ships/Ship_A2").exists() && p.doc(&ship_rel("Ship_A2")).is_none());
+        assert!(!p.dirty_rels().contains(&ship_rel("Ship_A2")));
+        assert!(!project_ship_ids(&p).contains(&"Ship_A2".to_string()), "gone from the list");
+        assert!(p.poll().iter().all(|n| !n.text.contains("mod folder changed")), "the editor's own delete is not announced");
+        // undo takes back only what is left: the original ship's edit; the deleted ship does not come back
+        assert_eq!(p.undo_label(), Some("Edit A"));
+        while p.undo().is_some() {}
+        while p.redo().is_some() {}
+        assert!(p.doc(&ship_rel("Ship_A2")).is_none() && !m.join("ships/Ship_A2").exists());
+        assert_eq!(snapshot(&assets), before, "the import is untouched");
+        drop(p);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_ship_never_saved_is_dropped_without_a_file() {
+        let (root, assets, m) = setup("delete-new");
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        new_ship_extending(&mut p, "Ship_N", "Ship_B").unwrap();
+        assert!(can_delete(&p, "Ship_N"));
+        let c = delete_confirm(&p, "Ship_N");
+        assert!(c.files.is_empty() && c.notes.is_empty());
+        assert!(delete_ship(&mut p, "Ship_N").unwrap().is_empty());
+        assert_eq!(deleted_status("Ship_N", &[]), "Deleted the new ship Ship_N (it was never saved).");
+        assert!(p.doc(&ship_rel("Ship_N")).is_none() && p.dirty_rels().is_empty() && !m.join("ships").exists());
+        drop(p);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_uses_a_ship_is_named_and_left_alone() {
+        let (root, assets, m) = setup("delete-deps");
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        new_ship_extending(&mut p, "Ship_A2", "Ship_A").unwrap();
+        p.do_edits(&ship_rel("Ship_A2"), "Edit", vec![Edit::set("/points", json!(11))]).unwrap();
+        p.save();
+        // a saved ship that names its model and geometry, an unsaved one based on it, a mission that places it twice
+        write(&m, "ships/Ship_M/ship.json", r#"{"extends": "Ship_B", "model": "Ship_A2", "geometry": "Ship_A2"}"#);
+        write(&m, "maps/m/mission.json", r#"{"players": ["P"], "ships": [{"id": 1, "type": "Ship_A2"}, {"id": 2, "type": "Ship_A2"}, {"id": 3, "type": "Ship_B"}]}"#);
+        p.rebuild().unwrap();
+        new_ship_extending(&mut p, "Ship_A3", "Ship_A2").unwrap();
+        let deps = ship_dependants(&p, "Ship_A2");
+        assert_eq!(deps, ["Ship Ship_A3 is based on it", "Ship Ship_M uses its model and uses its geometry", "Mission m places it (2 ships)"]);
+        assert!(ship_dependants(&p, "Ship_M").is_empty());
+        delete_ship(&mut p, "Ship_A2").unwrap();
+        assert!(m.join("ships/Ship_M/ship.json").is_file() && m.join("maps/m/mission.json").is_file(), "dependants are not deleted");
+        assert!(p.doc(&ship_rel("Ship_A3")).is_some(), "nor dropped");
+        drop(p);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn after_a_delete_the_neighbour_is_selected_and_the_view_lets_go() {
+        let ids: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
+        assert_eq!((neighbour(&ids, "B").as_deref(), neighbour(&ids, "C").as_deref(), neighbour(&ids[..1], "A")), (Some("C"), Some("B"), None));
+        let (root, assets, m) = setup("delete-view");
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        new_ship_extending(&mut p, "Ship_N", "Ship_A").unwrap();
+        let (mut view, mut link) = (ShipView::default(), Linked::default());
+        show_in_3d(&p, "Ship_N", &mut view, &mut link).unwrap();
+        let mut st = State::default();
+        delete_ship(&mut p, "Ship_N").unwrap();
+        release_view(&mut st, &mut view, &mut link);
+        assert_eq!(link.rel.as_deref(), Some(ship_rel("Ship_N").as_str()), "nothing released: nothing asked");
+        st.released = Some(ship_rel("Ship_N"));
+        release_view(&mut st, &mut view, &mut link);
+        assert!(link.rel.is_none() && view.ship_id.is_empty() && st.released.is_none());
+        drop(p);
         let _ = std::fs::remove_dir_all(&root);
     }
 

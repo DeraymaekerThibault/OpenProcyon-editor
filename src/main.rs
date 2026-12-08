@@ -458,6 +458,8 @@ fn panel(
             }
         });
     });
+    // A ship deleted in the Ships tab: the 3D view lets go of it.
+    ships_panel::release_view(&mut ships, &mut ship, &mut link);
     // One status line: the Ships and Weapons tabs' messages go to it.
     for status in [&mut ships.status, &mut weapons.status] {
         if !status.is_empty() {

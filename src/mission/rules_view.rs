@@ -246,9 +246,9 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
             (m.id.clone(), tag, unsaved)
         })
         .collect();
-    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();
+    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable: false }).collect();
     if let Some(crate::entity_list::Act::Select(id)) =
-        crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), None)
+        crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), Default::default())
     {
         acts.push(Act::Open(id));
     }
