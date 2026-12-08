@@ -819,6 +819,35 @@ impl Project {
         Ok(files)
     }
 
+    /// [`Project::delete_own_folder`] for single files `rels` of the mod (a mission's `mission.json` and `media.json`, leaving its
+    /// map): each is removed through the write guard when the mod has it, and its open document is forgotten with its undo and redo
+    /// steps. Refused, before anything is removed, for a file the import has too and for a link. Not an undo step. Rebuilds the
+    /// overlay; returns the files removed.
+    pub fn delete_own_files(&mut self, rels: &[String]) -> Result<Vec<String>, String> {
+        for rel in rels {
+            check_rel(rel)?;
+            if self.import.as_ref().is_some_and(|i| i.join(rel).exists()) {
+                return Err(format!("{rel}: your game has this file too; only the mod's own files are deleted (revert the changes instead)"));
+            }
+            if std::fs::symlink_metadata(self.dir.join(rel)).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(format!("{rel}: a link to another file, not deleted (remove the link by hand)"));
+            }
+        }
+        let mut removed = vec![];
+        for rel in rels {
+            let path = self.dir.join(rel);
+            if path.is_file() {
+                guard::remove_file(&path, self.import.as_deref())?;
+                removed.push(rel.clone());
+            }
+        }
+        self.docs.retain(|d| !rels.contains(&d.rel));
+        self.undo.retain(|c| !rels.contains(&c.rel));
+        self.redo.retain(|c| !rels.contains(&c.rel));
+        self.rebuild()?;
+        Ok(removed)
+    }
+
     /// Looks at the files of the open documents (about once a second). A changed file of a clean document is reloaded; one of a
     /// document with unsaved edits is announced as a conflict (once) and both versions are kept until [`Project::resolve_reload`] or
     /// [`Project::resolve_keep`]. The overlay is rebuilt when anything changed.

@@ -388,14 +388,22 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
 ### Start a mission
 
 1. Open or make a mod, then click the "Missions" tab.
-2. Type an id next to "New mission", for example `my_mission`, and click "Create". The mission opens on "Rules and plan".
+2. Type an id next to "New mission", for example `my_mission`. More boxes appear below it:
+   - "Your player": the name of the side you fly, for example `Navy`. It becomes the mission's first player and the human's
+     start.
+   - "Ending": how the mission ends, one of the game's mission templates that a mission without areas or points yet can use (for
+     example "Sink a group to win"). Fill in the boxes it shows; those marked `*` are needed. A box that asks for a group takes a
+     player's name: a name that is not your player becomes a second player (an enemy, until "Alliances" says otherwise).
+3. Click "Create". It is greyed out, with the reason under it and in its tooltip, until the id, your player and the ending are
+   given. The mission opens on "Rules and plan" with its players, the ending's rules and task, and the map. Endings that need an
+   area or a point ("Reach a point", "Escort to a gate") are added later with "+ Template" once the mission has them.
 
 ### Ships, players and groups
 
 1. Click "Ships and players".
-2. Under "Players", click "Add player" twice. Rename them in their boxes if you like. Under "Alliances", a pair that is not ticked
-   are enemies.
-3. Under "The human's start", choose the player you will fly as in "Player".
+2. Under "Players" are your player and any other the ending named; click "Add player" for more. Rename them in their boxes if
+   you like. Under "Alliances", a pair that is not ticked are enemies.
+3. Under "The human's start", "Player" is the player you fly as (your player from "New mission"); change it here.
 4. Under "Ships", click "Add ship". Choose its "Type" (a ship of your game or your mod) and its "Owner" (a player), and give it a
    "Name". Add a ship for the other player too.
 5. Under "Groups", click "Add group". Open it, rename it, and add your ship with "Add member...". Rules and templates talk about
@@ -448,6 +456,14 @@ template plays three speech lines one after another.
 3. When the game ends, the tab shows how it ended ("Victory", "Defeat" or "Left before the rules ended it") and a table of the
    rules: whether each "Fired", how many "Runs", the "First" and "Last" time it ran, and whether it is still "Active". A rule that
    never fired is marked "never" in yellow.
+
+### Delete a mission of your mod
+
+A mission only your mod has (tagged "[added]") can be deleted: right-click it in the list of missions and click "Delete
+mission...". The window lists the files that go (`mission.json` and `media.json`) and says what stays: the map (`map.json`) and the
+folder's other files (speech, pictures), so the map can be used again; delete it on the Maps tab if you want it gone too. If the
+campaign order lists the mission, the id is taken out of the list in the same step (save to keep that). Deleted files cannot be
+brought back with Undo. Your game's missions have no "Delete mission...".
 
 ### Campaign order
 
@@ -544,8 +560,6 @@ The line at the bottom of the window shows the last message, cut short when long
 
 Some things the editor cannot do yet:
 
-- It cannot delete a mission of your mod while keeping its map: "Delete map..." on the Maps tab deletes the folder with both
-  (see "Delete a map of your mod"). To keep the map, close the editor and remove the mission's files from `maps/<id>` by hand.
 - Boarding points cannot be placed; they come from the model.
 - The Maps tab cannot place ships on a map; missions place ships on "Ships and players".
 - A sound for a speech line is copied in by typing its path; there is no file picker for it.

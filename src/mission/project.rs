@@ -222,6 +222,88 @@ pub fn new_mission_json() -> Value {
 /// Refused (nothing changes) for a retail id, an id the mod or the import has a mission or media under, an id the import has a map
 /// under, a map to start from that does not exist, a mod with no `mod.json` (make the mod first) or a `missions` that is not a list.
 pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result<MissionDocs, String> {
+    new_mission_from(project, id, map, new_mission_json())
+}
+
+// ---- what "New mission" asks ----
+
+/// The endings "New mission" offers: the engine's mission templates (`authoring::templates`, kind `mission`) whose every parameter a
+/// mission with no geometry yet can fill: text, a number, or a group (a player's name: players are groups). A template that needs a
+/// volume or a point waits until the mission has one ("+ Template" on the rules page). Nothing about the templates is written here.
+pub fn endings() -> Vec<&'static openprocyon::authoring::Template> {
+    super::templates::all().iter().filter(|t| t.kind == "mission" && t.parameters.iter().all(|p| matches!(p.kind.as_str(), "text" | "number" | "group"))).collect()
+}
+
+/// What "New mission" asks besides the id: the human's player and how the mission ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewMission {
+    /// The human's player (`player_start.name`, and the first of `players`).
+    pub human: String,
+    /// The ending: the id of one of [`endings`].
+    pub ending: Option<String>,
+    /// The ending's parameters as typed (a parameter left out takes its default). A `group` that names no player adds one.
+    pub params: BTreeMap<String, String>,
+}
+
+impl NewMission {
+    /// The chosen ending's template.
+    pub fn template(&self) -> Option<&'static openprocyon::authoring::Template> {
+        endings().into_iter().find(|t| Some(&t.id) == self.ending.as_ref())
+    }
+
+    /// Why "Create" cannot run yet (`None`: it can): no id, no human's player, no ending, or an ending parameter with neither a value
+    /// nor a default.
+    pub fn refusal(&self, id: &str) -> Option<String> {
+        if id.trim().is_empty() {
+            return Some("type an id for the new mission".into());
+        }
+        if self.human.trim().is_empty() {
+            return Some("name your player (the human's side)".into());
+        }
+        let Some(t) = self.template() else { return Some("choose how the mission ends".into()) };
+        let missing: Vec<&str> =
+            t.parameters.iter().filter(|p| p.default.is_none() && self.params.get(&p.name).is_none_or(|v| v.trim().is_empty())).map(|p| p.label.as_str()).collect();
+        (!missing.is_empty()).then(|| format!("fill in the ending: {}", missing.join(", ")))
+    }
+
+    /// The `mission.json` it makes: `players` (the human's, then every other name a `group` parameter gives), `player_start.name`,
+    /// no ships, and the ending's rules, tasks and mission keys (the engine's expansion).
+    pub fn mission_json(&self, id: &str) -> Result<Value, String> {
+        if let Some(why) = self.refusal(id) {
+            return Err(why);
+        }
+        let t = self.template().expect("refusal checks it");
+        let params: BTreeMap<String, String> = self.params.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.trim().to_string())).collect();
+        let x = openprocyon::authoring::expand_template(t, &params)?;
+        let human = self.human.trim().to_string();
+        let mut players = vec![human.clone()];
+        for p in t.parameters.iter().filter(|p| p.kind == "group") {
+            if let Some(v) = params.get(&p.name).filter(|v| !players.contains(v)) {
+                players.push(v.clone());
+            }
+        }
+        let mut m = new_mission_json();
+        m[doc::KEY_PLAYERS] = json!(players);
+        m[doc::KEY_PLAYER_START] = json!({doc::START_NAME: human});
+        m[doc::KEY_RULES] = Value::Array(x.rules);
+        if !x.tasks.is_empty() {
+            m[doc::KEY_TASKS] = Value::Array(x.tasks);
+        }
+        for (k, v) in x.mission {
+            m[k] = v;
+        }
+        Ok(m)
+    }
+}
+
+/// [`new_mission`] as "New mission" makes it: complete, with the human's player and the ending of `ask` ([`NewMission::mission_json`]).
+/// Refused, with nothing changed, while [`NewMission::refusal`] says why.
+pub fn new_mission_asked(project: &mut Project, id: &str, map: Option<&str>, ask: &NewMission) -> Result<MissionDocs, String> {
+    let m = ask.mission_json(id)?;
+    new_mission_from(project, id, map, m)
+}
+
+fn new_mission_from(project: &mut Project, id: &str, map: Option<&str>, mission_json: Value) -> Result<MissionDocs, String> {
     let (m, md, mp) = (mission_rel(id)?, media_rel(id)?, map_rel(id)?);
     if is_retail_id(id) {
         return Err(format!("'{id}' is an original mission's id: open it (only your changes are saved in the mod) or pick another id"));
@@ -270,7 +352,7 @@ pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result
     let result = (|| -> Result<MissionDocs, String> {
         let mission = project.open_new_doc(&m, None, Value::Null)?;
         let media = project.open_new_doc(&md, None, Value::Null)?;
-        let mut steps = vec![(m.clone(), vec![Edit::set("", new_mission_json())]), (md.clone(), vec![Edit::set("", doc::new_media())])];
+        let mut steps = vec![(m.clone(), vec![Edit::set("", mission_json)]), (md.clone(), vec![Edit::set("", doc::new_media())])];
         let map_doc = match parent {
             Some(other) => {
                 let i = project.open_new_doc(&mp, Some(other), Value::Null)?;
@@ -299,6 +381,68 @@ pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result
         project.docs.truncate(before);
     }
     result
+}
+
+// ---- deleting a mission of the mod, keeping its map ----
+
+/// Whether the mission `id` can be deleted: a `mission.json` only the mod has (saved, or new and not saved yet), never an original
+/// mission's.
+pub fn can_delete_mission(project: &Project, id: &str) -> bool {
+    let Ok(rel) = mission_rel(id) else { return false };
+    let original = is_retail_id(id) || project.import.as_ref().is_some_and(|i| i.join(&rel).is_file());
+    !original && (project.dir.join(&rel).is_file() || project.doc(&rel).is_some_and(|d| !d.edited.is_null()))
+}
+
+/// The files "Delete mission" removes: `mission.json`, and `media.json` unless the folder has a skirmish `script.json` (which reads it
+/// too once the mission is gone). The map (`map.json`) and every other file of the folder (speech, pictures) stay: a map may be used
+/// again, and the game finds a speech file by its name in any map's folder. PROVISIONAL: which files are the mission's is read from
+/// docs/missions.md section 1; the engine has no list of them.
+pub fn mission_files(project: &Project, id: &str) -> Result<Vec<String>, String> {
+    let mut out = vec![mission_rel(id)?];
+    if !exists(project, &script_rel(id)?) {
+        out.push(media_rel(id)?);
+    }
+    Ok(out)
+}
+
+/// The confirmation window's content for deleting the mission `id`: the files that go, what stays, the campaign order.
+pub fn mission_delete_confirm(project: &Project, id: &str) -> crate::delete::Confirm {
+    let rels = mission_files(project, id).unwrap_or_default();
+    let files: Vec<String> = rels.iter().filter(|r| project.dir.join(r).is_file()).cloned().collect();
+    let mut notes = vec![format!(
+        "The map stays: maps/{id}/{} and the folder's other files (speech, pictures) are kept, to use again for another mission or as a map. Delete it on the Maps tab.",
+        crate::map::doc::MAP_FILE
+    )];
+    if project.docs.iter().any(|d| d.dirty && rels.contains(&d.rel)) {
+        notes.push("Its unsaved changes are dropped too.".to_string());
+    }
+    if super::campaign::order(project).iter().any(|m| m == id) {
+        notes.push(format!("The campaign order lists {id}: it is taken out of the list (an unsaved change of the mod's details; save to keep it)."));
+    }
+    crate::delete::Confirm { title: format!("Delete mission {id}?"), folder: String::new(), files, notes, dependants: vec![] }
+}
+
+/// Deletes the mission `id` of the mod and keeps its map: takes the id out of the campaign order when it is listed there (an undo step
+/// of `mod.json`, as [`crate::map::project::delete_map`] does), then removes [`mission_files`] and their open documents
+/// ([`Project::delete_own_files`]). Refused for an original mission. Returns the files removed (none for a mission never saved).
+pub fn delete_mission(project: &mut Project, id: &str) -> Result<Vec<String>, String> {
+    if !can_delete_mission(project, id) {
+        return Err(format!("{id}: not a mission only the mod has (an original mission is changed, not deleted: revert its files instead)"));
+    }
+    let rels = mission_files(project, id)?;
+    if project.dir.join(MOD_FILE).is_file() {
+        project.open_doc(MOD_FILE)?;
+    }
+    // the campaign first: a refused edit there leaves the files in place, so an Err always means nothing was deleted
+    let listed = super::campaign::order(project).iter().position(|m| m == id);
+    if let Some(at) = listed {
+        super::campaign::remove_at(project, at)?;
+    }
+    project.delete_own_files(&rels).inspect_err(|_| {
+        if listed.is_some() {
+            project.undo();
+        }
+    })
 }
 
 // ---- the limits of a retail mission saved as a diff ----
