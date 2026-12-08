@@ -260,10 +260,28 @@ impl NewMission {
         if self.human.trim().is_empty() {
             return Some("name your player (the human's side)".into());
         }
+        if self.human.contains(',') {
+            return Some("your player's name cannot hold a comma (a rule writes Group,Unit)".into());
+        }
         let Some(t) = self.template() else { return Some("choose how the mission ends".into()) };
         let missing: Vec<&str> =
             t.parameters.iter().filter(|p| p.default.is_none() && self.params.get(&p.name).is_none_or(|v| v.trim().is_empty())).map(|p| p.label.as_str()).collect();
-        (!missing.is_empty()).then(|| format!("fill in the ending: {}", missing.join(", ")))
+        if !missing.is_empty() {
+            return Some(format!("fill in the ending: {}", missing.join(", ")));
+        }
+        // the groups the ending names: no comma, and two boxes never the same group (winning and losing would be one event)
+        let mut groups: Vec<(&str, &str)> = vec![];
+        for p in t.parameters.iter().filter(|p| p.kind == "group") {
+            let Some(v) = self.params.get(&p.name).map(|v| v.trim()).filter(|v| !v.is_empty()) else { continue };
+            if v.contains(',') {
+                return Some(format!("{}: a player's name cannot hold a comma (a rule writes Group,Unit)", p.label));
+            }
+            if let Some((other, _)) = groups.iter().find(|(_, g)| *g == v) {
+                return Some(format!("{} and {} name the same group '{v}'", other, p.label));
+            }
+            groups.push((p.label.as_str(), v));
+        }
+        None
     }
 
     /// The `mission.json` it makes: `players` (the human's, then every other name a `group` parameter gives), `player_start.name`,
@@ -433,13 +451,16 @@ pub fn delete_mission(project: &mut Project, id: &str) -> Result<Vec<String>, St
     if project.dir.join(MOD_FILE).is_file() {
         project.open_doc(MOD_FILE)?;
     }
-    // the campaign first: a refused edit there leaves the files in place, so an Err always means nothing was deleted
+    // the campaign first: a refused edit there leaves the files in place; a refused delete puts the campaign back unless a file is
+    // already gone (the campaign must not list a mission without its file)
     let listed = super::campaign::order(project).iter().position(|m| m == id);
     if let Some(at) = listed {
         super::campaign::remove_at(project, at)?;
     }
+    let on_disk: Vec<bool> = rels.iter().map(|r| project.dir.join(r).is_file()).collect();
     project.delete_own_files(&rels).inspect_err(|_| {
-        if listed.is_some() {
+        let removed_some = rels.iter().zip(&on_disk).any(|(r, was)| *was && !project.dir.join(r).is_file());
+        if listed.is_some() && !removed_some {
             project.undo();
         }
     })

@@ -834,18 +834,27 @@ impl Project {
             }
         }
         let mut removed = vec![];
+        let mut refused = None;
         for rel in rels {
             let path = self.dir.join(rel);
             if path.is_file() {
-                guard::remove_file(&path, self.import.as_deref())?;
+                if let Err(e) = guard::remove_file(&path, self.import.as_deref()) {
+                    refused = Some(e);
+                    break;
+                }
                 removed.push(rel.clone());
             }
         }
-        self.docs.retain(|d| !rels.contains(&d.rel));
-        self.undo.retain(|c| !rels.contains(&c.rel));
-        self.redo.retain(|c| !rels.contains(&c.rel));
+        // a refusal part way: the files already removed are forgotten all the same (no document is left without its file)
+        let gone: &[String] = if refused.is_some() { &removed } else { rels };
+        self.docs.retain(|d| !gone.contains(&d.rel));
+        self.undo.retain(|c| !gone.contains(&c.rel));
+        self.redo.retain(|c| !gone.contains(&c.rel));
         self.rebuild()?;
-        Ok(removed)
+        match refused {
+            Some(e) => Err(e),
+            None => Ok(removed),
+        }
     }
 
     /// Looks at the files of the open documents (about once a second). A changed file of a clean document is reloaded; one of a

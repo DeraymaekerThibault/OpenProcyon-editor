@@ -124,8 +124,17 @@ impl Rig {
         self.type_text(wid("new-human"), "Navy");
         let t = mproject::endings()[0];
         self.click(wid(("new-ending", t.id.as_str())));
+        // the first group to sink is an enemy, any other group the human's own (two boxes never name one group)
+        let mut first_group = true;
         for p in t.parameters.iter().filter(|p| p.default.is_none()) {
-            self.type_text(wid(("new-param", p.name.as_str())), "Raiders");
+            let v = if p.kind != "group" {
+                "1"
+            } else if std::mem::take(&mut first_group) {
+                "Raiders"
+            } else {
+                "Navy"
+            };
+            self.type_text(wid(("new-param", p.name.as_str())), v);
         }
         self.click(wid("new-mission"));
         assert_eq!(self.st.mission.as_deref(), Some(ID), "status: {}", self.st.status);

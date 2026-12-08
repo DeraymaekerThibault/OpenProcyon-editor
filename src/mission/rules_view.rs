@@ -118,8 +118,12 @@ pub struct State {
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The mission list's filter.
     pub list_filter: String,
-    /// The last thing that was refused or done, shown under the picker.
+    /// The last thing that was refused, shown under the picker in red.
     pub status: String,
+    /// The last thing that was done (a mission deleted), shown under the picker.
+    pub info: String,
+    /// A mission was just deleted: the Missions tab runs the mod's check again ([`take_deleted`]).
+    deleted: bool,
     /// The text of the rename box of the selected rule, while it is being typed.
     rename: Option<(usize, String)>,
     /// The open add menu: which list (true: conditions) and its search.
@@ -268,6 +272,12 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     if !st.status.is_empty() {
         ui.colored_label(RED, st.status.clone());
     }
+    if !st.info.is_empty() {
+        ui.label(st.info.clone());
+    }
+    if !acts.is_empty() {
+        st.info.clear();
+    }
     for a in acts {
         match a {
             Act::Open(id) => open(st, project, &id),
@@ -306,7 +316,9 @@ fn delete_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
             st.mission = None;
             st.cache = None;
         }
-        st.status = match files.len() {
+        st.status.clear();
+        st.deleted = true;
+        st.info = match files.len() {
             0 => format!("Deleted the new mission {id} (it was never saved); its map stays."),
             n => format!("Deleted mission {id}: removed {n} file{} from maps/{id}; its map stays.", if n == 1 { "" } else { "s" }),
         };
@@ -383,6 +395,11 @@ pub fn open_from_elsewhere(ctx: &egui::Context, project: &mut Project, id: &str)
     }
     ctx.data_mut(|d| d.insert_temp(tab_request_id(), true));
     Ok(())
+}
+
+/// `true` once after a mission was deleted: the mod's problems list is checked again (it still lists the deleted files).
+pub fn take_deleted(ctx: &egui::Context) -> bool {
+    state(ctx).lock().is_ok_and(|mut st| std::mem::take(&mut st.deleted))
 }
 
 fn tab_request_id() -> egui::Id {

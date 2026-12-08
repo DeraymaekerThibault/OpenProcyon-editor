@@ -32,10 +32,21 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     (root, assets, m)
 }
 
-/// The first ending the engine offers for a new mission, with every parameter without a default filled: a `group` with a player name.
+/// What to type in the ending's parameter `name` for the human `human`: the first `group` an enemy,
+/// "Raiders", the other groups the human's own, any other parameter "1".
+fn param_value(t: &openprocyon::authoring::Template, name: &str, human: &str) -> String {
+    let groups: Vec<&str> = t.parameters.iter().filter(|p| p.kind == "group").map(|p| p.name.as_str()).collect();
+    match groups.iter().position(|g| *g == name) {
+        Some(0) => "Raiders".into(),
+        Some(_) => human.into(),
+        None => "1".into(),
+    }
+}
+
+/// The first ending the engine offers for a new mission, with every parameter without a default filled ([`param_value`]).
 fn ask(human: &str) -> NewMission {
     let t = mp::endings().into_iter().next().expect("the engine offers an ending a new mission can take");
-    let params = t.parameters.iter().filter(|p| p.default.is_none()).map(|p| (p.name.clone(), if p.kind == "group" { "Raiders".to_string() } else { "1".to_string() })).collect();
+    let params = t.parameters.iter().filter(|p| p.default.is_none()).map(|p| (p.name.clone(), param_value(t, &p.name, human))).collect();
     NewMission { human: human.into(), ending: Some(t.id.clone()), params }
 }
 
@@ -82,6 +93,20 @@ fn new_mission_refuses_without_a_player_or_an_ending_and_changes_nothing() {
     assert!(no_ending.refusal("gates").unwrap().contains("ends"));
     assert!(no_param.refusal("gates").unwrap().contains("fill in the ending"));
     assert!(full.refusal(" ").unwrap().contains("id"));
+    let comma = NewMission { human: "Navy,Fleet".into(), ..full.clone() };
+    assert!(comma.refusal("gates").unwrap().contains("comma"));
+    // two group boxes naming one group: winning and losing would be one event
+    let groups: Vec<String> = full.template().unwrap().parameters.iter().filter(|p| p.kind == "group").map(|p| p.name.clone()).collect();
+    if groups.len() > 1 {
+        let mut same = full.clone();
+        for g in &groups {
+            same.params.insert(g.clone(), "Raiders".into());
+        }
+        assert!(same.refusal("gates").unwrap().contains("the same group"));
+        let mut comma_group = full.clone();
+        comma_group.params.insert(groups[0].clone(), "A,B".into());
+        assert!(comma_group.refusal("gates").unwrap().contains("comma"));
+    }
     for a in [no_player, no_ending, no_param] {
         let why = a.refusal("gates").unwrap();
         assert_eq!(mp::new_mission_asked(&mut p, "gates", None, &a).unwrap_err(), why);
@@ -111,7 +136,7 @@ fn the_form_greys_out_create_until_the_player_and_the_ending_are_given() {
     let t = mp::endings()[0];
     r.click(wid(("new-ending", t.id.as_str())));
     for p in t.parameters.iter().filter(|p| p.default.is_none()) {
-        r.type_into(wid(("new-param", p.name.as_str())), if p.kind == "group" { "Raiders" } else { "1" });
+        r.type_into(wid(("new-param", p.name.as_str())), &param_value(t, &p.name, "Navy"));
     }
     r.click(wid("new-mission"));
     assert_eq!(r.state().st.mission.as_deref(), Some("gates"), "status: {}", r.state().st.status);
