@@ -92,10 +92,12 @@ fn engines_from_model(facts: Option<&Facts>) -> Vec<Value> {
 }
 
 /// Why a click-to-add of `kind` would be refused right now, whatever the position: shown before the click. `None` when it can work.
-/// `gun` is the gun picked for a new mount (empty: none yet).
+/// `gun` is the gun picked for a new mount (empty: none yet). A mount is tried under the name a click would give it
+/// ([`free_name`]), so a mount the ship already has under some fixed probe name cannot block it; the other kinds keep a probe name
+/// (no points list built for each button, each frame).
 pub fn add_refusal(ship: &Value, facts: Option<&Facts>, kind: Kind, gun: &str) -> Option<String> {
     match kind {
-        Kind::Gun => add_gun(ship, "probe", [0.0; 3], gun, DEFAULT_ARC_DEG).err(),
+        Kind::Gun => add_gun(ship, &free_name(ship, facts, kind), [0.0; 3], gun, DEFAULT_ARC_DEG).err(),
         _ => add_point(ship, facts, kind, "probe", [0.0; 3]).err(),
     }
 }
@@ -624,6 +626,8 @@ mod tests {
         assert_eq!(add_point(&ship, None, Kind::Gun, "Mount_1", [0.0; 3]), Err(NO_GUN.to_string()), "add_point has no gun to give");
         assert_eq!(add_refusal(&ship, None, Kind::Gun, ""), Some(NO_GUN.to_string()), "Add gun is off before a gun is picked");
         assert_eq!(add_refusal(&ship, None, Kind::Gun, "Gun_T"), None);
+        let probe = json!({"guns": {"Probe": {"gun": "Gun_T", "arc_deg": 90}}});
+        assert_eq!(add_refusal(&probe, None, Kind::Gun, "Gun_T"), None, "a mount named like the probe does not block Add gun");
     }
 
     #[test]
