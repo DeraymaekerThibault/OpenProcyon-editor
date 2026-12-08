@@ -195,6 +195,15 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         st.maps_stale = false;
     }
     let mut act = None;
+    // The nebula and mine tools' last message goes to the tab's status line, the one place messages are shown.
+    match st.t8.take_message() {
+        Some(Ok(info)) => {
+            st.error = None;
+            st.info = info;
+        }
+        Some(Err(e)) => st.error = Some(e),
+        None => {}
+    }
     // A save (the mod bar's) can change the list of maps: read it again when the unsaved count drops.
     let dirty = project.dirty_rels().len();
     if dirty < st.seen_dirty {
@@ -235,6 +244,9 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         crate::layout::fixed_column(ui, |col| {
             egui::ScrollArea::vertical().id_salt(("map-inspector", &id)).auto_shrink([false, false]).show(col, |ui| {
                 egui::CollapsingHeader::new("Map settings").id_salt(("map-settings", &id)).show(ui, |ui| settings::show(ui, &mut st.settings, project, &id, &skies)); // T6
+                // T8: the picked nebula's form, here so that it never pushes the plan down
+                let reveal = st.t8.reveal();
+                egui::CollapsingHeader::new("Nebulae").id_salt(("nebulae", &id)).open(reveal).show(ui, |ui| crate::map_edit::t8_tools::section(ui, &mut st.t8, project, &id));
                 egui::CollapsingHeader::new("Skirmish").id_salt(("skirmish", &id)).show(ui, |ui| skirmish::show(ui, &mut st.skirmish, project, &id)); // T10
                 // T7: the players and teams section; what it asks for is done below with the other changes
                 if let Some(map) = maps::merged_view(project, &id) {
@@ -1048,6 +1060,26 @@ mod tests {
         rig.st.t8.start_draw("x");
         rig.st.t8.arm_mine("x");
         rig.frame(vec![]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_plan_starts_under_the_toolbar_and_a_nebula_picked_or_drawn_does_not_move_it() {
+        let (root, mut rig) = Rig::new("band");
+        rig.open_red();
+        crate::map::nebula::create(rig.project(), "red", "Fog", &[[0.0, 0.0], [50.0, 0.0], [50.0, 50.0]]).unwrap();
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        let top = rig.st.rect.min.y;
+        assert!(top < 160.0, "no empty band between the toolbar and the plan: the plan starts at {top}");
+        rig.st.t8.start_edit(0, "Fog");
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert_eq!(rig.st.rect.min.y, top, "the picked nebula's form is in the side column, not above the plan");
+        rig.st.t8.start_draw("Storm");
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert_eq!(rig.st.rect.min.y, top, "drawing a nebula does not move the plan");
         let _ = std::fs::remove_dir_all(&root);
     }
 

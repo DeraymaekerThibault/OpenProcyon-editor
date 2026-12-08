@@ -48,8 +48,8 @@ pub struct Tools {
     mine_armed: Option<String>,
     pub error: Option<String>,
     pub info: String,
-    /// The tallest the picked nebula's form has been: its space is kept when it is closed, so the plan does not move.
-    form_h: f32,
+    /// The side column's section is to open (a nebula was just started or picked from outside it).
+    reveal: bool,
 }
 
 impl Tools {
@@ -63,6 +63,21 @@ impl Tools {
         self.stop();
         self.name = name.to_string();
         self.mode = Mode::Draw;
+        self.reveal = true;
+    }
+
+    /// `Some(true)` once after a nebula was started or picked for editing: the side column's section opens to show its form.
+    pub fn reveal(&mut self) -> Option<bool> {
+        std::mem::take(&mut self.reveal).then_some(true)
+    }
+
+    /// The error or the info of the last action, once: the tab shows it on its status line.
+    pub fn take_message(&mut self) -> Option<Result<String, String>> {
+        match self.error.take() {
+            Some(e) => Some(Err(e)),
+            None if !self.info.is_empty() => Some(Ok(std::mem::take(&mut self.info))),
+            None => None,
+        }
     }
 
     /// Arms mine type `ty` for the next click on the plan.
@@ -77,6 +92,7 @@ impl Tools {
         self.picked = Some(index);
         self.rename = name.to_string();
         self.mode = Mode::Edit;
+        self.reveal = true;
     }
 
     fn say<T>(&mut self, r: Result<T, String>, ok: impl Into<String>) -> Option<T> {
@@ -102,8 +118,41 @@ impl Tools {
     }
 }
 
-/// The toolbar rows. `id` is the map shown.
+/// The toolbar row: start a new nebula, arm a mine. `id` is the map shown. The picked nebula's form is in the side column
+/// ([`section`]), and the messages go to the tab's status line ([`Tools::take_message`]), so nothing here comes and goes above the plan.
 pub fn toolbar(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str) {
+    let Some(map) = maps::merged_view(project, id) else { return };
+    let names = nebula::names(map);
+    ui.horizontal_wrapped(|ui| {
+        // The same two widgets while drawing (the button closes the polygon then), so the row keeps its width and the plan stays put.
+        let drawing = t.mode == Mode::Draw;
+        let r = ui.add_enabled(!drawing, egui::TextEdit::singleline(&mut t.name).hint_text("new nebula name").desired_width(110.0));
+        let min = egui::vec2(90.0, 0.0);
+        if drawing {
+            let enough = t.draft.len() >= nebula::MIN_POINTS;
+            let why = format!("Click at least {} points on the plan first ({} so far). Esc stops.", nebula::MIN_POINTS, t.draft.len());
+            if crate::layout::add_if(ui, enough, &why, egui::Button::new("Close nebula").min_size(min)).on_hover_text("Finish the nebula with the points clicked so far").clicked()
+            {
+                finish_draw(t, project, id);
+            }
+        } else if ui.add(egui::Button::new("New nebula").min_size(min)).on_hover_text("Then click the nebula's points on the plan").clicked() || crate::layout::entered(ui, &r) {
+            t.stop();
+            t.mode = Mode::Draw;
+            t.reveal = true;
+            if t.name.trim().is_empty() {
+                t.name = nebula::free_name(&names);
+            }
+            t.error = None;
+            t.info = format!("Click the points of {} on the plan; click the first point again or Close nebula to finish. Esc stops.", t.name.trim());
+        }
+        ui.separator();
+        mine_row(ui, t, project, id);
+    });
+}
+
+/// The side column's "Nebulae" section: pick a nebula to edit its points, name and switches. It sits in the side column, which
+/// scrolls on its own, so opening the form never moves the plan.
+pub fn section(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str) {
     let Some(map) = maps::merged_view(project, id) else { return };
     let list: Vec<(usize, String)> = nebula::names(map).into_iter().enumerate().collect();
     if t.picked.is_some_and(|i| i >= list.len()) {
@@ -113,79 +162,38 @@ pub fn toolbar(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str
             t.mode = Mode::Off;
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        let shown = t.picked.and_then(|i| list.get(i)).map_or("Nebula...".to_string(), |(_, n)| n.clone());
-        crate::layout::fixed_width(ui, 150.0, |ui| {
-            egui::ComboBox::from_id_salt("t8-nebula-picker").selected_text(shown).width(150.0).truncate().show_ui(ui, |ui| {
-                for (i, n) in &list {
-                    if ui.selectable_label(t.picked == Some(*i), n).clicked() {
-                        t.picked = Some(*i);
-                        t.vertex = None;
-                        t.mode = Mode::Edit;
-                        t.mine_armed = None;
-                        t.rename = n.clone();
-                    }
-                }
-                if list.is_empty() {
-                    ui.label("No nebulae yet.");
-                }
-            })
-        });
-        ui.separator();
-        match t.mode {
-            Mode::Draw => {
-                ui.label(format!("Click the points ({} so far); click the first point or Close to finish", t.draft.len()));
-                if crate::layout::add_if(
-                    ui,
-                    t.draft.len() >= nebula::MIN_POINTS,
-                    &format!("Click at least {} points on the plan first.", nebula::MIN_POINTS),
-                    egui::Button::new("Close"),
-                )
-                .clicked()
-                {
-                    finish_draw(t, project, id);
-                }
-                if ui.button("Cancel").clicked() {
-                    t.stop();
-                }
-            }
-            _ => {
-                let r = ui.add(egui::TextEdit::singleline(&mut t.name).hint_text("new nebula name").desired_width(110.0));
-                if ui.button("New nebula").on_hover_text("Click the polygon's points on the plan").clicked() || crate::layout::entered(ui, &r) {
-                    t.stop();
-                    t.mode = Mode::Draw;
-                    if t.name.trim().is_empty() {
-                        t.name = nebula::free_name(&list.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
-                    }
-                }
-            }
-        }
-        ui.separator();
-        mine_row(ui, t, project, id);
-    });
-    // The form comes and goes with the picked nebula; its space stays (once there is a nebula to pick), and the message line is always
-    // one line, so that the plan below does not move.
-    let open = if t.mode == Mode::Edit { t.picked } else { None };
-    // Seeded with the form's usual height (two rows, measured), so that opening it the first time does not push the plan down.
-    let mut form_h = if t.form_h > 0.0 { t.form_h } else { FORM_ROWS_H };
-    if !list.is_empty() || open.is_some() {
-        crate::layout::reserved(ui, &mut form_h, open.is_some(), |ui| {
-            if let Some(i) = open {
-                form(ui, t, project, id, i);
+    if t.mode == Mode::Draw {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Drawing {}: {} points so far.", t.name.trim(), t.draft.len()));
+            if ui.button("Cancel").on_hover_text("Stop drawing; nothing is added (Esc on the plan does the same)").clicked() {
+                t.stop();
             }
         });
     }
-    t.form_h = form_h;
-    let (text, colour) = match (&t.error, t.info.is_empty()) {
-        (Some(e), _) => (e.clone(), Some(crate::theme::DANGER)),
-        (None, false) => (t.info.clone(), None),
-        _ => (String::new(), None),
-    };
-    crate::layout::status_line(ui, &text, colour);
+    if list.is_empty() {
+        ui.weak("No nebulae yet: \"New nebula\" in the toolbar draws one on the plan.");
+        return;
+    }
+    let shown = t.picked.and_then(|i| list.get(i)).map_or("Pick a nebula...".to_string(), |(_, n)| n.clone());
+    crate::layout::fixed_width(ui, 200.0, |ui| {
+        egui::ComboBox::from_id_salt("t8-nebula-picker").selected_text(shown).width(200.0).truncate().show_ui(ui, |ui| {
+            for (i, n) in &list {
+                if ui.selectable_label(t.picked == Some(*i), n).clicked() {
+                    t.picked = Some(*i);
+                    t.vertex = None;
+                    t.mode = Mode::Edit;
+                    t.mine_armed = None;
+                    t.rename = n.clone();
+                }
+            }
+        })
+    })
+    .response
+    .on_hover_text("Pick one to drag its points on the plan and set its name and switches");
+    if let Some(i) = if t.mode == Mode::Edit { t.picked } else { None } {
+        form(ui, t, project, id, i);
+    }
 }
-
-/// The height the nebula form takes when first shown (two wrapped rows).
-const FORM_ROWS_H: f32 = 37.0;
 
 fn mine_row(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) {
     let types = mines::types(project, id);
