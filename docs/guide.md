@@ -159,12 +159,15 @@ even if you changed it.
 1. Open or make a mod (chapter 3, steps 1 to 4).
 2. Click the "Ships" tab, then open "New ship..." under the list.
 3. Type the new ship's id in "Id", for example `Ship_Test`.
-4. Click "New ship from your own model (.glb)..." and pick your model. The bottom line says "Copied the model into the mod; set
-   the ship's values and save." The new ship is selected and tagged "[added]".
-5. Fill in the fields marked `*` under "Required". Hover a label to read what it is. Some sections, such as "Physics *", hold
-   required fields of their own and open by themselves.
-6. Click "Check" at the top right. The Problems drawer lists what is still missing; each message also shows under its field.
-7. Set values until the ship has no errors, then click "Save".
+4. Pick the ship's "Race": Navy, Pirate or Procyon. It picks the crew's faces and voices, outfits, sails and trails. The next
+   button stays greyed out until you pick one.
+5. Click "New ship from your own model (.glb)..." and pick your model. The bottom line says "Copied the model into the mod; set
+   the ship's values and save." The new ship is selected and tagged "[added]". It passes the check as it is: every field marked
+   `*` under "Required" starts filled in, the core's hit points with the value the game works out from your model and the physics
+   with the engine's default numbers.
+6. Change the values you want. Hover a label to read what it is.
+7. Click "Check" at the top right. The Problems drawer lists anything still wrong; each message also shows under its field.
+8. Click "Save".
 
 **Its name in game.** Type the name the game's menus show in "Name in game", under the ship's id, and press Enter or click
 elsewhere. The box shows the ship's current name, also for one of your game's ships. The editor writes two files of your mod,
@@ -198,11 +201,13 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
 1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
    on the right.
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
-3. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). No name is needed first. The panel says what a click does, for
-   example "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." Esc, or the same button again,
-   stops placing. While "Add gun" is on, a box "The new mount gets:" offers the "Gun" (the same list as in a mount's details) and
-   the "Firing arc (degrees)" (it starts at the arc of the ship's last mount, else 90, a PROVISIONAL starting value): the mount
-   is then placed complete. You may leave the gun unchosen ("Clear" empties it) and pick it later in the mount's details.
+3. For a gun mount, first choose its gun in the box "A new mount (Add gun) gets:" above the add buttons: the "Gun" (the same list
+   as in a mount's details) and the "Firing arc (degrees)" (it starts at the arc of the ship's last mount, else 90, a PROVISIONAL
+   starting value). "Add gun" stays greyed out until a gun is chosen, because the game refuses a mount without one: every mount
+   is placed complete.
+   Then click "Add gun" (or "Add engine", "Add wake", "Add flag"). No name is needed first. The panel says what a click does, for
+   example "Click the hull to place a gun mount with Gun_X (named Mount_1, rename it after). Esc stops." Esc, or the same button
+   again, stops placing.
 4. Click on the hull where the point goes. It appears in the list of points on the right, selected, with the name the panel
    said. The name follows the ship's own naming when its points are numbered (after `Gun_Port_2` comes `Gun_Port_3`), else
    `Mount_1`, `Mount_2`, and so on.
@@ -239,7 +244,6 @@ Limits:
 
 - Boarding points cannot be placed. They come only from the model, and the view says "Read-only: boarding points come only from
   the model."
-- A gun mount placed without a gun chosen has no gun yet: its details say "Required: pick the gun this mount carries."
 - An add button that is greyed out says why when you hover it.
 
 ## 5. A new gun and bullet
@@ -270,12 +274,12 @@ would carry the game's own data. The editor warns you when you do it.
 
 1. Click the "Ships" tab, select your ship and click "3D view".
 2. Click a gun mount you placed (or its line in the list). In its details, choose your gun in "Gun" (type part of its name in the
-   list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "The new mount gets:"
-   once "Add gun" is on, before you click the hull.
+   list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "A new mount (Add gun)
+   gets:" before you click "Add gun".
 3. Click "Save". Each gun shows its facing and arc in the view.
 
-The Form view has the same fields under "Guns" ("Gun", "Arc deg"). A mount name typed in the form ("new entry name", then
-"Add") has no position. Place mounts in the 3D view instead.
+The Form view has the same fields under "Guns" ("Gun", "Arc deg"), but no "Add" there: a new mount is placed in the 3D view,
+complete with its gun and arc. The form says so where its "Add" would be.
 
 A ship's guns whose mount type is "Non-Selectable" are part of the ship. They are listed under "Fixed guns" and left out of
 "Guns"; tick "Edit fixed guns" to change them like any other.
@@ -289,7 +293,10 @@ does now; the line under it shows the last message, or in red why something was 
 ### Make the map
 
 1. Open or make a mod, then click the "Maps" tab.
-2. Under the list, type an id in "new map id", for example `my_skirmish`, and click "New map". The plan opens on an empty map.
+2. Under the list, type an id in "new map id", for example `my_skirmish`, and click "New map". The plan opens on a map that plays at once:
+   "Skirmish map" and "Open map" are ticked, and it has two playable players ("Player 1" and "Player 2") on two teams ("Team 1",
+   Navy, and "Team 2", Pirate), their starts on either side of the centre, facing each other (PROVISIONAL: halfway to the edge, a
+   plain starting value). You can play-test it straight away, then change what you like.
 3. On the right, open "Map settings". Set the "Name" (the lobby shows it), a "Description" and a "Sky".
 
 You can also click an original map and change it; your mod then saves only what you change. To find your way on the plan, click
@@ -313,13 +320,17 @@ You can also click an original map and change it; your mod then saves only what 
    it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
 6. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
 
-To use a model you made as scenery, click "Add a scenery model..." in the "Scenery" window and pick a `.glb` file. It becomes a
-type of your mod named after the file (so name the file as you want the type to be called: letters, digits, `_` and `-`), is
-copied to your mod's `models/scenery` folder and is shown in the window under "Your mod's models". The window refuses, and says
-why, a file it cannot read as a model, a model with no triangles, a copy of one of your game's models, and a name your game or
-your mod already uses for scenery (the new type would take that one's collision and dock points). Undo does not take the copy
-back: delete the file from the folder to remove it. Under the picture, the window says what the new type still lacks: "No
-collision yet" (ships and shells pass through it) and "No dock points yet", with where to add them (see "The 3D view of a map").
+To use a model you made as scenery, click "Import scenery model (.glb)..." in the "Scenery" window and pick a `.glb` file. It
+becomes a type of your mod named after the file (so name the file as you want the type to be called: letters, digits, `_` and
+`-`), is copied to your mod's `models/scenery` folder and is shown in the window under "Your mod's models", ready to place. In the
+same step the editor has the engine make its collision from the model (its entry in `data/collision.json`, as "Generate collision"
+does: every mesh but damaged stand-ins, or only the meshes named `Collision...` when the model has any), so ships and shells hit
+it; the collision is written with your next Save. The window refuses, and says why, a file it cannot read as a model, a model with
+no triangles, a model the engine makes no collision of, a copy of one of your game's models, and a name your game or your mod
+already uses for scenery (the new type would take that one's collision and dock points); nothing is copied then. Undo takes back
+the collision only, not the copy: delete the file from the folder to remove the model, and, once saved, its entry from
+`data/collision.json` too (until then the name stays taken). Under the picture, the window says what the new type still lacks: "No dock points yet",
+with where to add them (see "The 3D view of a map"), and "No collision yet" if you undid it.
 
 "Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
 "Height" for where it is, and "Heading" (degrees clockwise from the top of the plan) for which way it faces; mines have no
@@ -333,12 +344,14 @@ yet played.)
 
 ### Players and starts
 
-1. In the "Add" group, click "Player", then click the plan where that player's start goes.
-2. Do it again for a second player.
-3. On the right, open "Players and teams". Click "Add team" twice.
-4. Select each player in the list. Set its "Team" (the two players on different teams), and tick "Playable".
-5. For each team, choose a race in its "race: ..." list. The game's own check reports a team without a race as an error.
-6. "Set start on plan" moves the selected player's start; you can also drag a start on the plan.
+A new map already has two playable players on two teams. To add another:
+
+1. In the "Add" group, click "Player", then click the plan where that player's start goes. The new player is playable and on a
+   team of its own, made in the same step (one undo takes both back). On an original map you change, whose teams cannot be added
+   to, it goes on the first team instead (on a map with no team, on none, and not playable).
+2. On the right, open "Players and teams". Select a player in the list to change its "Team", "Playable" and the rest.
+3. For each team, choose a race in its "race: ..." list. The game's own check reports a team without a race as an error.
+4. "Set start on plan" moves the selected player's start; you can also drag a start on the plan.
 
 "Formation preview" draws roughly where a player's ships will stand (PROVISIONAL: which ships a slot gets is the lobby's).
 
@@ -354,8 +367,8 @@ yet played.)
 ### End rules and the lobby
 
 1. On the right, open "Skirmish".
-2. Tick "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)". The Maps tab cannot
-   place ships, so an open map is the way to give players fleets.
+2. "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)" are ticked on a new map;
+   on an original map, tick them. The Maps tab cannot place ships, so an open map is the way to give players fleets.
 3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
    be. Each says what to do.
 4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,

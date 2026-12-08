@@ -41,19 +41,21 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 ## 2. New ship from your GLB
 
 1. Open the Ships tab. Open the collapsing section "New ship...".
-2. Type the ship's Id, then click "New ship from your own model (.glb)..." and pick your `.glb`.
+2. Type the ship's Id and pick its "Race" (Navy, Pirate or Procyon; the button below stays greyed out until you do), then click
+   "New ship from your own model (.glb)..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
-   file is a minimal `ship.json` (`race`, `points`, `skirmish`), plus every required field whose schema has a default (the five
-   physics numbers), set to that default.
-4. Fill in the fields. The form lists the fields that are set, the required ones and any with a problem, under the headings
+   file is a minimal `ship.json` (`race` as picked, `points`, `skirmish`), plus every required field whose schema has a default (the
+   five physics numbers), set to that default, and `core_hp` as the engine works it out from your model. Click "Check" now: the
+   new ship has no errors.
+4. Change the fields you want. The form lists the fields that are set, the required ones and any with a problem, under the headings
    "Required", "Basics", "Combat", "Movement", "Look and sound" and "Advanced"; tick "Show all fields" at its top to list the optional
    fields that are not set too (a key the engine fills in when it is left out reads "not set, the engine fills it in (model)" or
    similar). A field a new ship must set is marked `*` and comes first, under "Required" (the "Physics *" section holds some of them and
    opens by itself); while one is empty its label is yellow and it reads "required, not set" (or "required: empty" for an empty
    race). Click "Check" at the right of the mod bar: the problems drawer at the bottom lists what the check asks for, and each
    message also shows under its field; click a problem to jump to its field. A misspelt field name the check knows the right name
-   for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. Set
-   values and read the errors again until the ship has none.
+   for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. If a
+   change brings an error, set values and read the errors again until the ship has none.
 5. Type a name in "Name in game" (under the ship's id) and press Enter. One Undo takes it back, Redo puts it again. Save: the
    ship's `ship.json` has `display_name` (`MODSHIP_<id>_NAME`) and the mod's `menu/strings.json` has that id with your text;
    the check finds nothing about either. On one of your game's ships the box shows its current name first.
@@ -75,10 +77,11 @@ Place the points in 3D:
    move it ..."), drag it: a label shows the distance. Drag "up" to lift the point above the hull and drop it: it stays there
    (nothing pulls it back to the hull). A gun mount has a yellow "turn" ring: drag around it and the mount and its arc turn
    ("Heading" follows).
-4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. Before the guns exist (section 3) the
-   "Gun" list under "The new mount gets:" (shown while "Add gun" is on) has only your game's guns: leave it unchosen; the mount
-   then has a position, a rotation and the "Firing arc (degrees)" from that box (it starts at the arc of the ship's last mount,
-   else 90, a PROVISIONAL starting value), and the problems drawer asks for its `gun` until section 4.
+4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. "Add gun" is greyed out (hover: "Pick
+   the new mount's gun first ...") until a gun is chosen in the "Gun" list under "A new mount (Add gun) gets:". Before your own
+   guns exist (section 3) that list has only your game's guns: pick one for now (section 4 swaps it for yours). The mount gets
+   that gun, a position, a rotation and the "Firing arc (degrees)" from that box (it starts at the arc of the ship's last mount,
+   else 90, a PROVISIONAL starting value); the problems drawer asks for nothing on it.
 5. Undo and redo: the "Undo" and "Redo" buttons in the mod bar at the top, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
    twice, check the points went back, redo.
 6. Save again.
@@ -103,20 +106,19 @@ if you hit it, add the point again in the view instead.
 
 1. Back on the Ships tab, select your ship and click "3D view".
 2. Click one of the gun mounts you placed (or its line in the list). Its details show under the list: "Name" with "Rename",
-   "Gun *" with "(pick a gun)" and "Required: pick the gun this mount carries.", "Firing arc (degrees)" with "Required: a gun mount
-   needs a firing arc.", "Weapon bank" ("not set, the engine fills it in (nearest free slot)"), "Starboard", "Forward", "Up",
+   "Gun" with the gun chosen when it was placed, "Firing arc (degrees)", "Weapon bank" ("not set, the engine fills it in (nearest free slot)"), "Starboard", "Forward", "Up",
    "Heading" and "Delete point".
 3. Open the "Gun" list, type part of your gun's name in its box, click your gun (it reads "(added)"). Under it: "Mount type: ..."
    and "Can be swapped for another ... gun on the Arms screen." (hover it for the game's rule), or "Fixed: cannot be swapped on the
-   Arms screen." for a Non-Selectable mount type. Click "Set" by "Firing arc (degrees)" and type an arc.
+   Arms screen." for a Non-Selectable mount type. Type another arc in "Firing arc (degrees)".
 4. Rename the mount: type a new name in the "Name" box, click "Rename". Type the name of another mount instead: the panel says it
    is taken and "Rename" stays greyed out. A mount the original ship has, or one named after a point of the model, shows its
    name with the reason it cannot change. One Undo takes a rename back.
 5. Type a number in "Up" and press Enter: the point moves up. "Heading" turns the mount (its arc turns in the view).
-6. Click "Add gun": under "The new mount gets:" choose your gun and an arc, then click the hull. The new mount has its gun and arc
+6. Under "A new mount (Add gun) gets:" choose your gun and an arc, click "Add gun", then click the hull. The new mount has its gun and arc
    at once ("Required" lines do not show). Then click "Delete point": it goes, one Undo brings it back.
-7. The Form view's "Guns" (the key `guns`) shows the same values. A mount name you add there with "Add" under "new entry name"
-   has no position: place it in 3D instead.
+7. The Form view's "Guns" (the key `guns`) shows the same values. It has no "Add" for mounts: in its place a line says to add gun
+   mounts in the 3D ship view.
 8. Save.
 
 ## 5. Check (this is the gate)
