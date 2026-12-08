@@ -1,4 +1,4 @@
-//! Deleting something only the mod has (a ship, a map): the confirmation window, shared by the tabs. It names the thing, lists the
+//! Deleting something only the mod has (a ship, a map, a mission): the confirmation window, shared by the tabs. It names the thing, lists the
 //! files that go, says what else in the mod uses it, and that Undo cannot bring the files back. The deleting itself is
 //! [`crate::project::Project::delete_own_folder`] (only the mod's own folder, through the write guard; never the import).
 
@@ -9,7 +9,8 @@ use bevy_egui::egui;
 pub struct Confirm {
     /// The heading, a question ("Delete ship Ship_A_copy?").
     pub title: String,
-    /// The folder of the mod that goes, relative to the mod folder (`ships/<id>`).
+    /// The folder of the mod that goes, relative to the mod folder (`ships/<id>`); empty when only [`Confirm::files`] go (a mission,
+    /// whose map stays).
     pub folder: String,
     /// Every file in that folder, relative to the mod folder; empty for a thing never saved.
     pub files: Vec<String>,
@@ -41,7 +42,11 @@ pub fn window(ctx: &egui::Context, c: &Confirm) -> Option<Answer> {
         if c.files.is_empty() {
             ui.label(NEVER_SAVED);
         } else {
-            ui.label(format!("This removes the folder {} from the mod, with every file in it:", c.folder));
+            ui.label(if c.folder.is_empty() {
+                "This removes these files from the mod:".to_string()
+            } else {
+                format!("This removes the folder {} from the mod, with every file in it:", c.folder)
+            });
             egui::ScrollArea::vertical().id_salt("delete-confirm-files").max_height(160.0).show(ui, |ui| {
                 for f in &c.files {
                     ui.monospace(f);

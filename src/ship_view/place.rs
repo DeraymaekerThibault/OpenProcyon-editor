@@ -70,8 +70,14 @@ fn engines_from_model(facts: Option<&Facts>) -> Vec<Value> {
 }
 
 /// Why a click-to-add of `kind` would be refused right now, whatever the position: shown before the click. `None` when it can work.
-pub fn add_refusal(ship: &Value, facts: Option<&Facts>, kind: Kind) -> Option<String> {
-    add_point(ship, facts, kind, "probe", [0.0; 3]).err()
+/// `gun` is the gun picked for a new mount (empty: none yet). A mount is tried under the name a click would give it
+/// ([`free_name`]), so a mount the ship already has under some fixed probe name cannot block it; the other kinds keep a probe name
+/// (no points list built for each button, each frame).
+pub fn add_refusal(ship: &Value, facts: Option<&Facts>, kind: Kind, gun: &str) -> Option<String> {
+    match kind {
+        Kind::Gun => add_gun(ship, &free_name(ship, facts, kind), [0.0; 3], gun, DEFAULT_ARC_DEG).err(),
+        _ => add_point(ship, facts, kind, "probe", [0.0; 3]).err(),
+    }
 }
 
 fn flags_from_model(facts: Option<&Facts>) -> Vec<Value> {
@@ -335,19 +341,28 @@ pub fn default_arc(ship: &Value) -> f64 {
     guns.and_then(|g| g.values().rev().find_map(|m| m.get("arc_deg").and_then(Value::as_f64))).unwrap_or(DEFAULT_ARC_DEG)
 }
 
-/// The edit that adds gun mount `label` at `pos` facing forward, with `gun` and `arc_deg` when given: chosen while placing, the
-/// mount is complete at once (`gun`, `arc_deg`, `pos`, `rot`). The caller checks the name is free ([`free_name`]).
-pub fn add_gun(label: &str, pos: [f64; 3], gun: Option<&str>, arc_deg: Option<f64>) -> Vec<Edit> {
-    let mut entry = serde_json::Map::new();
-    if let Some(g) = gun {
-        entry.insert("gun".into(), json!(g));
+/// Why a mount cannot be added without its gun: the game refuses a mount that has no `gun` (or no `arc_deg`).
+pub const NO_GUN: &str = "Pick the new mount's gun first: the game refuses a mount without one.";
+
+/// The edit that adds gun mount `label` at `pos` facing forward, carrying `gun` and the firing arc `arc_deg` (degrees): the mount is
+/// complete at once (`gun`, `arc_deg`, `pos`, `rot`), never half made. Refused without a gun, a name, a finite arc, or when the name
+/// is taken (case ignored, as the engine matches mounts).
+pub fn add_gun(ship: &Value, label: &str, pos: [f64; 3], gun: &str, arc_deg: f64) -> Result<Vec<Edit>, String> {
+    let (label, gun) = (label.trim(), gun.trim());
+    if label.is_empty() {
+        return Err("give the new point a name".into());
     }
-    if let Some(a) = arc_deg.filter(|a| a.is_finite()) {
-        entry.insert("arc_deg".into(), crate::map_view::short(a as f32));
+    if ship.get("guns").and_then(Value::as_object).is_some_and(|g| g.keys().any(|k| k.eq_ignore_ascii_case(label))) {
+        return Err(format!("there is already a gun mount named {label}"));
     }
-    entry.insert("pos".into(), pos_value(pos));
-    entry.insert("rot".into(), pos_value([0.0; 3]));
-    vec![Edit::set(format!("/guns/{}", escape(label.trim())), Value::Object(entry))]
+    if gun.is_empty() {
+        return Err(NO_GUN.into());
+    }
+    if !arc_deg.is_finite() {
+        return Err("the firing arc must be a number".into());
+    }
+    let entry = json!({"gun": gun, "arc_deg": crate::map_view::short(arc_deg as f32), "pos": pos_value(pos), "rot": pos_value([0.0; 3])});
+    Ok(vec![Edit::set(format!("/guns/{}", escape(label)), entry)])
 }
 
 /// Why a wake cannot be added: its entry needs an fx the editor has no source for.
@@ -363,14 +378,8 @@ pub fn add_point(ship: &Value, facts: Option<&Facts>, kind: Kind, label: &str, p
     let label = label.trim();
     let need_label = || if label.is_empty() { Err("give the new point a name".to_string()) } else { Ok(()) };
     match kind {
-        Kind::Gun => {
-            need_label()?;
-            if ship.get("guns").and_then(Value::as_object).is_some_and(|g| g.keys().any(|k| k.eq_ignore_ascii_case(label))) {
-                return Err(format!("there is already a gun mount named {label}"));
-            }
-            // no `gun` and no `arc_deg` guesses: the details (or the form) fill them and the checker flags them until then
-            Ok(add_gun(label, pos, None, None))
-        }
+        // a mount needs its gun: [`add_gun`] with the gun picked; without one the add is refused
+        Kind::Gun => add_gun(ship, label, pos, "", DEFAULT_ARC_DEG),
         Kind::Engine | Kind::Wake | Kind::Flag => {
             need_label()?;
             let (key, model_kind) = match kind {
@@ -555,14 +564,27 @@ mod tests {
     }
 
     #[test]
-    fn adding_a_gun_has_pos_and_rot_only_and_refuses_duplicates() {
+    fn adding_a_gun_writes_a_complete_mount_and_refuses_duplicates() {
         let ship = json!({"guns": {"Gun_A": {"gun": "G", "arc_deg": 1, "pos": [0, 0, 0], "rot": [0, 0, 0]}}});
-        let edits = add_point(&ship, None, Kind::Gun, "Gun/B", [1.0, 2.0, 3.0]).unwrap();
-        assert_eq!(edits, vec![Edit::set("/guns/Gun~1B", json!({"pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}))]);
+        let edits = add_gun(&ship, "Gun/B", [1.0, 2.0, 3.0], "G", 30.0).unwrap();
+        assert_eq!(edits, vec![Edit::set("/guns/Gun~1B", json!({"gun": "G", "arc_deg": 30.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}))]);
         let out = run(&ship, &edits);
         assert_eq!(pick(&out, None, Kind::Gun, "Gun/B").pos, [1.0, 2.0, 3.0]);
-        assert!(add_point(&ship, None, Kind::Gun, "gun_a", [0.0; 3]).is_err());
-        assert!(add_point(&ship, None, Kind::Gun, "  ", [0.0; 3]).is_err());
+        assert!(add_gun(&ship, "gun_a", [0.0; 3], "G", 30.0).is_err());
+        assert!(add_gun(&ship, "  ", [0.0; 3], "G", 30.0).is_err());
+        assert!(add_gun(&ship, "C", [0.0; 3], "G", f64::NAN).is_err());
+    }
+
+    #[test]
+    fn adding_a_gun_without_a_gun_is_refused() {
+        let ship = json!({});
+        assert_eq!(add_gun(&ship, "Mount_1", [0.0; 3], "", 90.0), Err(NO_GUN.to_string()));
+        assert_eq!(add_gun(&ship, "Mount_1", [0.0; 3], "  ", 90.0), Err(NO_GUN.to_string()));
+        assert_eq!(add_point(&ship, None, Kind::Gun, "Mount_1", [0.0; 3]), Err(NO_GUN.to_string()), "add_point has no gun to give");
+        assert_eq!(add_refusal(&ship, None, Kind::Gun, ""), Some(NO_GUN.to_string()), "Add gun is off before a gun is picked");
+        assert_eq!(add_refusal(&ship, None, Kind::Gun, "Gun_T"), None);
+        let probe = json!({"guns": {"Probe": {"gun": "Gun_T", "arc_deg": 90}}});
+        assert_eq!(add_refusal(&probe, None, Kind::Gun, "Gun_T"), None, "a mount named like the probe does not block Add gun");
     }
 
     #[test]
@@ -590,13 +612,13 @@ mod tests {
     fn a_refusal_is_known_before_the_click() {
         let f = facts();
         let ship = json!({});
-        assert!(add_refusal(&ship, Some(&f), Kind::Wake).is_some_and(|m| m.contains("wakes")));
-        assert_eq!(add_refusal(&ship, Some(&f), Kind::Engine), None);
-        assert_eq!(add_refusal(&ship, Some(&f), Kind::Gun), None);
-        assert!(add_refusal(&ship, None, Kind::Wake).is_some_and(|m| m.contains("fx")), "no list, no model nodes: no fx to give");
-        assert_eq!(add_refusal(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), Some(&f), Kind::Wake), None, "an array with an fx to copy: append");
-        assert!(add_refusal(&json!({"wakes": []}), Some(&f), Kind::Wake).is_some_and(|m| m.contains("fx")), "an empty array: no fx to copy");
-        assert!(add_refusal(&ship, None, Kind::TowTower).is_some(), "a tow end needs the other end");
+        assert!(add_refusal(&ship, Some(&f), Kind::Wake, "").is_some_and(|m| m.contains("wakes")));
+        assert_eq!(add_refusal(&ship, Some(&f), Kind::Engine, ""), None);
+        assert_eq!(add_refusal(&ship, Some(&f), Kind::Gun, "G"), None);
+        assert!(add_refusal(&ship, None, Kind::Wake, "").is_some_and(|m| m.contains("fx")), "no list, no model nodes: no fx to give");
+        assert_eq!(add_refusal(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), Some(&f), Kind::Wake, ""), None, "an array with an fx to copy: append");
+        assert!(add_refusal(&json!({"wakes": []}), Some(&f), Kind::Wake, "").is_some_and(|m| m.contains("fx")), "an empty array: no fx to copy");
+        assert!(add_refusal(&ship, None, Kind::TowTower, "").is_some(), "a tow end needs the other end");
     }
 
     #[test]
@@ -621,10 +643,10 @@ mod tests {
         assert_eq!(free_name(&crew, None, Kind::Crew(CrewKind::Walk)), "Crew_Walk_P_1");
         assert_eq!(free_name(&crew, None, Kind::Crew(CrewKind::Gun)), "Crew_Gun_1");
         assert_eq!(CrewKind::of_name(&free_name(&crew, None, Kind::Crew(CrewKind::Post))), Some(CrewKind::Post));
-        // the name works for add_point
+        // the name works for add_gun
         let ship = json!({"guns": {"Mount_1": {"pos": [0, 0, 0]}}});
         let name = free_name(&ship, None, Kind::Gun);
-        assert!(add_point(&ship, None, Kind::Gun, &name, [0.0; 3]).is_ok(), "{name}");
+        assert!(add_gun(&ship, &name, [0.0; 3], "G", 90.0).is_ok(), "{name}");
     }
 
     #[test]
@@ -739,11 +761,11 @@ mod tests {
             let ship = json!({"wakes": list});
             let err = add_point(&ship, None, Kind::Wake, "W", [0.0; 3]).unwrap_err();
             assert!(err.contains("fx"), "{err}");
-            assert_eq!(add_refusal(&ship, None, Kind::Wake), Some(err));
+            assert_eq!(add_refusal(&ship, None, Kind::Wake, ""), Some(err));
         }
         // the model's own wake nodes and no list: the same reason
         let f = facts();
-        assert_eq!(add_refusal(&json!({}), Some(&f), Kind::Wake), add_refusal(&json!({"wakes": []}), None, Kind::Wake));
+        assert_eq!(add_refusal(&json!({}), Some(&f), Kind::Wake, ""), add_refusal(&json!({"wakes": []}), None, Kind::Wake, ""));
         // engines are unchanged: no fx is invented
         let e = add_point(&json!({"engines": [{"label": "E", "pos": [0, 0, 0], "fx": "X"}]}), None, Kind::Engine, "E2", [0.0; 3]).unwrap();
         assert_eq!(e, vec![Edit::set("/engines/-", json!({"label": "E2", "pos": [0.0, 0.0, 0.0]}))]);
@@ -784,15 +806,21 @@ mod tests {
         assert_eq!(default_arc(&json!({"guns": {"A": {"arc_deg": 30}, "B": {"arc_deg": 120}, "C": {}}})), 120.0, "the last mount with an arc");
         let ship = json!({"race": "Navy", "core_hp": 10, "points": 5,
             "physics": {"Mass": 1, "MaxThrust": 1, "MaxSpeed": 1, "RotationalFriction": 1, "MaxAngularAcceleration": 1}});
-        let edits = add_gun("Mount_1", [1.0, 2.0, 3.0], Some("Gun_T"), Some(45.0));
+        let edits = add_gun(&ship, "Mount_1", [1.0, 2.0, 3.0], "Gun_T", 45.0).unwrap();
         let out = run(&ship, &edits);
         assert_eq!(out["guns"]["Mount_1"], json!({"gun": "Gun_T", "arc_deg": 45.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}));
         let guns = json!({"Gun_T": {"Mount Type": "Medium Mount"}});
         let errs = engine_errors_with(&out, &guns);
-        assert!(!errs.iter().any(|e| e.contains("guns")), "nothing missing on the mount: {errs:?}");
-        // without a gun the engine asks for it, as before
-        let bare = run(&ship, &add_gun("Mount_1", [1.0, 2.0, 3.0], None, Some(45.0)));
+        assert_eq!(errs, Vec::<String>::new(), "the engine finds no error in the ship with the added mount");
+        // a second mount added through the view's action (the free name, the default arc) is complete too
+        let name = free_name(&out, None, Kind::Gun);
+        let two = run(&out, &add_gun(&out, &name, [0.0; 3], "Gun_T", default_arc(&out)).unwrap());
+        assert_eq!(engine_errors_with(&two, &guns), Vec::<String>::new(), "{}", two["guns"]);
+        // what the old action wrote without a gun picked: the engine refuses it, and the action now refuses to write it
+        let mut bare = out.clone();
+        bare["guns"]["Mount_1"].as_object_mut().unwrap().remove("gun");
         assert!(engine_errors_with(&bare, &guns).iter().any(|e| e.contains("gun")), "{:?}", engine_errors_with(&bare, &guns));
+        assert!(add_point(&ship, None, Kind::Gun, "Mount_1", [0.0; 3]).is_err());
     }
 
     #[test]

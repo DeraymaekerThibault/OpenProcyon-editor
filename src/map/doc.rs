@@ -260,8 +260,11 @@ pub fn player_start(player: &Value) -> Option<[f64; 3]> {
 
 /// A player's `forward` direction (not necessarily unit length).
 pub fn player_forward(player: &Value) -> Option<[f64; 3]> {
-    point(player.get("forward")?)
+    point(player.get(PLAYER_FORWARD_KEY)?)
 }
+
+/// The key of a player's facing ([`player_forward`]).
+pub const PLAYER_FORWARD_KEY: &str = "forward";
 
 /// A player's `formation` index.
 pub fn player_formation(player: &Value) -> Option<u64> {

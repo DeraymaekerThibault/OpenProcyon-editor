@@ -146,6 +146,9 @@ const GUNS_REL: &str = "data/weapons/guns.json";
 /// The pointer shape of a gun mount's `gun` field.
 const GUN_FIELD: &str = "/guns/*/gun";
 
+/// The form's maps that have no "Add" row: a gun mount made in the form would lack its gun and arc, which the game refuses.
+pub const ADD_ELSEWHERE: &[(&str, &str)] = &[("/guns", "Add gun mounts in the 3D ship view (\"Add gun\"): a mount is placed there complete, with its gun and firing arc.")];
+
 /// The names in a guns table (its entries; keys that start with `$` are not guns).
 pub fn gun_names(table: &Value) -> Vec<String> {
     table.as_object().map(|m| m.keys().filter(|k| !k.starts_with('$')).cloned().collect()).unwrap_or_default()
@@ -203,27 +206,48 @@ pub fn check_new_id(id: &str) -> Result<(), String> {
 }
 
 /// The id of the import's ship whose `model.glb` is byte for byte `bytes`, if any (a mod must not ship the game's own models).
-/// Compares sizes first.
 pub fn retail_glb_match(bytes: &[u8], import: &Path) -> Option<String> {
-    for id in list_dirs(&import.join("ships")) {
-        let p = import.join("ships").join(&id).join("model.glb");
-        if std::fs::metadata(&p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(&p).is_ok_and(|b| b == bytes) {
-            return Some(id);
-        }
-    }
-    None
+    let ids = list_dirs(&import.join("ships"));
+    let found = identical_file(bytes, ids.iter().map(|id| import.join("ships").join(id).join("model.glb")))?;
+    found.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned())
+}
+
+/// The first of `files` whose content is byte for byte `bytes` (sizes are compared first); the game's own models are refused with it.
+pub fn identical_file<P: AsRef<Path>>(bytes: &[u8], files: impl IntoIterator<Item = P>) -> Option<P> {
+    files.into_iter().find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(p).is_ok_and(|b| b == bytes))
 }
 
 fn list_dirs(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir).map(|d| d.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
 }
 
+/// The races the new-ship dialog offers for `race`: the `race` the engine's ship classes of each playable fleet type carry
+/// (`scenario::Race::PLAYABLE`, `Race::class_name`), in the lobby's order.
+pub fn new_ship_races() -> Vec<&'static str> {
+    openprocyon::scenario::Race::PLAYABLE.into_iter().filter_map(openprocyon::scenario::Race::class_name).collect()
+}
+
+/// Why the new-ship dialog refuses to create a ship yet, if it does: no race picked, or one that is not of [`new_ship_races`].
+pub fn new_ship_refusal(race: &str) -> Option<&'static str> {
+    if race.trim().is_empty() {
+        Some("Pick the ship's race first: it picks its crew, outfits, sails and trails.")
+    } else if !new_ship_races().contains(&race.trim()) {
+        Some("The race is not one the game knows: pick Navy, Pirate or Procyon.")
+    } else {
+        None
+    }
+}
+
 /// Starts a ship from a GLB of the player's own: copies it to `<mod>/ships/<id>/model.glb` and opens a minimal `ship.json` document
-/// (`race`, `points`, `skirmish`, and every required field the schema gives a default: [`crate::form::model::with_required_defaults`])
-/// saved with the next save. Refused for a model identical to one of the import's, and for a file
-/// that is no readable binary glTF.
-pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<(), String> {
+/// (`race`, `points`, `skirmish`, every required field the schema gives a default: [`crate::form::model::with_required_defaults`],
+/// and `core_hp` as the engine's loader fills it for this model: [`with_loader_core_hp`]) saved with the next
+/// save, so the new ship passes the mod check as it is. Refused without a race, for a model identical to one of the import's, and
+/// for a file that is no readable binary glTF.
+pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str) -> Result<(), String> {
     check_new_id(id)?;
+    if let Some(why) = new_ship_refusal(race) {
+        return Err(why.into());
+    }
     let bytes = std::fs::read(glb).map_err(|e| format!("{}: {e}", glb.display()))?;
     if derive::read(&bytes).is_none() {
         return Err(format!("{}: not a readable binary glTF", glb.display()));
@@ -237,13 +261,45 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<
     if project.docs.iter().any(|d| d.rel == rel) || project.root.join(&rel).exists() || project.dir.join("ships").join(id).exists() {
         return Err(format!("{id}: a ship of that id exists already"));
     }
-    let dest = project.dir.join("ships").join(id).join("model.glb");
-    crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
-    // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
-    project.rebuild()?;
+    // everything that can refuse the ship runs before the model is copied: a refusal leaves nothing in the mod to block a retry
     let schema = form_schema(project_panel::schema_named("ship.schema.json"));
-    let initial = crate::form::model::with_required_defaults(&schema, json!({"race": "", "points": 0, "skirmish": false}));
-    project.open_new_doc(&rel, None, initial).map(|_| ())
+    let initial = crate::form::model::with_required_defaults(&schema, json!({"race": race.trim(), "points": 0, "skirmish": false}));
+    let initial = with_loader_core_hp(id, &bytes, initial)?;
+    let dest = project.dir.join("ships").join(id).join("model.glb");
+    let made = crate::project::guard::write(&dest, &bytes, project.import.as_deref())
+        // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
+        .and_then(|()| project.rebuild())
+        .and_then(|()| project.open_new_doc(&rel, None, initial).map(|_| ()));
+    if made.is_err() {
+        // a failure after the copy takes the copy back, so the id stays free for a retry
+        let _ = crate::project::guard::remove_dir_all(&project.dir.join("ships").join(id), project.import.as_deref());
+    }
+    made
+}
+
+/// `ship` (a new ship's `ship.json`, its model `model`) with `core_hp`, if unset, as the engine's loader fills it in for this model:
+/// the value `authoring::resolved_ship` gives, read from a scratch folder holding only this ship. The engine's number, not the editor's.
+/// (The other required fields, the physics numbers, have schema defaults: [`crate::form::model::with_required_defaults`].)
+fn with_loader_core_hp(id: &str, model: &[u8], mut ship: Value) -> Result<Value, String> {
+    if !crate::form::model::is_empty_value(ship.get("core_hp")) {
+        return Ok(ship);
+    }
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = crate::overlay::scratch(&format!("new-ship-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let _ = crate::project::guard::remove_dir_all(&dir, None);
+    let folder = dir.join("ships").join(id);
+    let resolved = crate::project::guard::write(&folder.join("model.glb"), model, None)
+        .and_then(|()| crate::project::guard::write(&folder.join("ship.json"), ship.to_string(), None))
+        // the error names the scratch folder, which the player never chose: show the path from it, `ships/<id>/...`
+        .and_then(|()| {
+            openprocyon::authoring::resolved_ship(&dir, id).map_err(|e| {
+                let e = e.to_string().replace(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), "");
+                format!("the game cannot load your model as a ship: {e}")
+            })
+        });
+    let _ = crate::project::guard::remove_dir_all(&dir, None);
+    ship["core_hp"] = json!(resolved.map_err(|e| format!("{id}: {e}"))?.core_hp.value);
+    Ok(ship)
 }
 
 /// Starts a ship that extends `parent` (written at the next save).
@@ -544,6 +600,8 @@ pub struct State {
     filter: String,
     new_id: String,
     new_parent: String,
+    /// The race of a ship made from your own model (one of [`new_ship_races`]); empty until picked.
+    new_race: String,
     /// The last action's message; the editor moves it to the window's status line.
     pub status: String,
     compare_with: String,
@@ -555,6 +613,8 @@ pub struct State {
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
     pub released: Option<String>,
+    /// The "Name in game" box while it is typed in: the ship and the text, written when the box is left ([`crate::ship_name::set`]).
+    name_edit: Option<(String, String)>,
 }
 
 impl State {
@@ -565,6 +625,7 @@ impl State {
         self.status.clear();
         self.compare_with.clear();
         self.confirm = None;
+        self.name_edit = None;
     }
 
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
@@ -710,7 +771,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
+                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, add_elsewhere: &[], read_only: true };
                     crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
@@ -740,6 +801,8 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut ask_delete = false;
     let deletable = can_delete(project, &id);
     let below = below(project, &project.docs[i]);
+    let name = crate::ship_name::current(project, &id);
+    let mut name_commit = None;
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
@@ -766,6 +829,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 }
             });
         }
+        name_commit = name_ui(ui, st, &id, name.as_deref());
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
         fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
@@ -780,11 +844,26 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         };
         let inherited = (!below.is_null()).then_some(&below);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &hidden, choices: &choices, read_only: false };
+        let ctx = crate::form::FormCtx {
+            base: inherited,
+            findings: &notes,
+            focus: pointer.as_deref(),
+            hidden: &hidden,
+            choices: &choices,
+            add_elsewhere: ADD_ELSEWHERE,
+            read_only: false,
+        };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
     if !edits.is_empty()
         && let Err(e) = project.apply_form(&rel, &format!("Edit {id}"), edits, typing)
+    {
+        st.status = e;
+    }
+    // the box may hand over text typed for the ship shown before (left by picking another): it is written to that ship
+    if let Some((ship, text)) = name_commit
+        && text.trim() != crate::ship_name::current(project, &ship).unwrap_or_default()
+        && let Err(e) = crate::ship_name::set(project, &ship, &text)
     {
         st.status = e;
     }
@@ -796,6 +875,46 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if ask_delete {
         st.confirm = Some((id.clone(), delete_confirm(project, &id)));
     }
+}
+
+/// The "Name in game" box: shows the ship's name as the game shows it; returns the ship and the text to write once the box is left
+/// (Enter, a click elsewhere, or another ship picked; Esc drops the typed text). The caller writes it when it differs from that
+/// ship's name.
+fn name_ui(ui: &mut egui::Ui, st: &mut State, id: &str, name: Option<&str>) -> Option<(String, String)> {
+    let pending = typed_for_another(&mut st.name_edit, id);
+    let left = ui.horizontal(|ui| {
+        ui.label("Name in game").on_hover_text("The name the game's menus show. Writes the ship's display_name and its text in the mod's menu/strings.json (one undo step)");
+        let mut text = match &st.name_edit {
+            Some((_, t)) => t.clone(),
+            None => name.unwrap_or_default().to_string(),
+        };
+        // one box per ship: the focus of another ship's box is not carried over to this one
+        let r = ui.add(egui::TextEdit::singleline(&mut text).id(egui::Id::new(("ship name in game", id))).hint_text("not set"));
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        name_box_step(&mut st.name_edit, id, text, r.has_focus(), r.lost_focus(), escape)
+    });
+    pending.or(left.inner)
+}
+
+/// The text typed in the "Name in game" box for a ship other than `id`, the one now shown: that box was left by picking another
+/// ship, so the text is that ship's to write. Takes it out of `edit`.
+fn typed_for_another(edit: &mut Option<(String, String)>, id: &str) -> Option<(String, String)> {
+    edit.take_if(|(at, _)| at != id)
+}
+
+/// One frame of ship `id`'s "Name in game" box after it is drawn with `text`: kept in `edit` while focused; once left, the ship and
+/// the text to write, unless the box was left with Esc, which drops it. Typed text in a box that lost its focus unseen (in a frame
+/// the box was not drawn) counts as left.
+fn name_box_step(edit: &mut Option<(String, String)>, id: &str, text: String, focused: bool, left: bool, escape: bool) -> Option<(String, String)> {
+    if focused {
+        *edit = Some((id.to_string(), text));
+        return None;
+    }
+    let typed = edit.take().is_some();
+    if !(left || typed) {
+        return None;
+    }
+    (!escape).then(|| (id.to_string(), text))
 }
 
 /// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch that puts them back in the form.
@@ -874,15 +993,25 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 }
             }
         });
-        if ui
-            .button("New ship from your own model (.glb)...")
+        ui.horizontal(|ui| {
+            ui.label("Race").on_hover_text("For a ship from your own model: picks its crew faces and voices, outfits, sails and trails");
+            let shown = if st.new_race.is_empty() { "(pick a race)".to_string() } else { st.new_race.clone() };
+            egui::ComboBox::from_id_salt("new-ship-race").selected_text(shown).show_ui(ui, |ui| {
+                for race in new_ship_races() {
+                    ui.selectable_value(&mut st.new_race, race.to_string(), race);
+                }
+            });
+        });
+        let why_not = new_ship_refusal(&st.new_race).unwrap_or_default();
+        let button = egui::Button::new("New ship from your own model (.glb)...");
+        if crate::layout::add_if(ui, why_not.is_empty(), why_not, button)
             .on_hover_text("Pick a binary glTF (.glb) you made. Copies your model into the mod; a model identical to one of the game's is refused")
             .clicked()
             && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
             && let Some(p) = &mut ps.project
         {
             let id = st.new_id.trim().to_string();
-            match new_ship_from_glb(p, &id, &file) {
+            match new_ship_from_glb(p, &id, &file, &st.new_race) {
                 Ok(()) => {
                     st.selected = Some(id);
                     st.status = "Copied the model into the mod; set the ship's values and save.".into();
@@ -938,6 +1067,26 @@ mod tests {
         write(&dir, "data/x.json", r#"{"a": 2}"#);
         assert_eq!(retail_file(&dir, "data/x.json").unwrap()["a"], 2, "a new import is seen");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_name_box_writes_to_the_ship_it_was_typed_for_and_esc_drops_the_text() {
+        let mut edit = None;
+        assert_eq!(name_box_step(&mut edit, "Ship_A", "Alpha Prime".into(), true, false, false), None, "kept while typed");
+        // Ship_B is picked before the box is left: the text is Ship_A's, whatever Ship_B's box shows
+        assert_eq!(typed_for_another(&mut edit, "Ship_B"), Some(("Ship_A".into(), "Alpha Prime".into())));
+        assert_eq!((edit.clone(), typed_for_another(&mut edit, "Ship_B")), (None, None), "handed over once");
+        name_box_step(&mut edit, "Ship_B", "Oops".into(), true, false, false);
+        assert_eq!(typed_for_another(&mut edit, "Ship_B"), None, "the shown ship's own text stays in its box");
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Oops".into(), false, true, true), None, "Esc writes nothing");
+        assert_eq!(edit, None, "and drops the text");
+        name_box_step(&mut edit, "Ship_B", "Bravo".into(), true, false, false);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Bravo".into(), false, true, false), Some(("Ship_B".into(), "Bravo".into())), "Enter or a click elsewhere writes");
+        // focus lost in a frame the box was not drawn: the next frame shows the box unfocused with the typed text, which is written
+        name_box_step(&mut edit, "Ship_B", "Charlie".into(), true, false, false);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Charlie".into(), false, false, false), Some(("Ship_B".into(), "Charlie".into())));
+        assert_eq!(edit, None);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Bravo".into(), false, false, false), None, "an untouched box writes nothing");
     }
 
     /// A synthetic import with two ships, one with a model, and an empty mod folder.
@@ -1054,7 +1203,7 @@ mod tests {
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         let same = root.join("same.glb");
         std::fs::write(&same, test_glb::synthetic()).unwrap();
-        let err = new_ship_from_glb(&mut p, "Mine", &same).unwrap_err();
+        let err = new_ship_from_glb(&mut p, "Mine", &same, "Navy").unwrap_err();
         assert!(err.contains("identical") && err.contains("Ship_A"), "{err}");
         assert!(!m.join("ships/Mine").exists(), "nothing copied");
         assert_eq!(retail_glb_match(&test_glb::synthetic(), &assets).as_deref(), Some("Ship_A"));
@@ -1064,12 +1213,13 @@ mod tests {
         other[at..at + 9].copy_from_slice(b"Hull_Mine");
         let own = root.join("own.glb");
         std::fs::write(&own, &other).unwrap();
-        new_ship_from_glb(&mut p, "Mine", &own).unwrap();
+        new_ship_from_glb(&mut p, "Mine", &own, "Navy").unwrap();
         assert_eq!(std::fs::read(m.join("ships/Mine/model.glb")).unwrap(), other);
         assert!(p.poll().iter().all(|n| !n.text.contains("mod folder changed")), "the editor's own copy is not announced");
         // the minimal ship, and every required field that has a default in the schema: those defaults, none other
         let schema = form_schema(project_panel::schema_named("ship.schema.json"));
-        let want = crate::form::model::with_required_defaults(&schema, json!({"race": "", "points": 0, "skirmish": false}));
+        let defaults = crate::form::model::with_required_defaults(&schema, json!({"race": "Navy", "points": 0, "skirmish": false}));
+        let want = with_loader_core_hp("Mine", &other, defaults).unwrap();
         assert_eq!(p.doc(&ship_rel("Mine")).unwrap().edited, want);
         let node = crate::form::model::Node::from_schema(&schema);
         for ptr in crate::form::model::required_new(&schema) {
@@ -1083,8 +1233,58 @@ mod tests {
         assert_eq!(saved, want);
         let bad = root.join("bad.glb");
         std::fs::write(&bad, b"nope").unwrap();
-        assert!(new_ship_from_glb(&mut p, "Bad", &bad).is_err());
-        assert!(new_ship_from_glb(&mut p, "Mine", &own).is_err(), "id taken");
+        assert!(new_ship_from_glb(&mut p, "Bad", &bad, "Navy").is_err());
+        assert!(new_ship_from_glb(&mut p, "Mine", &own, "Navy").is_err(), "id taken");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_ship_from_a_model_passes_the_engines_mod_check_as_created() {
+        let (root, assets, m) = setup("newcheck");
+        write(&assets, "data/weapons/guns.json", "{}");
+        write(&assets, "data/weapons/bullets.json", "{}");
+        write(&m, "mod.json", r#"{"id": "new_ship_test"}"#);
+        let mut model = test_glb::synthetic();
+        let at = model.windows(9).position(|w| w == b"Hull_Main").unwrap();
+        model[at..at + 9].copy_from_slice(b"Hull_Mine");
+        let own = root.join("own.glb");
+        std::fs::write(&own, &model).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        new_ship_from_glb(&mut p, "Mine", &own, "Pirate").unwrap();
+        let ship = p.doc(&ship_rel("Mine")).unwrap().edited.clone();
+        assert_eq!(ship["race"], "Pirate");
+        let resolved = {
+            let dir = root.join("resolved");
+            write(&dir, "ships/Mine/ship.json", &json!({"race": "Pirate"}).to_string());
+            std::fs::write(dir.join("ships/Mine/model.glb"), &model).unwrap();
+            openprocyon::authoring::resolved_ship(&dir, "Mine").unwrap()
+        };
+        assert_eq!(ship["core_hp"], json!(resolved.core_hp.value), "core_hp is the engine's value for the model");
+        let report = p.save();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let errors: Vec<String> = openprocyon::authoring::check_mod(&m, Some(&assets))
+            .into_iter()
+            .filter(|f| f.level == openprocyon::authoring::Level::Error)
+            .map(|f| format!("{}: {}: {}", f.file, f.path, f.message))
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_new_ship_dialog_refuses_without_a_race() {
+        assert!(new_ship_refusal("").is_some_and(|w| w.contains("race")));
+        assert!(new_ship_refusal("  ").is_some());
+        assert!(new_ship_refusal("navy").is_some() && new_ship_refusal("Civilian").is_some(), "only the engine's races");
+        assert_eq!(new_ship_races(), ["Navy", "Pirate", "Procyon"], "the engine's playable fleet types");
+        assert!(new_ship_races().iter().all(|r| new_ship_refusal(r).is_none()));
+        let (root, assets, m) = setup("norace");
+        let own = root.join("own.glb");
+        std::fs::write(&own, b"not checked: the race is asked first").unwrap();
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let err = new_ship_from_glb(&mut p, "Mine", &own, "").unwrap_err();
+        assert!(err.contains("race"), "{err}");
+        assert!(!m.join("ships/Mine").exists() && p.doc(&ship_rel("Mine")).is_none(), "nothing made");
         let _ = std::fs::remove_dir_all(&root);
     }
 

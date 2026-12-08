@@ -27,6 +27,7 @@ pub mod project;
 pub mod project_panel;
 pub mod recent;
 pub mod schema_form;
+pub mod ship_name;
 pub mod ship_view;
 pub mod ships_panel;
 pub mod startup;

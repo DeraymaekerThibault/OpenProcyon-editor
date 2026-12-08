@@ -403,8 +403,15 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     let pointer = st.focus.take();
                     let inherited = doc.base.get(&name);
                     let hidden = hidden_fields(table, entry);
-                    let ctx =
-                        crate::form::FormCtx { base: inherited, findings: &entry_notes(&notes, &name), focus: pointer.as_deref(), hidden: &hidden, choices: &[], read_only: false };
+                    let ctx = crate::form::FormCtx {
+                        base: inherited,
+                        findings: &entry_notes(&notes, &name),
+                        focus: pointer.as_deref(),
+                        hidden: &hidden,
+                        choices: &[],
+                        add_elsewhere: &[],
+                        read_only: false,
+                    };
                     let schema = &schemas[table as usize];
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
                     if !shown.is_empty() {
@@ -476,7 +483,8 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
                 ui.strong(&name);
                 let pointer = st.focus.take();
                 // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"
-                let ctx = crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[], read_only: true };
+                let ctx =
+                    crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[], add_elsewhere: &[], read_only: true };
                 crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
             });
         });
