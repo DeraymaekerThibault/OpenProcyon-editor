@@ -11,7 +11,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 - Build and run the editor: `cargo run` (Rust 1.97.1 or newer; on Linux the usual Bevy packages, see `AGENTS.md`).
 - The editor reads your own import of the game, only at run time. It finds it through `PROCYON_ASSETS`, else the per-user folder
   (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships and
-  Weapons tabs say "No imported assets found" and you cannot go on.
+  Weapons tabs say "Your game is not imported yet" and you cannot go on.
 - Play-test and preview run the game: press "Locate the game" on the Start screen or in the Play-test tab and pick the
   `openprocyon` binary, or set `PROCYON_GAME_BIN` to it, or have `openprocyon` next to the editor or on the path. The same binary
   gives you `--check-mod` in step 5.
@@ -25,15 +25,15 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 1. Click "Mod: No mod open" at the top left, then "New mod...". Pick an empty folder outside your import and outside this repository, set the
    Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
-2. The status line says "Made <folder> with a new mod.json and LICENSE." The Mod tab shows `mod.json` as a form; the problems
-   panel at the bottom starts checking.
+2. The status line says "Made a new mod in <folder>." (the folder now has `mod.json` and `LICENSE`). The Mod tab shows the mod's
+   details (`mod.json`) as a form; the problems panel at the bottom starts checking.
 3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
    button. The `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
 
 ## 2. New ship from your GLB
 
 1. Open the Ships tab. Open the collapsing section "New ship...".
-2. Type the ship's Id, then click "New ship from a GLB of your own..." and pick your `.glb`.
+2. Type the ship's Id, then click "New ship from your own model (.glb)..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
    file is a minimal `ship.json` (`race`, `points`, `skirmish`), plus every required field whose schema has a default (the five
    physics numbers), set to that default.
@@ -69,11 +69,11 @@ if you hit it, add the point again in the view instead.
 2. Type a name in the "New bullet" box, click "New bullet from scratch". The entry opens in a form.
 3. The new entry is nearly empty. The fields a new entry must set are marked `*`, come first and read "required, not set"
    until you set them (the "Visual *" section of a gun opens by itself); after a save or "Check" the problems drawer names them
-   too, and each message shows under its field. Fill those fields. Fill them from what you know of the game's data, or look at a retail bullet in
-   the same tab for the sort of values. Do not use "Duplicate selected" on a retail entry: it shows a warning
+   too, and each message shows under its field. Fill those fields. Fill them from what you know of the game's data, or look at an original bullet (tagged
+   `[original]`) in the same tab for the sort of values. Do not use "Duplicate selected" on an original entry: it shows a warning
    because the copy would carry the game's data.
 4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields marked `*`. The bullet fields have
-   a picker listing the bullet ids: pick yours. Click your bullet's name.
+   a picker ("Bullet") listing the bullet ids: pick yours. Click your bullet's name.
 5. Save.
 
 ## 4. Mount the gun on the ship
@@ -87,7 +87,8 @@ if you hit it, add the point again in the view instead.
 
 ## 5. Check (this is the gate)
 
-1. The problems panel reads "Problems: 0 errors, N warnings" (the mod bar shows the same counts). Click "Check" once more after saving. Read the warnings; a
+1. The problems panel reads "Problems: 0 errors, N warnings" (each problem starts with the ship, gun or bullet it is about; hover it
+   for the file and field; the mod bar shows the same counts). Click "Check" once more after saving. Read the warnings; a
    warning is allowed, but write down any you cannot explain.
 2. In a terminal run:
 
@@ -101,12 +102,12 @@ if you hit it, add the point again in the view instead.
 
 ## 6. Play-test and preview
 
-1. Open the "Play-test" tab. If it warns that the game binary has another version than the editor, note both.
-2. "Load only this mod" is ticked by default (it runs the game with `--only-mod`): the game leaves your other enabled mods out, so the run tests your
+1. Open the "Play-test" tab. If it warns that your OpenProcyon game has another version than the editor needs, note both.
+2. "Leave out your other mods" is ticked by default (it runs the game with `--only-mod`): the game leaves your other enabled mods out, so the run tests your
    mod alone. If you untick it, the tab lists the other enabled mods the game will load too.
 3. Pick a Map and your Ship with the "pick" menus. The ship menu lists the import's ships and the open mod's own; you can
    also type an id in the box.
-4. Keep "Save unsaved documents before launching" ticked. Click "Play-test": the game opens on your ship. Fire your gun.
+4. Keep "Save unsaved changes first" ticked. Click "Play-test": the game opens on your ship. Fire your gun.
 5. Click "Preview screenshot" (frame 300 by default). A picture appears below. It differs between runs (known engine issue).
 6. Do not post the picture or any game file if it shows retail art (see the end).
 
@@ -147,6 +148,6 @@ editor's panels are fine.
 Things to watch, from `docs/phase3.md` ("Not verified here"): every window and dialog was only drawn headless or on synthetic
 data, so report layout trouble. In particular: the 3D view against a real model (hover, pick radius and handle distance are
 untuned; a black view or a view that covers the panels); the panels on a real import (slow overlay rebuild after a save); file
-dialogs; the form's layout and focus scroll when you click a problem; "Compare with retail" showing "derived" for values the engine
+dialogs; the form's layout and focus scroll when you click a problem; "Compare" showing "derived" for values the engine
 fills in; a play-test or preview that does not start (note the message and the game's version); the preview file name; and any
 time the problems panel and the game disagree.

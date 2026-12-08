@@ -138,10 +138,10 @@ fn a_new_mission_is_one_undo_step_and_saves_whole_with_its_missions_entry() {
     let (_root, assets, m) = setup("new");
     let mut p = Project::open(&m, Some(assets.clone())).unwrap();
     // refusals change nothing
-    assert!(new_mission(&mut p, "mission05", None).unwrap_err().contains("retail mission id"));
+    assert!(new_mission(&mut p, "mission05", None).unwrap_err().contains("original mission's id"));
     assert!(new_mission(&mut p, "mission01", None).is_err());
     assert!(new_mission(&mut p, "a/b", None).is_err());
-    assert!(new_mission(&mut p, "skirm", None).unwrap_err().contains("retail map"));
+    assert!(new_mission(&mut p, "skirm", None).unwrap_err().contains("original map"));
     assert!(new_mission(&mut p, "gates", Some("nomap")).unwrap_err().contains("no map"));
     assert!(p.undo_label().is_none() && p.dirty_rels().is_empty() && list_missions(&p).len() == 1);
 

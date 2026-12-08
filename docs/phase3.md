@@ -35,7 +35,7 @@ Works (headless): `src/form/` draws any document against a JSON Schema from `aut
 mutates). `form::model` (no egui) resolves `$ref`, optional types (`anyOf [X, null]`, `type: [X, "null"]`), enums, integer and number
 ranges (`format: uint*` means a minimum of 0), maps (`additionalProperties`: guns by mount name, sections by label, bullet damage by
 material), arrays and short number lists (`pos`, `rot`, `homing` as one row). A document that is laid over another (`FormCtx.base`) is the
-MERGED result, and each field carries a badge: inherited (equal to the base), overridden or added (B6 below); only overridden and added
+MERGED result, and each field carries a badge: unchanged (equal to the base), changed or added (B6 below); only changed and added
 fields have "Reset to parent". A key absent from the document but present in the base shows the base's value greyed with Set. Unknown
 keys (`authoring::unknown_keys`) the mod writes are warning rows with Rename to / Remove; unknown keys the base has too (retail ships
 carry `entity`, `response`, `skipped_guns`, ...) are shown read only, without a warning. Without a base (`mod.json`) Reset removes the key. Findings
@@ -75,7 +75,7 @@ Works (headless):
   mod file made "Revert file" appear above the form, which gave every box a new id, so the box lost focus after the first keystroke
   (typing `70` saved `7`). Tested with a headless egui frame sequence (a click puts a number box in edit mode, buttons appear above,
   the same box keeps its id and focus; the test fails with the old `push_id`).
-- The mod folder is watched as well as the open files: a file added or removed by hand shows in Layers at the next poll (once a
+- The mod folder is watched as well as the open files: a file added or removed by hand shows in "Files of the mod" (the layers) at the next poll (once a
   second) with a notice, and the check runs again. Opening another mod folder clears the Ships, Weapons and 3D selections.
 - Save as diff (`project::diff`): an `extends` file holds only the changed keys, with `set` pointers when only some array elements
   changed and that is shorter; a merged-path file (`guns.json`, `bullets.json`, ...) holds only the changed entries and keys; any other
@@ -176,7 +176,7 @@ Works (headless):
   Duplicating a retail entry shows a warning after the duplicate was made: the copy is a new key, saved whole, so the mod would carry
   the game's data. A gun's bullet fields get a picker of the bullet ids, drawn once (the form skips those rows). Guns and bullets keep
   separate name boxes for new entries.
-- Compare with retail: points, MaxSpeed, MaxThrust, Mass, core HP, the sum of section HP, mounts and their guns, sight, against the
+- Compare (with the original): points, max speed, max thrust, mass, core HP, the sum of section HP, mounts and their guns, sight, against the
   import's file of the same ship, the `extends` parent or a chosen ship, with differences; a value a file leaves out shows "derived".
 - "Show in 3D" feeds the P5 view from the project; each drag lands in the undo stack as its own step (`Project::do_step`), and the
   view follows undo and redo.
@@ -267,7 +267,7 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   goes through the guard and removes symlinks, never what they point to (tested: a symlinked folder and file outside survive). Seen in
   Xvfb: 38 stale folders gone after one start and the run's own folder gone after the quit.
 - With no mod open the retail file is both the base and what is edited, so the ship form and the Weapons entry form show every field as
-  "inherited", with no Reset, and retail-only keys the schema lacks (`entity`, `response`, `skipped_guns`) read only without the
+  "unchanged", with no Reset, and retail-only keys the schema lacks (`entity`, `response`, `skipped_guns`) read only without the
   unknown-key warning or Rename/Remove, exactly as inside a mod (they showed Reset everywhere and yellow unknown-key rows).
 - "Which mod?" (`which_mod`): with no mod open, retail ships (Ships tab) and guns and bullets (Weapons tab) are editable; the first
   edit opens "Save this change into which mod?" with Open mod folder, New mod (folder, id, author, licence) and Cancel. The project opens
@@ -277,18 +277,18 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   `LICENSE` is never overwritten). Licences: CC-BY-4.0 (default), CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved.
   PROVISIONAL: the file is a notice (SPDX id, holder, URL, "replace with the full text before sharing"), not the licence text; the
   editor ships no licence texts. `mod.json` gets no author key (the schema has none).
-- Compare per field: inherited / overridden / added badges (`form::model::classify`), the base's value on hover, "Reset to parent" on
+- Compare per field: unchanged / changed / added badges (`form::model::classify`), the base's value on hover, "Reset to parent" on
   overridden and added fields (sets the base's value back, or removes the key the base lacks). A reset key leaves the saved file: the
   diff drops a key the mod wrote that now equals the base (a key that always equalled it stays as its author wrote it), also nested keys,
   entries and hand-written `set` pointers.
-- Revert per file: "Revert file to retail" (ship, weapons table, layer list) takes the whole document back to what is below it as one
-  undo step; "Revert <entry> to retail" does that for one gun or bullet. Saving then deletes the mod's file (and folders it leaves empty)
+- Revert per file: "Revert to original" (ship), "Revert all guns to original" (weapons table), "Revert file" (layer list) takes the whole document back to what is below it as one
+  undo step; "Revert <entry> to original" does that for one gun or bullet. Saving then deletes the mod's file (and folders it leaves empty)
   when it was a retail ship's `extends`-itself file with only `extends` left, or a merged table with no entry left; a clone extending
   another ship goes back to its parent but stays; a ship new in the mod has nothing to revert to and offers nothing. Deletion goes through
-  the guard and shows as "deleted: back to retail".
+  the guard and shows as "deleted: back to the original".
 - A document is unsaved only when saving would change the file: undoing back, or resetting every field by hand, is clean again.
 
-Also: the weapons tab keeps its buttons in place (the file's "Revert file to retail" above the list, the entry's next to the entry form,
+Also: the weapons tab keeps its buttons in place (the file's "Revert all guns to original" above the list, the entry's next to the entry form,
 both drawn disabled instead of disappearing); the 3D header counts shown layers ("10 layers (+2 damage variants)").
 
 Not verified here: all windows, the badges' look, file dialogs, anything against a real import, typing with a real keyboard (the focus

@@ -337,7 +337,11 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
     let mut locate = false;
     ui.horizontal_wrapped(|ui| {
         if found {
-            ui.label(format!("Game: {} ({})", bin.display(), source.describe()));
+            let name = match &version {
+                Ok(v) => format!("OpenProcyon {v}"),
+                Err(_) => bin.file_name().map_or_else(|| bin.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            };
+            ui.label(format!("Game: {name} ({})", plain_source(source))).on_hover_text(format!("{} ({})", bin.display(), source.describe()));
             locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new("Change…").small()).on_hover_text("Pick another openprocyon program").clicked();
         } else {
             ui.colored_label(ui.visuals().warn_fg_color, "Play-testing needs the OpenProcyon game, and it was not found.");
@@ -357,19 +361,26 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
         Ok(v) if v != openprocyon::authoring::ENGINE_VERSION => {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                format!("The game is version {v}; this editor links {}. Files may not mean the same.", openprocyon::authoring::ENGINE_VERSION),
+                format!(
+                    "Your OpenProcyon game is version {v}; this editor needs {}. With another version, mod files may not mean the same.",
+                    openprocyon::authoring::ENGINE_VERSION
+                ),
             );
         }
         Ok(_) => {}
         Err(e) if e == launch::GAME_NOT_FOUND => {
-            ui.weak("Pick openprocyon.exe from the folder you unzipped the game into. Putting the game next to this editor, or on your PATH, also works.");
+            ui.weak(format!(
+                "Pick {} from the folder you unzipped the game into. Putting the game next to this editor, or on your PATH, also works.",
+                crate::game_path::exe_name()
+            ));
         }
         Err(e) => {
             ui.colored_label(ui.visuals().warn_fg_color, format!("Cannot check the game version: {e}"));
         }
     }
     if source == crate::game_path::Source::Env {
-        ui.weak("PROCYON_GAME_BIN is set (in .env or your environment); it wins over a game picked here.");
+        ui.weak("A setting names this game, so a game picked here is not used.")
+            .on_hover_text("PROCYON_GAME_BIN is set (in .env or your environment); it wins over a game picked here.");
     }
     if let Some(v) = crate::game_path::env_ignored() {
         ui.colored_label(
@@ -382,6 +393,17 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
     }
     if let Some(Err(e)) = &st.game_pick {
         ui.colored_label(ui.visuals().warn_fg_color, e);
+    }
+}
+
+/// Where the game in use was found, in the modder's words (the hover text has [`crate::game_path::Source::describe`]).
+fn plain_source(source: crate::game_path::Source) -> &'static str {
+    use crate::game_path::Source;
+    match source {
+        Source::Env => "named by a setting",
+        Source::Saved => "picked in this editor",
+        Source::BesideEditor => "found next to the editor",
+        Source::Path => "found on this computer",
     }
 }
 
@@ -657,10 +679,10 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
         });
         ui.weak("Points and limit follow the lobby's own steps and ranges; the game refuses a value it does not accept.");
     }
-    ui.checkbox(&mut st.only_mod, "Load only this mod")
+    ui.checkbox(&mut st.only_mod, "Leave out your other mods")
         .on_hover_text("Runs the game with --only-mod. The game loads this mod and none of the other mods you have enabled, so the run is of this mod alone.");
     ui.horizontal(|ui| {
-        ui.checkbox(&mut st.save_first, "Save unsaved documents before launching");
+        ui.checkbox(&mut st.save_first, "Save unsaved changes first").on_hover_text("The game reads the files on disk: unsaved changes are saved before it starts");
         if unsaved > 0 {
             ui.label(format!("({unsaved} unsaved)"));
         }
@@ -677,7 +699,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
             }
             st.status = "The game was stopped.".into();
         }
-        ui.label("Preview at frame");
+        ui.label("Preview at frame").on_hover_text("The game runs this many frames on the map, then takes the picture");
         ui.add(egui::TextEdit::singleline(&mut st.frame).desired_width(50.0));
         if crate::layout::add_unless(ui, preview_why, egui::Button::new("Preview screenshot"))
             .on_hover_text("Starts the game on the map, takes one picture at that frame and closes it")
@@ -731,11 +753,11 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
             inherited_group(ui, c);
         }
         Some(Ok(c)) => {
-            ui.label(format!("Mod check (--check-mod): {} errors, {} warnings.", c.errors(), c.warnings()));
+            ui.label(format!("Mod check: {} errors, {} warnings.", c.errors(), c.warnings())).on_hover_text("The game's own check of the mod (--check-mod)");
             egui::ScrollArea::vertical().id_salt("modcheck").max_height(160.0).show(ui, |ui| {
                 for f in c.own() {
                     let color = if f.error { ui.visuals().error_fg_color } else { ui.visuals().warn_fg_color };
-                    ui.colored_label(color, f.line());
+                    finding_line(ui, color, f);
                 }
                 inherited_group(ui, c);
             });
@@ -760,7 +782,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
         ui.label(line);
     }
 
-    // Last of the controls and results: ticking "Load only this mod" removes this notice, and nothing above it may move when it goes
+    // Last of the controls and results: ticking "Leave out your other mods" removes this notice, and nothing above it may move when it goes
     // (only the preview picture below it does).
     let (others, bundled) = st
         .others
@@ -772,9 +794,9 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     if !others.is_empty() && !st.only_mod {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            format!("Not this mod alone: the game also loads {} other enabled mods ({}) after the engine's files, so they can change what you see. Tick \"Load only this mod\" above to leave them out.", others.len(), others.join(", ")),
-        );
-        ui.weak(format!(
+            format!("Not this mod alone: the game also loads {} other enabled mods ({}) after its own files, so they can change what you see. Tick \"Leave out your other mods\" above to test this mod alone.", others.len(), others.join(", ")),
+        )
+        .on_hover_text(format!(
             "Read from your mods folder and the game's bundled mods ({}). PROVISIONAL: the bundled folder is looked up as the game does it (next to {}, else the source checkout found from this editor's working directory); if the game runs from elsewhere the list can differ.",
             bundled.as_ref().map_or("none found".to_string(), |b| b.display().to_string()),
             launch::game_bin().display()
@@ -790,6 +812,13 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     }
 }
 
+/// One finding of the game's check: the entry it is about first, as in the problems drawer; the file, field and message on hover.
+fn finding_line(ui: &mut egui::Ui, color: egui::Color32, f: &launch::ModFinding) {
+    let place = crate::project_panel::finding_place(&f.file, &f.path);
+    let text = if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) };
+    ui.colored_label(color, text).on_hover_text(f.line());
+}
+
 /// The collapsed group of warnings the base game's own files have too (they never block the launch).
 fn inherited_group(ui: &mut egui::Ui, c: &ModCheck) {
     let base = c.inherited();
@@ -798,7 +827,7 @@ fn inherited_group(ui: &mut egui::Ui, c: &ModCheck) {
     }
     egui::CollapsingHeader::new(crate::project::problems::inherited_heading(base.len())).id_salt("modcheck-inherited").default_open(false).show(ui, |ui| {
         for f in base {
-            ui.colored_label(ui.visuals().warn_fg_color, f.line());
+            finding_line(ui, ui.visuals().warn_fg_color, f);
         }
     });
 }

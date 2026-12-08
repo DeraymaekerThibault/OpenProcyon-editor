@@ -503,7 +503,7 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             let tag = match (m.in_mod, m.in_import) {
                 (true, true) => "changed",
                 (true, false) => "added",
-                _ => "retail",
+                _ => "original",
             };
             let prefix = format!("maps/{}/", m.id);
             (m.id.clone(), tag, dirty.iter().any(|r| r.starts_with(&prefix)))
@@ -539,9 +539,9 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
 
 fn map_text(m: &MapEntry) -> String {
     let origin = match (m.in_mod, m.in_import) {
-        (true, true) => "retail, changed by the mod",
-        (true, false) => "mod",
-        _ => "retail",
+        (true, true) => "original, changed by the mod",
+        (true, false) => "the mod's own",
+        _ => "original",
     };
     match &m.name {
         Some(n) if n != &m.id => format!("{} - {n} ({origin})", m.id),
@@ -607,7 +607,8 @@ fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) {
                     }
                 }
                 if c.scenery.is_empty() {
-                    ui.label("No scenery found: the maps of the import hold the types, and models/scenery/ the mod's own models.");
+                    ui.label("No scenery found: the types come from your game's maps and from the mod's own scenery models.")
+                        .on_hover_text("The maps of the import hold the types; models/scenery/ holds the mod's own models");
                 }
             });
         });
@@ -849,7 +850,7 @@ mod tests {
             .with_size(egui::vec2(1000.0, 700.0))
             .build_ui_state(|ui, (st, ps): &mut (State, project_panel::State)| tab(ui, st, ps), (State::default(), ps));
         h.run();
-        h.get_by_label("red  [retail]").click();
+        h.get_by_label("red  [original]").click();
         h.run();
         assert_eq!(h.state().0.map.as_deref(), Some("red"));
         let width = |h: &egui_kittest::Harness<(State, project_panel::State)>| h.get_by_label("Maps").rect().min.x;

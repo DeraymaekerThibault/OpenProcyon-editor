@@ -309,14 +309,12 @@ fn the_problems_panel_shows_the_findings_check_mod_json_prints() {
         rig.wheel_at(over, egui::vec2(0.0, -40.0));
         rig.settle();
     }
-    assert!(texts.contains(&format!("Problems: {errors} errors, {warnings} warnings")), "the counts are the command's: {texts:?}");
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    assert!(texts.contains(&format!("Problems: {errors} error{}, {warnings} warning{}", s(errors), s(warnings))), "the counts are the command's: {texts:?}");
     for f in findings.iter().filter(|f| !f.inherited) {
-        let place = match (f.file.is_empty(), f.path.is_empty()) {
-            (true, _) => String::new(),
-            (false, true) => format!("{}: ", f.file),
-            (false, false) => format!("{} {}: ", f.file, f.path),
-        };
-        let line = format!("{place}{}", f.message);
+        // the entry first; the file and the field are in the hover text
+        let place = project_panel::finding_place(&f.file, &f.path);
+        let line = if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) };
         assert!(texts.contains(&line), "the finding {line:?} is listed with the command's wording: {texts:?}");
     }
     let _ = std::fs::remove_dir_all(&root);

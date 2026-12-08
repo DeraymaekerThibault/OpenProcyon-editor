@@ -122,7 +122,7 @@ pub fn add(project: &mut Project, id: &str) -> Result<(), String> {
         return Err(format!("'{id}' is in the campaign already"));
     }
     if is_retail_id(id) {
-        return Err(format!("'{id}' is a retail mission id: a custom campaign leaves retail ids out"));
+        return Err(format!("'{id}' is an original mission's id: a campaign of your own leaves those ids out"));
     }
     if !list_missions(project).iter().any(|m| m.id == id) {
         return Err(format!("no mission '{id}' in the mod or the import"));
@@ -141,7 +141,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let root = egui::Id::new("mission-campaign");
     let mut result = Ok(());
     if rows.is_empty() {
-        ui.label("The mod lists no missions: they follow by id.");
+        ui.label("The mod sets no campaign order: its missions follow one another by id.").on_hover_text("mod.json has no \"missions\" list");
     }
     let last = rows.len().saturating_sub(1);
     let mut moves = vec![];
@@ -155,10 +155,10 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
             match row.status {
                 Status::Ok => {}
                 Status::Missing => {
-                    ui.colored_label(crate::theme::WARNING, "no mission.json for this id");
+                    ui.colored_label(crate::theme::WARNING, "no such mission").on_hover_text("no mission.json for this id");
                 }
                 Status::Retail => {
-                    ui.colored_label(crate::theme::WARNING, "replaces the retail mission, not listed");
+                    ui.colored_label(crate::theme::WARNING, "replaces the original mission, not listed");
                 }
             }
             if crate::layout::add_if(ui, i > 0, "Already first.", egui::Button::new("Up").small()).clicked() {

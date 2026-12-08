@@ -397,12 +397,12 @@ pub fn show_menu(ui: &mut egui::Ui, cat: &Catalogue, st: &mut MenuState) -> Opti
         egui::ComboBox::from_id_salt("catalogue-origin")
             .selected_text(match st.query.origin {
                 OriginFilter::Any => "All",
-                OriginFilter::Retail => "Retail",
+                OriginFilter::Retail => "Original",
                 OriginFilter::Engine => "Engine",
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut st.query.origin, OriginFilter::Any, "All");
-                ui.selectable_value(&mut st.query.origin, OriginFilter::Retail, "Retail");
+                ui.selectable_value(&mut st.query.origin, OriginFilter::Retail, "Original");
                 ui.selectable_value(&mut st.query.origin, OriginFilter::Engine, "Engine (OP)");
             });
         ui.checkbox(&mut st.query.campaign_only, "Campaign-only");

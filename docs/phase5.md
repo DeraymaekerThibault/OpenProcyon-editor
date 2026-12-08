@@ -166,7 +166,7 @@ Decided (requirement 10): the templates are the engine's, `content/templates/*.j
 
 Reuses: the `mod.json` document and `form/`.
 New: the mod's missions as a list the author drags, written to `mod.json` `missions` (`modding.rs:292-294`); unlisted missions
-follow by id, shown greyed below (`campaign.rs:349-375`); a retail id is shown as "replaces the retail mission, not listed"; an id
+follow by id, shown greyed below (`campaign.rs:349-375`); a retail id is shown as "replaces the original mission, not listed"; an id
 with no `mission.json` is `check_mod`'s warning (`check_mod.rs:165-169`). Campaign counters (`OP Set Campaign Counter`) carry to the
 next mission of the same mod, so a counter read but set only by an earlier mission is shown as "set by <mission>" (read from the
 other missions' documents).

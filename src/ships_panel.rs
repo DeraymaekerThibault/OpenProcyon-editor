@@ -37,7 +37,7 @@ impl ShipStatus {
     /// replaces the retail ship whole rather than changing it.
     pub fn label(self) -> &'static str {
         match self {
-            ShipStatus::Retail => "retail",
+            ShipStatus::Retail => "original",
             ShipStatus::Extends => "changed",
             ShipStatus::Overrides => "replaced",
             ShipStatus::Added | ShipStatus::New => "added",
@@ -179,14 +179,18 @@ pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String
         .collect()
 }
 
-/// What a ship's document is, in words: a diff over the retail ship, an extension of another ship, a new file, or a replacement.
-pub fn doc_note(doc: &Doc, id: &str) -> String {
+/// What a ship's document is, in words: a change to the original ship (saved as a diff), a ship based on another, a new ship, or a
+/// replacement. The second string is the hover text: how the file is written, in the engine's words.
+pub fn doc_note(doc: &Doc, id: &str) -> (String, String) {
+    let file = ship_rel(id);
     match (doc.kind, doc.parent.as_deref()) {
-        (DocKind::Extends, Some(p)) if p == id => format!("Changes the retail ship {id} (saved as an `extends` file with only the changes)"),
-        (DocKind::Extends, Some(p)) => format!("extends {p}"),
-        (DocKind::Extends, None) => "new file".into(),
-        (DocKind::Replaced, _) => "replaces the file below".into(),
-        (DocKind::Merged, _) => "merged into the file below".into(),
+        (DocKind::Extends, Some(p)) if p == id => {
+            (format!("Changes the original ship {id}: only the changes are saved in the mod."), format!("{file}: an `extends` file over the original, with only the changes"))
+        }
+        (DocKind::Extends, Some(p)) => (format!("Based on {p}: only what differs from it is saved."), format!("{file}: extends {p}")),
+        (DocKind::Extends, None) => ("A new ship of the mod.".into(), format!("{file}: a new file")),
+        (DocKind::Replaced, _) => ("Replaces this ship's file whole.".into(), format!("{file}: replaces the file below")),
+        (DocKind::Merged, _) => ("Changes this ship, value by value.".into(), format!("{file}: merged into the file below")),
     }
 }
 
@@ -281,9 +285,9 @@ pub fn ship_origin(project: &Project, id: &str) -> &'static str {
     let retail = project.doc(&rel).is_some_and(|d| !d.base.is_null());
     let mod_file = project.dir.join(&rel).is_file() || project.doc(&rel).is_some_and(|d| d.dirty);
     match (retail, mod_file) {
-        (false, _) => "from the mod project",
-        (true, false) => "retail (from the import)",
-        (true, true) => "retail, changed by the mod",
+        (false, _) => "the mod's own ship",
+        (true, false) => "original, from your game",
+        (true, true) => "original, changed by the mod",
     }
 }
 
@@ -325,7 +329,7 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
         None => {
             let dir = import.map(|i| i.join("ships").join(id)).filter(|d| d.is_dir()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
             let loaded = crate::ship_view::load(&dir)?;
-            view.status = format!("{id} from the import ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
+            view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
             view.set(loaded);
             let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
             view.set_guns(guns, import);
@@ -428,7 +432,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         None => (import.map(Path::to_path_buf), None, vec![]),
     };
     let Some(root) = root else {
-        ui.label("No imported assets found: import your own copy of the game with the engine first.");
+        ui.label("Your game is not imported yet: the Mod tab says how to import it.");
         return;
     };
     let listing = match &ps.project {
@@ -458,7 +462,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     }
     let rows = ship_rows(listing, entry, unsaved, "");
     let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved }).collect();
-    let duplicate = ps.project.is_some().then_some("A new ship that extends this one (only what you change is saved)");
+    let duplicate = ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)");
     match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 120.0).max(120.0), duplicate) {
         Some(crate::entity_list::Act::Select(id)) => {
             st.selected = Some(id);
@@ -472,7 +476,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     Ok(()) => {
                         st.selected = Some(id.clone());
                         st.focus = None;
-                        st.status = format!("{id} extends {from}; nothing is written until you change something and save.");
+                        st.status = format!("{id} is based on {from}; nothing is written until you change something and save.");
                     }
                     Err(e) => st.status = e,
                 }
@@ -533,11 +537,12 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
-        ui.label(doc_note(doc, &id));
+        let (note, how) = doc_note(doc, &id);
+        ui.label(note).on_hover_text(how);
         if doc.can_revert()
             && ui
-                .button(if doc.is_retail_layer() { "Revert to retail" } else { "Revert to parent" })
-                .on_hover_text("Take every change of the mod in this ship back (one undo step); saving deletes the mod's file when nothing is left")
+                .button(if doc.is_retail_layer() { "Revert to original" } else { "Revert to parent" })
+                .on_hover_text("Take every change of the mod in this ship back to the ship below it (one undo step); saving deletes the mod's file when nothing is left")
                 .clicked()
         {
             revert = true;
@@ -586,9 +591,9 @@ fn fixed_guns_section(ui: &mut egui::Ui, fixed: &[(String, String)], edit: &mut 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {
     ui.horizontal(|ui| {
         ui.label("Against");
-        let shown = if st.compare_with.is_empty() { "its base (retail or parent)".to_string() } else { st.compare_with.clone() };
+        let shown = if st.compare_with.is_empty() { "its base (the original or the parent)".to_string() } else { st.compare_with.clone() };
         egui::ComboBox::from_id_salt("compare-with").selected_text(shown).show_ui(ui, |ui| {
-            ui.selectable_value(&mut st.compare_with, String::new(), "its base (retail or parent)");
+            ui.selectable_value(&mut st.compare_with, String::new(), "its base (the original or the parent)");
             for other in ids.iter().filter(|o| *o != id) {
                 ui.selectable_value(&mut st.compare_with, other.clone(), other);
             }
@@ -625,14 +630,14 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             ui.text_edit_singleline(&mut st.new_id);
         });
         ui.horizontal(|ui| {
-            ui.label("Extends");
+            ui.label("Based on").on_hover_text("The new ship extends this one: it starts with all its values");
             let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
             egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
                 for id in listing {
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });
-            if crate::layout::add_if(ui, !st.new_parent.is_empty(), "Pick the ship to extend first.", egui::Button::new("Create")).clicked()
+            if crate::layout::add_if(ui, !st.new_parent.is_empty(), "Pick the ship to base it on first.", egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
             {
                 let id = st.new_id.trim().to_string();
@@ -645,7 +650,10 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 }
             }
         });
-        if ui.button("New ship from a GLB of your own...").on_hover_text("Copies your model into the mod; a model identical to one of the game's is refused").clicked()
+        if ui
+            .button("New ship from your own model (.glb)...")
+            .on_hover_text("Pick a binary glTF (.glb) you made. Copies your model into the mod; a model identical to one of the game's is refused")
+            .clicked()
             && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
             && let Some(p) = &mut ps.project
         {
@@ -764,7 +772,7 @@ mod tests {
         let mut p = Project::open(&m, Some(assets)).unwrap();
         let rel = ship_rel("Ship_A");
         p.open_doc(&rel).unwrap();
-        assert!(doc_note(p.doc(&rel).unwrap(), "Ship_A").contains("retail ship Ship_A"));
+        assert!(doc_note(p.doc(&rel).unwrap(), "Ship_A").0.contains("original ship Ship_A"));
         p.do_edits(&rel, "Edit Ship_A", vec![Edit::set("/points", json!(7))]).unwrap();
         let report = p.save();
         assert_eq!((report.written.as_slice(), report.errors.len()), ([rel.clone()].as_slice(), 0));
@@ -784,7 +792,7 @@ mod tests {
         assert!(new_ship_extending(&mut p, "Ship_A", "Ship_B").is_err(), "exists");
         new_ship_extending(&mut p, "Ship_A2", "Ship_A").unwrap();
         let rel = ship_rel("Ship_A2");
-        assert_eq!(doc_note(p.doc(&rel).unwrap(), "Ship_A2"), "extends Ship_A");
+        assert_eq!(doc_note(p.doc(&rel).unwrap(), "Ship_A2").0, "Based on Ship_A: only what differs from it is saved.");
         assert_eq!(p.doc(&rel).unwrap().edited["points"], 10);
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), "");
         assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::New && r.unsaved));
@@ -865,7 +873,7 @@ mod tests {
         p.open_doc(&rel).unwrap();
         let (mut view, mut link) = (ShipView::default(), Linked::default());
         show_in_3d(&p, "Ship_A", &mut view, &mut link).unwrap();
-        assert!(view.status.starts_with("Ship_A retail (from the import)"), "a ship loaded from the import says so: {}", view.status);
+        assert!(view.status.starts_with("Ship_A original, from your game"), "a ship loaded from the import says so: {}", view.status);
         assert_eq!((view.ship_id.as_str(), view.facts.is_some(), view.ship["points"].as_i64()), ("Ship_A", true, Some(10)));
         // The view moves the homing point: one pending step.
         view.commit(vec![Edit::set("/homing", json!([1, 2, 3]))]).unwrap();
@@ -903,7 +911,7 @@ mod tests {
         let base = reference_ship(&p, &doc, "").unwrap();
         let rows = compare::compare(&doc.edited, &base);
         let find = |l: &str| rows.iter().find(|r| r.label == l).unwrap().diff.clone();
-        assert_eq!((find("Points").as_str(), find("Gun mounts").as_str(), find("MaxSpeed").as_str()), ("+2", "+1", "same"));
+        assert_eq!((find("Points").as_str(), find("Gun mounts").as_str(), find("Max speed").as_str()), ("+2", "+1", "same"));
         assert_eq!(reference_ship(&p, &doc, "Ship_B").unwrap()["points"], 5);
         assert!(reference_ship(&p, &doc, "Nope").is_none());
         let _ = std::fs::remove_dir_all(&root);

@@ -84,7 +84,7 @@ pub fn inherited(found: &[Finding]) -> Vec<&Finding> {
 
 /// The heading of the collapsed group of inherited warnings.
 pub fn inherited_heading(n: usize) -> String {
-    format!("{n} warnings from the base game's own files (not this mod)")
+    format!("{n} warning{} from your game's own files (not this mod)", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(counts(&found), (1, 1));
         assert_eq!(own(&found).iter().map(|f| f.message.as_str()).collect::<Vec<_>>(), ["e", "own"]);
         assert_eq!(inherited(&found).len(), 2);
-        assert_eq!(inherited_heading(2), "2 warnings from the base game's own files (not this mod)");
+        assert_eq!(inherited_heading(2), "2 warnings from your game's own files (not this mod)");
         assert_eq!(counts(&[f(Level::Warning, "base", true)]), (0, 0));
     }
 }

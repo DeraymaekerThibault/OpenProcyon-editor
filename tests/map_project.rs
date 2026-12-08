@@ -172,7 +172,7 @@ fn a_new_map_is_the_mods_own_and_saves_whole_leaving_mod_json_alone() {
     let (_root, assets, m) = setup("new");
     let (mut p, _) = Project::create(&m, Some(assets.clone())).unwrap();
     let mod_json = std::fs::read(m.join("mod.json")).unwrap();
-    assert!(new_map(&mut p, "red").unwrap_err().contains("retail"));
+    assert!(new_map(&mut p, "red").unwrap_err().contains("original map"));
     assert!(new_map(&mut p, "a/b").is_err());
     new_map(&mut p, "skirm").unwrap();
     assert!(new_map(&mut p, "skirm").unwrap_err().contains("already"));

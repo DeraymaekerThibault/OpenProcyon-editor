@@ -211,10 +211,10 @@ pub fn retail_reason(project: &Project, ty: &str) -> Option<String> {
     let import = project.import.as_ref()?;
     // A model of the import that no retail map uses is no retail type yet: the catalogue lists it with no uses.
     if catalogue::scan(import).find(ty).is_some_and(|t| t.uses > 0) {
-        return Some(format!("{ty} is a retail scenery type (a retail map uses it)"));
+        return Some(format!("{ty} is scenery of your game (an original map uses it)"));
     }
     // `base` of a document is what the import has at that path; the three are opened by [`ensure_open`]
-    [DOCKS, CREW, COLLISION].into_iter().find(|rel| project.doc(rel).is_some_and(|d| d.base.get(ty).is_some())).map(|rel| format!("{ty} has an entry in the retail {rel}"))
+    [DOCKS, CREW, COLLISION].into_iter().find(|rel| project.doc(rel).is_some_and(|d| d.base.get(ty).is_some())).map(|rel| format!("{ty} has an entry in your game's {rel}"))
 }
 
 /// Opens the three data files this mode reads (nothing is written by opening). Called before the map is read for the frame, because

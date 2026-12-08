@@ -68,7 +68,7 @@ fn text_and_numbers_save_as_a_diff_over_the_retail_map_and_undo() {
 
     // typing in the name box was one step: undo of the four steps goes sky, world_half, description, name
     assert_eq!(p.undo().as_deref(), Some("Set sky"));
-    assert_eq!(p.undo().as_deref(), Some("Set world_half"));
+    assert_eq!(p.undo().as_deref(), Some("Set world half-size"));
     assert_eq!(p.undo().as_deref(), Some("Set map description"));
     assert_eq!(p.undo().as_deref(), Some("Set map name"));
     assert_eq!(p.undo(), None);
@@ -254,7 +254,7 @@ fn clicking_into_a_number_box_and_out_again_rewrites_nothing_and_saves_the_same_
     let (mut rig, root) = panel("untouched");
     let file = root.join("mod/maps/red/map.json");
     assert!(!file.exists());
-    rig.click_at(box_after(&rig, "world_half"));
+    rig.click_at(box_after(&rig, "World half-size"));
     assert!(rig.focused(), "the click put the box in edit mode");
     rig.click_at(egui::pos2(600.0, 800.0)); // out again, nothing typed
     let p = &mut rig.state_mut().0;
@@ -269,13 +269,13 @@ fn a_typed_number_applies_on_enter_or_on_focus_loss_and_is_one_undo_step() {
     let (mut rig, root) = panel("typed");
     let half = |rig: &Rig<(Project, settings::State)>| doc::world_half(merged_view(&rig.state().0, "red").unwrap());
     // Enter applies
-    rig.click_at(box_after(&rig, "world_half"));
+    rig.click_at(box_after(&rig, "World half-size"));
     rig.type_text("2500");
     rig.key(egui::Key::Enter);
     assert_eq!(half(&rig), Some(2500.0));
     // a save ends the typing; focus loss applies too
     assert!(rig.state_mut().0.save().errors.is_empty());
-    rig.click_at(box_after(&rig, "world_half"));
+    rig.click_at(box_after(&rig, "World half-size"));
     rig.type_text("345.25");
     rig.click_at(egui::pos2(600.0, 800.0));
     assert_eq!(half(&rig), Some(345.25));

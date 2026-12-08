@@ -114,7 +114,7 @@ impl EntryRow {
         } else if self.changed {
             "[changed]"
         } else {
-            "[retail]"
+            "[original]"
         }
     }
 }
@@ -179,11 +179,22 @@ pub fn hidden_fields(table: Table, entry: &Value) -> Vec<String> {
 /// The label of the bullet picker `key`: the key, with the required mark (tinted while no bullet is picked) when `required` (the
 /// pointers a new entry must set) lists it.
 pub fn bullet_label(key: &str, current: &str, required: &[String]) -> egui::RichText {
+    let text = bullet_word(key);
     if !required.iter().any(|r| *r == format!("/{}", escape(key))) {
-        return egui::RichText::new(key);
+        return egui::RichText::new(text);
     }
-    let rich = egui::RichText::new(format!("{key} {}", crate::form::widgets::REQUIRED_MARK));
+    let rich = egui::RichText::new(format!("{text} {}", crate::form::widgets::REQUIRED_MARK));
     if current.is_empty() { rich.color(crate::theme::WARNING) } else { rich }
+}
+
+/// The visible name of bullet field `key`: "Bullet" for the primary one, "Bullet (<rest of the key>)" for another (the key itself is the
+/// label's hover text).
+pub fn bullet_word(key: &str) -> String {
+    match key.strip_prefix("BulletTypeName").map(|r| r.trim_start_matches('_')) {
+        Some("Primary") => "Bullet".into(),
+        Some(rest) if !rest.is_empty() => format!("Bullet ({rest})"),
+        _ => key.to_string(),
+    }
 }
 
 /// The edit that sets bullet field `key` of gun `gun` to `bullet`.
@@ -195,7 +206,7 @@ pub fn bullet_pick_edit(gun: &str, key: &str, bullet: &str) -> Edit {
 /// the game's data. `None` for an entry the import does not have (the mod's own). PROVISIONAL (the engine has no way to copy an entry
 /// by reference).
 pub fn duplicate_warning(doc: &Doc, from: &str) -> Option<String> {
-    doc.base.get(from).map(|_| format!("{from} is a retail entry: its copy is saved whole, so the mod would carry the game's data. Change what you need and delete what you keep unchanged, or start from scratch."))
+    doc.base.get(from).map(|_| format!("{from} is an original entry of your game: its copy is saved whole, so the mod would carry the game's data. Change what you need and delete what you keep unchanged, or start from scratch."))
 }
 
 /// The tab's own state.
@@ -270,11 +281,11 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     };
     let notes = project_panel::notes_for(&ps.findings, rel);
     let mut revert: Option<Option<String>> = None;
-    ui.label(format!("{rel}{}", if project.docs[i].dirty { " (unsaved)" } else { "" }));
+    ui.weak(format!("All {}s are saved in one file{}", table.word(), if project.docs[i].dirty { " (unsaved)" } else { "" })).on_hover_text(rel);
     if !project.docs[i].base.is_null() {
         // above the list, always drawn: it does not move when an entry is reverted
         if ui
-            .add_enabled(project.docs[i].can_revert(), egui::Button::new(format!("Revert all {}s to retail", table.word())))
+            .add_enabled(project.docs[i].can_revert(), egui::Button::new(format!("Revert all {}s to original", table.word())))
             .on_disabled_hover_text("Nothing to revert: the mod changes nothing in this table yet.")
             .on_hover_text("Take every change of the mod in this table back (one undo step); saving deletes the file when nothing is left")
             .clicked()
@@ -293,7 +304,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             let rows = entry_rows(&project.docs[i], "");
             let list: Vec<crate::entity_list::Row> = rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false }).collect();
-            let hover = "A copy of this entry under a new name (a retail entry's copy carries the game's data: change what you need)";
+            let hover = "A copy of this entry under a new name (an original entry's copy carries the game's data: change what you need)";
             match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), Some(hover)) {
                 Some(crate::entity_list::Act::Select(name)) => {
                     st.selected = Some(name);
@@ -360,7 +371,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     if doc.base.get(&name).is_some() {
                         let changed = doc.base.get(&name).is_some_and(|b| b != entry);
                         if ui
-                            .add_enabled(changed, egui::Button::new(format!("Revert {name} to retail")))
+                            .add_enabled(changed, egui::Button::new(format!("Revert {name} to original")))
                             .on_disabled_hover_text("Nothing to revert: this entry is as in the game.")
                             .on_hover_text("Put this entry back to the game's values (one undo step); the mod then holds no change of it")
                             .clicked()
@@ -374,7 +385,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         for key in bullet_fields(entry) {
                             let current = entry.get(&key).and_then(Value::as_str).unwrap_or("");
                             ui.horizontal(|ui| {
-                                ui.label(bullet_label(&key, current, &required));
+                                ui.label(bullet_label(&key, current, &required)).on_hover_text(&key);
                                 egui::ComboBox::from_id_salt(("bullet-pick", &name, &key)).selected_text(if current.is_empty() { "(none)" } else { current }).show_ui(ui, |ui| {
                                     for b in &bullets {
                                         if ui.selectable_label(b == current, b).clicked() && b != current {
@@ -423,7 +434,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
 /// The tab with no mod open: the import's table, read-only (a change needs a mod to be saved in).
 fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, import: Option<&std::path::Path>, schemas: &[Value; 2]) {
     let Some(import) = import else {
-        ui.label("No imported assets found: import your own copy of the game with the engine first.");
+        ui.label("Your game is not imported yet: the Mod tab says how to import it.");
         return;
     };
     project_panel::read_only_bar(ui, ps, "the game's own guns and bullets");
@@ -434,7 +445,7 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
     let table = st.table;
     let rel = table.rel();
     let Ok(doc) = crate::ships_panel::retail_file(import, rel) else {
-        ui.label(format!("{rel} is not in the import."));
+        ui.label(format!("Your game has no {}s.", table.word())).on_hover_text(format!("{rel} is not in the import"));
         return;
     };
     let height = (crate::ships_panel::remaining_height(ui) - 8.0).max(300.0);
@@ -443,7 +454,7 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             let names: Vec<&str> = doc.as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str).filter(|k| !k.starts_with('$')).collect();
             // every entry of the import is retail
-            let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "retail", unsaved: false }).collect();
+            let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "original", unsaved: false }).collect();
             if let Some(crate::entity_list::Act::Select(name)) =
                 crate::entity_list::show(ui, "weapon-list-retail", &list, &mut st.filter, st.selected.as_deref(), (height - 40.0).max(120.0), None)
             {
@@ -505,7 +516,7 @@ mod tests {
     #[test]
     fn every_entry_row_has_a_tag_like_the_ship_list() {
         let row = |changed, added| EntryRow { name: "G".into(), changed, added };
-        assert_eq!((row(false, false).tag(), row(true, false).tag(), row(true, true).tag()), ("[retail]", "[changed]", "[added]"));
+        assert_eq!((row(false, false).tag(), row(true, false).tag(), row(true, true).tag()), ("[original]", "[changed]", "[added]"));
     }
 
     #[test]
@@ -581,11 +592,11 @@ mod tests {
         p.do_edits(Table::Bullets.rel(), "new", duplicate_edits(&table, "B2", "B3").unwrap()).unwrap();
         p.save();
         let got = |p: &Project, i: usize| entry_rows(&p.docs[i], "").iter().map(|r| r.tag()).collect::<Vec<_>>();
-        assert_eq!(got(&p, i), ["[changed]", "[retail]", "[added]"], "after the save");
+        assert_eq!(got(&p, i), ["[changed]", "[original]", "[added]"], "after the save");
         drop(p);
         let mut p = Project::open(&m, Some(assets)).unwrap();
         let i = p.open_doc(Table::Bullets.rel()).unwrap();
-        assert_eq!(got(&p, i), ["[changed]", "[retail]", "[added]"], "after reopening the mod");
+        assert_eq!(got(&p, i), ["[changed]", "[original]", "[added]"], "after reopening the mod");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -623,12 +634,19 @@ mod tests {
     }
 
     #[test]
+    fn a_bullet_field_reads_bullet() {
+        assert_eq!(bullet_word("BulletTypeName_Primary"), "Bullet");
+        assert_eq!(bullet_word("BulletTypeName_Secondary"), "Bullet (Secondary)");
+        assert_eq!(bullet_word("Other"), "Other");
+    }
+
+    #[test]
     fn the_duplicate_warning_is_for_retail_entries_only() {
         let (root, assets, m) = setup("dupwarn");
         let mut p = Project::open(&m, Some(assets)).unwrap();
         edit_entry(&mut p, Table::Guns, "Gun_N", vec![Edit::set("/MuzzleSpeed", json!(1))]).unwrap();
         let doc = p.doc(Table::Guns.rel()).unwrap();
-        assert!(duplicate_warning(doc, "Gun_A").unwrap().contains("retail entry"));
+        assert!(duplicate_warning(doc, "Gun_A").unwrap().contains("original entry"));
         assert!(duplicate_warning(doc, "Gun_N").is_none(), "the mod's own entry is no retail data");
         drop(p);
         let _ = std::fs::remove_dir_all(root);

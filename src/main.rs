@@ -252,7 +252,7 @@ fn setup_checks(ctx: &egui::Context, assets: &Assets, playtest: &mut playtest_pa
 fn import_status(ui: &mut egui::Ui, assets: &Assets) {
     let c = project_panel::import_check(assets.dir.as_deref(), &assets.status, assets.env_missing.as_deref());
     if c.ok {
-        ui.weak(&c.detail);
+        ui.weak(&c.text).on_hover_text(&c.detail); // the folder is in the hover text, as on the Start screen
     } else {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(openprocyon_editor::theme::WARNING, format!("{} {}", openprocyon_editor::theme::WARNING_MARK, c.text));

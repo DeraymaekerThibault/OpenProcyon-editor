@@ -23,8 +23,21 @@ pub enum LayerKind {
 }
 
 impl LayerKind {
-    /// The word shown beside the file.
+    /// The words shown beside the file: what it does, in the modder's words.
     pub fn label(self) -> &'static str {
+        match self {
+            LayerKind::Unsaved => "unsaved",
+            LayerKind::Skipped => "not loaded",
+            LayerKind::Overridden => "replaces your game's file",
+            LayerKind::Merged => "changes your game's file",
+            LayerKind::Extends => "built on another file",
+            LayerKind::Added => "new",
+            LayerKind::Texture => "texture",
+        }
+    }
+
+    /// The engine's word for the kind (the check and the docs use it): the row's hover text.
+    pub fn technical(self) -> &'static str {
         match self {
             LayerKind::Unsaved => "unsaved",
             LayerKind::Skipped => "skipped",
