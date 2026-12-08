@@ -241,6 +241,12 @@ pub fn ship_player(ship: &Value) -> Option<u64> {
     ship.get("player")?.as_u64()
 }
 
+/// The player of `map` that pre-placed `ship` belongs to, when the map has it: the ship faces that player's `forward` (the game
+/// ignores a placed ship's `rot`).
+pub fn ship_owner<'a>(map: &'a Value, ship: &Value) -> Option<&'a Value> {
+    players(map).get(usize::try_from(ship_player(ship)?).ok()?)
+}
+
 // ---- one entry of `players`, `teams`, `nebulae` ----
 
 /// A player's `name`.

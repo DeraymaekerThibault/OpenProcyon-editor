@@ -109,7 +109,7 @@ pub fn build_scene(map: &Value) -> Scene {
             let Some(p) = position(e, which) else { continue };
             let mut m = MarkerIn::new(scene.refs.len(), kind, [p[0] as f32, p[1] as f32]);
             // a placed ship faces its owner's start direction (the game ignores its `rot`)
-            let facing = if which == Array::Ships { doc::ship_player(e).and_then(|p| doc::players(map).get(p as usize)).map(|p| heading(p, Array::Players)) } else { None };
+            let facing = if which == Array::Ships { doc::ship_owner(map, e).map(|p| heading(p, Array::Players)) } else { None };
             m.yaw = facing.unwrap_or_else(|| heading(e, which)) as f32;
             m.label = label(e, which);
             scene.markers.push(m);

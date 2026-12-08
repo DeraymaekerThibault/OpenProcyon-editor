@@ -78,7 +78,7 @@ Place the points in 3D:
    (nothing pulls it back to the hull). A gun mount has a yellow "turn" ring: drag around it and the mount and its arc turn
    ("Heading" follows).
 4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. "Add gun" is greyed out (hover: "Pick
-   the new mount's gun first ...") until a gun is chosen in the "Gun" list under "A new mount (Add gun) gets:". Before your own
+   the new mount's gun first ...") until a gun is chosen in the "Gun" list under "A new mount gets:". Before your own
    guns exist (section 3) that list has only your game's guns: pick one for now (section 4 swaps it for yours). The mount gets
    that gun, a position, a rotation and the "Firing arc (degrees)" from that box (it starts at the arc of the ship's last mount,
    else 90, a PROVISIONAL starting value); the problems drawer asks for nothing on it.
@@ -115,7 +115,7 @@ if you hit it, add the point again in the view instead.
    is taken and "Rename" stays greyed out. A mount the original ship has, or one named after a point of the model, shows its
    name with the reason it cannot change. One Undo takes a rename back.
 5. Type a number in "Up" and press Enter: the point moves up. "Heading" turns the mount (its arc turns in the view).
-6. Under "A new mount (Add gun) gets:" choose your gun and an arc, click "Add gun", then click the hull. The new mount has its gun and arc
+6. Under "A new mount gets:" choose your gun and an arc, click "Add gun", then click the hull. The new mount has its gun and arc
    at once ("Required" lines do not show). Then click "Delete point": it goes, one Undo brings it back.
 7. The Form view's "Guns" (the key `guns`) shows the same values. It has no "Add" for mounts: in its place a line says to add gun
    mounts in the 3D ship view.
