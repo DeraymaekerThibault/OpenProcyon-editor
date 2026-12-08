@@ -970,7 +970,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
                 &schema,
                 &p.docs[i].edited,
                 &crate::form::FormCtx { base: None, findings: &notes, focus: focus.as_deref(), hidden: &[], choices: &[], read_only: false },
-                egui::Id::new("mod.json form"),
+                egui::Id::new(("mod.json form", &p.dir)),
             );
             if !edits.is_empty()
                 && let Err(e) = p.apply_form("mod.json", "Edit mod.json", edits, typing)
