@@ -206,10 +206,10 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
 }
 
 /// The gun and the firing arc the next mount placed with "Add gun" gets, so it is placed complete: "Add gun" stays off until a gun
-/// is picked.
+/// is picked. Moving a mount only the model has takes them too (`place::move_point`).
 fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.label("A new mount (Add gun) gets:");
+        ui.label("A new mount gets:").on_hover_text("Used by \"Add gun\", and when a mount only the model has is moved (it becomes a whole mount in the ship's file).");
         ui.horizontal(|ui| {
             ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Pick one before \"Add gun\": the game refuses a mount without a gun.");
             if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &view.new_gun, &view.guns, &view.guns_base) {

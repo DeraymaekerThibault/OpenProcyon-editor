@@ -963,7 +963,7 @@ fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
     let mut view = ShipView { ship_id: "Ship_T".into(), ship, ..ShipView::default() };
     view.set_guns(json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_H": {"Mount Type": "Heavy Mount"}}), None);
     let mut rig = Rig::new((420.0, 900.0), view, panel::controls);
-    assert!(texts_of(&rig).iter().any(|x| x == "A new mount (Add gun) gets:"), "the gun is picked before Add gun");
+    assert!(texts_of(&rig).iter().any(|x| x == "A new mount gets:"), "the gun is picked before Add gun");
     // no gun picked: "Add gun" is greyed out with the reason, and a click arms nothing
     rig.click_text("Add gun");
     assert!(rig.state().armed.is_none(), "refused without a gun");

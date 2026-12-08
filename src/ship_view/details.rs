@@ -251,7 +251,7 @@ fn position_rows(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
         }
     });
     if changed {
-        match move_point(&view.ship, view.facts.as_ref(), h, pos) {
+        match move_point(&view.ship, view.facts.as_ref(), h, pos, (&view.new_gun, view.new_arc)) {
             Ok(e) => _ = commit(view, format!("Move {}", h.label), e, true),
             Err(e) => view.status = e,
         }

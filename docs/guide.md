@@ -192,7 +192,7 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
 1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
    on the right.
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
-3. For a gun mount, first choose its gun in the box "A new mount (Add gun) gets:" above the add buttons: the "Gun" (the same list
+3. For a gun mount, first choose its gun in the box "A new mount gets:" above the add buttons: the "Gun" (the same list
    as in a mount's details) and the "Firing arc (degrees)" (it starts at the arc of the ship's last mount, else 90, a PROVISIONAL
    starting value). "Add gun" stays greyed out until a gun is chosen, because the game refuses a mount without one: every mount
    is placed complete.
@@ -208,6 +208,9 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
    the blue "up" arrow then lifts it above the hull or sinks it into it, and it stays where you drop it. Seen from straight
    above, the up arrow points at you: turn the view to the side first. A gun mount also has a yellow ring, "turn": drag around it
    to turn the mount (its arc follows). One drag is one step for "Undo".
+   Moving a mount that only the ship's model has (the ship's file has no entry with its place yet) writes a whole mount into the
+   ship's file: the gun and the firing arc it does not give already come from the box "A new mount gets:", as for "Add gun".
+   Without a gun chosen there the move is refused, the status line says why, and nothing is written.
 6. "Add tow tower", "Add tow towee" and "Add homing" work the same way (those points have no name). For crew, pick the kind in
    the "crew ..." list, then click "Add crew place": the place is named `Crew_<kind>_1` and so on.
 7. Add at least two guns, an engine, a wake and a flag, then click "Save".
@@ -265,8 +268,8 @@ would carry the game's own data. The editor warns you when you do it.
 
 1. Click the "Ships" tab, select your ship and click "3D view".
 2. Click a gun mount you placed (or its line in the list). In its details, choose your gun in "Gun" (type part of its name in the
-   list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "A new mount (Add gun)
-   gets:" before you click "Add gun".
+   list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "A new mount gets:"
+   before you click "Add gun".
 3. Click "Save". Each gun shows its facing and arc in the view.
 
 The Form view has the same fields under "Guns" ("Gun", "Arc deg"), but no "Add" there: a new mount is placed in the 3D view,
@@ -357,8 +360,8 @@ player on the map.
 3. The plan labels each ship with its owner, for example `Ship_A #3 (Alpha)`. Select, drag, "Duplicate" and "Delete" work as for
    scenery.
 
-A set fleet faces its player's start direction, so a placed ship has no heading of its own: the plan draws it facing that way,
-and the turn buttons and handle are not offered for it. To turn a fleet, turn its player's start.
+A set fleet faces its player's start direction, so a placed ship has no heading of its own: the plan and the 3D view draw it
+facing that way, and the turn buttons and handle are not offered for it. To turn a fleet, turn its player's start.
 
 The checklist under "Skirmish" says which playable players still have no ships. A map that has a mission does not take ships
 here: a mission's ships are in the Missions tab.

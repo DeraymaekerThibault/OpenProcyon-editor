@@ -10,8 +10,9 @@
 //! here and these never show there.
 //!
 //! PROVISIONAL: textures are not loaded (the material's base colour only), the objects' hover is not highlighted (only markers get a
-//! label), a ship's facing is the engine's `game_rotation` of its `rot` applied to the model's forward (-z) which is a guess, and the
-//! load time of large retail GLBs is not measured (each model is read on its own thread, four at a time).
+//! label), and the load time of large retail GLBs is not measured (each model is read on its own thread, four at a time). A placed
+//! ship's arrow is its owner's `forward`, as the game turns a placed fleet (its `rot` is not read); a ship whose owner the map does
+//! not have gets no arrow.
 
 use super::doc::{self, Array};
 use super::glb::{self, Model};
@@ -87,14 +88,13 @@ pub fn items(map: &Value, scene: &Scene, scenery: &Value) -> Vec<Item> {
         let Some(pos) = (if which == Array::Players { doc::player_start(e) } else { doc::pos(e) }) else { continue };
         let at = Transform::from_translation(to_bevy(pos));
         let label = scene.markers.get(marker).map(|m| m.label.clone()).unwrap_or_default();
+        // a start faces its `forward`, and a placed ship its owner's (the game ignores a ship's `rot`, as the plan does)
+        let forward = |player: &Value| doc::player_forward(player).map_or(Vec3::ZERO, |f| game_vec_to_bevy(Vec3::new(f[0] as f32, f[1] as f32, f[2] as f32)).normalize_or_zero());
         let (kind, tf, facing, model) = match which {
             Array::Objects => (ItemKind::Scenery, placement(e, scenery), Vec3::ZERO, doc::scene(e).filter(|s| !s.is_empty()).map(str::to_string)),
-            Array::Ships => (ItemKind::Ship, at, (openprocyon::authoring::game_rotation(&e["rot"]) * Vec3::NEG_Z).normalize_or_zero(), None),
+            Array::Ships => (ItemKind::Ship, at, doc::ship_owner(map, e).map_or(Vec3::ZERO, forward), None),
             Array::Mines => (ItemKind::Mine, at, Vec3::ZERO, None),
-            _ => {
-                let f = doc::player_forward(e).map_or(Vec3::ZERO, |f| game_vec_to_bevy(Vec3::new(f[0] as f32, f[1] as f32, f[2] as f32)).normalize_or_zero());
-                (ItemKind::Start, at, f, None)
-            }
+            _ => (ItemKind::Start, at, forward(e), None),
         };
         out.push(Item { marker, kind, label, scene: model, pos, tf, facing });
     }
@@ -1006,9 +1006,24 @@ mod tests {
         assert_eq!(it.iter().map(|i| i.kind).collect::<Vec<_>>(), [ItemKind::Scenery, ItemKind::Scenery, ItemKind::Ship, ItemKind::Mine, ItemKind::Start]);
         assert_eq!((it[0].scene.as_deref(), it[1].scene.as_deref()), (Some("Isle"), None), "a scene is only what the entry says");
         assert!(near(it[0].tf.translation, Vec3::new(0.0, 4.0, 0.0)));
-        // the ship's identity rot faces Bevy -z (game +y); the start's forward (game +y) is the same way
-        assert!(near(it[2].facing, Vec3::NEG_Z) && near(it[4].facing, Vec3::NEG_Z), "{:?} {:?}", it[2].facing, it[4].facing);
-        assert_eq!(it[3].facing, Vec3::ZERO);
+        // the start's forward (game +y) faces Bevy -z; the ship has no owner, so no arrow (its rot is not read)
+        assert!(near(it[4].facing, Vec3::NEG_Z), "{:?}", it[4].facing);
+        assert_eq!((it[2].facing, it[3].facing), (Vec3::ZERO, Vec3::ZERO));
+    }
+
+    #[test]
+    fn a_placed_ship_faces_its_owners_forward_not_its_rot() {
+        // the ship's rot is a quarter turn (nose to game -x); its owner faces game +x
+        let map = json!({
+            "ships": [{"type": "Ship_A", "id": 1, "player": 0, "pos": [0.0, 0.0, 0.0], "rot": [0, 1, 0, -1, 0, 0, 0, 0, 1]}],
+            "players": [{"name": "P1", "start": [0.0, -100.0, 0.0], "forward": [2.0, 0.0, 0.0]}]
+        });
+        let scene = view2d::build_scene(&map);
+        let it = items(&map, &scene, &json!({}));
+        assert_eq!(it[0].kind, ItemKind::Ship);
+        assert!(near(it[0].facing, Vec3::X), "game +x is Bevy +x: {:?}", it[0].facing);
+        // the plan's tick points the same way: a quarter turn clockwise from +y
+        assert!((scene.markers[0].yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "{}", scene.markers[0].yaw);
     }
 
     #[test]
