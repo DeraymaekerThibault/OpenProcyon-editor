@@ -13,6 +13,7 @@
 //! - [`nebula`], [`mines`] (T8): nebula polygons and the three-record writer; mine types and placing.
 //! - [`glb`], [`view3d`] (T9): a plain GLB reader for scenery; the 3D view of the map: placement, picking, the height handle.
 //! - [`docks`] (T12): dock points and crew places of a mod's own scenery, placed on the 3D view.
+//! - [`outline`]: placed scenery drawn at its true footprint on the plan, in the colour of its kind.
 //! - [`legend`]: the plan's legend, each symbol drawn by the plan's own painters.
 //! - [`view2d`]: what the Maps tab's plan view shows and what its drags, turns, placements and deletes write (no drawing).
 
@@ -24,6 +25,7 @@ pub mod glb;
 pub mod legend;
 pub mod mines;
 pub mod nebula;
+pub mod outline;
 pub mod owner;
 pub mod players;
 pub mod project;

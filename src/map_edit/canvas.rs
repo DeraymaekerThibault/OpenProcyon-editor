@@ -109,6 +109,18 @@ fn modifiers_mode(ui: &egui::Ui) -> Mode {
 
 /// Draws the plan in the space left in `ui` and handles its input; see the module doc. Allocates at least 50 x 50 points.
 pub fn plan_canvas(ui: &mut egui::Ui, view: &mut PlanView, markers: &[MarkerIn], sel: &mut Selection) -> CanvasResponse {
+    plan_canvas_under(ui, view, markers, sel, |_, _, _, _, _| {})
+}
+
+/// [`plan_canvas`] with `under` drawn over the background and grid, under the markers and their labels (the Maps tab's outlines):
+/// called with the plan's painter, the view, the plan's rect, the selection and the world move of the selection while it is dragged.
+pub fn plan_canvas_under(
+    ui: &mut egui::Ui,
+    view: &mut PlanView,
+    markers: &[MarkerIn],
+    sel: &mut Selection,
+    under: impl FnOnce(&egui::Painter, &PlanView, Rect, &Selection, [f32; 2]),
+) -> CanvasResponse {
     let size = ui.available_size().max(vec2(50.0, 50.0));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let did = drag_id(response.id);
@@ -197,7 +209,7 @@ pub fn plan_canvas(ui: &mut egui::Ui, view: &mut PlanView, markers: &[MarkerIn],
         out.selection_changed = true;
     }
 
-    paint(ui, rect, view, markers, sel, out.moving.unwrap_or([0.0, 0.0]));
+    paint(ui, rect, view, markers, sel, out.moving.unwrap_or([0.0, 0.0]), under);
     // the hovered marker's label, also when the plan had no room to draw it ([`place_labels`])
     if let Some(m) = out.hovered.and_then(|h| markers.iter().find(|m| m.index == h)).filter(|m| !m.label.is_empty()) {
         out.response = out.response.clone().on_hover_text(&m.label);
@@ -211,7 +223,15 @@ fn paint_box(ui: &egui::Ui, clip: Rect, r: Rect) {
     p.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(120, 170, 255)), StrokeKind::Inside);
 }
 
-fn paint(ui: &egui::Ui, rect: Rect, view: &PlanView, markers: &[MarkerIn], sel: &Selection, delta: [f32; 2]) {
+fn paint(
+    ui: &egui::Ui,
+    rect: Rect,
+    view: &PlanView,
+    markers: &[MarkerIn],
+    sel: &Selection,
+    delta: [f32; 2],
+    under: impl FnOnce(&egui::Painter, &PlanView, Rect, &Selection, [f32; 2]),
+) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, Color32::from_rgb(12, 16, 32));
     for l in view.grid_lines(rect, GRID_MIN_PX) {
@@ -230,6 +250,7 @@ fn paint(ui: &egui::Ui, rect: Rect, view: &PlanView, markers: &[MarkerIn], sel: 
     }
     let h = view.world_half;
     paint_world_edge(&p, Rect::from_two_pos(view.to_screen(rect, [-h, -h]), view.to_screen(rect, [h, h])));
+    under(&p, view, rect, sel, delta);
     // labels after every marker, placed so that none covers another (selected ones first: they keep their place)
     let mut labels = vec![];
     for m in markers {

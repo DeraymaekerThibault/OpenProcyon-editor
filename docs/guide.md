@@ -278,7 +278,7 @@ A ship's guns whose mount type is "Non-Selectable" are part of the ship. They ar
 
 The "Maps" tab has the list of maps on the left, the plan in the middle and the map's settings on the right. The toolbar above the
 plan has labelled groups: "View", "Snap", "Add" and "Selection". The line under the toolbar always says what a click on the plan
-does now.
+does now; the line under it shows the last message, or in red why something was refused.
 
 ### Make the map
 
@@ -299,12 +299,26 @@ You can also click an original map and change it; your mod then saves only what 
    point that lands where you click.
 3. Move the pointer over the plan: the type's outline follows it, at true size, where a click would put it. Click to place it.
    Hold Shift while clicking to place more than one; Esc stops. Click the name again to place another.
-4. Click a thing to select it, or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
+   Placed scenery is drawn at its true size from above, under its dot, in the colour of its kind (bases, islands, asteroids,
+   wrecks, other: see "Legend"), so you can see what overlaps. The outline is the model's outer edge, filled in; scenery too small
+   to see at the current zoom, or whose model is still being read or is missing, shows only its dot.
+4. Click a thing to select it (click its dot, not its outline), or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
 5. Drag a selected thing to move it. Drag the orange handle above it to turn it, or use "Turn" with the number of degrees next to
    it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
 6. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
 
-"Selected" at the top of the right column says what is selected. With one base selected (a `Base_...` type, or an armed
+To use a model you made as scenery, click "Add a scenery model..." in the "Scenery" window and pick a `.glb` file. It becomes a
+type of your mod named after the file (so name the file as you want the type to be called: letters, digits, `_` and `-`), is
+copied to your mod's `models/scenery` folder and is shown in the window under "Your mod's models". The window refuses, and says
+why, a file it cannot read as a model, a model with no triangles, a copy of one of your game's models, and a name your game or
+your mod already uses for scenery (the new type would take that one's collision and dock points). Undo does not take the copy
+back: delete the file from the folder to remove it. Under the picture, the window says what the new type still lacks: "No
+collision yet" (ships and shells pass through it) and "No dock points yet", with where to add them (see "The 3D view of a map").
+
+"Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
+"Height" for where it is, and "Heading" (degrees clockwise from the top of the plan) for which way it faces; mines have no
+heading. Drag a box or type a number: a typed number is used as it is, not snapped to the grid, and one drag of a box is one Undo.
+A tilted object keeps its tilt when its heading changes. With one base selected (a `Base_...` type, or an armed
 asteroid, `Asteroid_..._Armed`) it has "Belongs to": choose the player whose side the base fights for, or "nobody" (a base of
 nobody never fires). The list is the map's players; on a mission's map it is the mission's players. The plan writes the owner
 after the base's name. A player who owns a base cannot be deleted, here or in the Missions tab, until the base is given to

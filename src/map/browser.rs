@@ -95,12 +95,19 @@ pub struct Footprint {
     pub triangles: usize,
     /// Rows of filled cells joined into world rectangles `[x0, y0, x1, y1]`, for the ghost.
     pub spans: Vec<[f32; 4]>,
+    /// The convex hull of the filled cells (world x, y, counter-clockwise), for the outline the plan draws of a placed object.
+    pub hull: Vec<[f32; 2]>,
 }
 
 impl Footprint {
     /// Width and depth in world units (game x and y).
     pub fn size(&self) -> [f32; 2] {
         [self.w as f32 * self.cell, self.h as f32 * self.cell]
+    }
+
+    /// The farthest the hull reaches from the placement point, world units.
+    pub fn radius(&self) -> f32 {
+        self.hull.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f32::max)
     }
 
     pub fn filled(&self) -> usize {
@@ -182,13 +189,129 @@ pub fn footprint(model: &Model, tf: &Transform, res: usize) -> Option<Footprint>
             spans.push([lo[0] + start as f32 * cell, lo[1] + cy as f32 * cell, lo[0] + cx as f32 * cell, lo[1] + (cy + 1) as f32 * cell]);
         }
     }
-    Some(Footprint { min: [lo[0], lo[1]], cell, w, h, cells, z: [lo[2], hi[2]], triangles: model.triangle_count(), spans })
+    // the last cell of a row or column may reach past the model: the hull stops at the model's own edge
+    let (x1, y1) = (|x: f32| x.min(hi[0]), |y: f32| y.min(hi[1]));
+    let corners: Vec<[f32; 2]> = spans.iter().flat_map(|s| [[s[0], s[1]], [x1(s[2]), s[1]], [x1(s[2]), y1(s[3])], [s[0], y1(s[3])]]).collect();
+    let hull = convex_hull(corners);
+    Some(Footprint { min: [lo[0], lo[1]], cell, w, h, cells, z: [lo[2], hi[2]], triangles: model.triangle_count(), spans, hull })
+}
+
+/// The convex hull of `pts`, counter-clockwise, without repeated or collinear points (Andrew's monotone chain).
+pub fn convex_hull(mut pts: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pts.dedup();
+    if pts.len() < 3 {
+        return pts;
+    }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<[f32; 2]> = Vec::with_capacity(pts.len() * 2);
+    for pass in 0..2 {
+        let start = out.len();
+        let iter: Box<dyn Iterator<Item = &[f32; 2]>> = if pass == 0 { Box::new(pts.iter()) } else { Box::new(pts.iter().rev()) };
+        for &p in iter {
+            while out.len() >= start + 2 && cross(out[out.len() - 2], out[out.len() - 1], p) <= 0.0 {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+    }
+    out
 }
 
 /// The placement of a new object of type `ty` at the origin, unturned: the engine's rule (`view3d::placement`).
 pub fn new_object_placement(ty: &str, scenery: &Value) -> Transform {
     super::view3d::placement(&json!({"type": ty, "pos": [0.0, 0.0, 0.0]}), scenery)
 }
+
+// ---- a model of the mod's own ----
+
+/// Where a new scenery model of the mod is copied, relative to the mod folder.
+pub fn model_rel(name: &str) -> String {
+    format!("models/scenery/{name}.glb")
+}
+
+/// A name a new scenery model can have: a plain file name of letters, digits, '_' and '-' (a path-safety check, not a game rule).
+pub fn check_model_name(name: &str) -> Result<(), String> {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        Ok(())
+    } else {
+        Err(format!("'{name}' cannot be a scenery name: use only letters, digits, '_' and '-'. Rename the file and pick it again."))
+    }
+}
+
+/// Every name a scenery type or model goes by under the folder `dir` (your game's import, the mod, or the overlay of both): the
+/// types and scenes of its maps, the file names of every `.glb` under its `models/` (the editor finds a model by its file name
+/// anywhere there), and the types of its `data/collision.json`, `docks.json`, `crew_nodes.json` and `scenery.json`; lower case.
+fn names_in(dir: &Path) -> BTreeSet<String> {
+    let cat = super::catalogue::scan(dir);
+    let mut out: BTreeSet<String> = cat.scenery.iter().flat_map(|t| std::iter::once(&t.name).chain(&t.scenes)).map(|s| s.to_lowercase()).collect();
+    let mut files = HashMap::new();
+    super::view3d::walk_glb(&dir.join("models"), 0, &mut files);
+    out.extend(files.keys().map(|f| Path::new(f).file_stem().map_or(f.as_str(), |s| s.to_str().unwrap_or(f)).to_lowercase()));
+    for rel in ["data/collision.json", "data/docks.json", "data/crew_nodes.json", "data/scenery.json"] {
+        let v: Option<Value> = std::fs::read_to_string(dir.join(rel)).ok().and_then(|t| serde_json::from_str(&t).ok());
+        out.extend(v.as_ref().and_then(Value::as_object).into_iter().flat_map(|o| o.keys()).map(|k| k.to_lowercase()));
+    }
+    out
+}
+
+/// Copies the model `file` into the mod as a new scenery type named after the file (`models/scenery/<name>.glb`) and returns the
+/// name. Refused, with the reason, for a name that is not a plain file name, a name your game or the mod already uses for a scenery
+/// type, a scene or a model (the new type would take that one's collision and dock points, or its model would not be found), a file
+/// the editor cannot read as a model, one with no triangles, and a model identical to one of your game's.
+/// Written straight to the disk through the write guard, as "New ship from your own model" is: not an undo step.
+pub fn import_model(project: &mut crate::project::Project, file: &Path) -> Result<String, String> {
+    let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+    check_model_name(&name)?;
+    let key = name.to_lowercase();
+    if let Some(import) = project.import.as_deref()
+        && names_in(import).contains(&key)
+    {
+        return Err(format!("{name} is already a name of your game's scenery: give the file another name and pick it again."));
+    }
+    if names_in(&project.dir).contains(&key) || names_in(&project.root).contains(&key) {
+        return Err(format!("{name} is already a name of the mod's scenery: give the file another name and pick it again."));
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: cannot be read: {e}", file.display()))?;
+    let model = glb::read(&bytes).map_err(|e| format!("{name}.glb cannot be read as a model ({e}): pick a binary glTF (.glb) file."))?;
+    if model.triangle_count() == 0 {
+        return Err(format!("{name}.glb has no triangles: there is nothing to draw or to collide with."));
+    }
+    if let Some(import) = project.import.as_deref() {
+        let mut files = HashMap::new();
+        super::view3d::walk_glb(&import.join("models"), 0, &mut files);
+        let same = files.values().find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(p).is_ok_and(|b| b == bytes));
+        if let Some(p) = same {
+            let other = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?");
+            return Err(format!("{name}.glb is identical to your game's own model {other}: use a model you made."));
+        }
+    }
+    let dest = project.dir.join(model_rel(&name));
+    crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
+    // the editor's own write: take the file into the overlay now, as a new ship's model is; when that fails the copy is taken
+    // back, so the import can be tried again
+    if let Err(e) = project.rebuild() {
+        let _ = crate::project::guard::remove_file(&dest, project.import.as_deref());
+        return Err(format!("{name}.glb was not added: {e}"));
+    }
+    Ok(name)
+}
+
+/// What a type of the mod's own still lacks, in plain words with where to do it (shown under its preview); empty when nothing.
+pub fn own_type_todo(t: &SceneryType) -> Vec<&'static str> {
+    let mut v = vec![];
+    if !t.has_collision {
+        v.push("No collision yet: ships and shells pass through it. To make it, place one, switch to \"3D view\", tick \"Scenery points\", select it and click \"Generate collision\".");
+    }
+    if !t.has_docks {
+        v.push("No dock points yet: add them the same way with \"Add dock point\" (and crew places with \"Add crew place\").");
+    }
+    v
+}
+
+/// The hover of [`own_type_todo`]'s lines: where the claims come from and the files written.
+const TODO_HOVER: &str = "Collision is data/collision.json's entry for the type, made from the model by the engine (authoring::scenery_collision): without it the object is only a picture (docs/phase4.md P9). Dock points go to data/docks.json, crew places to data/crew_nodes.json.";
 
 // ---- reading on worker threads ----
 
@@ -201,13 +324,38 @@ pub enum Slot {
 
 type Inbox = Arc<Mutex<Vec<(String, Result<Footprint, String>)>>>;
 
-/// The footprints of scenery types, by type name, read on demand off the editor's thread and kept until [`Previews::reset`].
+/// Models read at the same time, at most: a map's hundred types are read a few at a time, not all at once.
+const WORKERS: usize = 2;
+
+/// A model waiting for a worker: the type, its file and the placement of a new object of the type.
+/// The slot of type `t` drawn with `scene`: the type's name for its first scene (what the browser and the ghost show), else
+/// `type/scene` (a type name holds no `/`).
+fn slot_key(t: &SceneryType, scene: Option<&str>) -> String {
+    match scene {
+        Some(s) if t.scene() != Some(s) => format!("{}/{s}", t.name),
+        _ => t.name.clone(),
+    }
+}
+
+struct Job {
+    name: String,
+    scene: String,
+    path: PathBuf,
+    tf: Transform,
+}
+
+/// The footprints of scenery types, by type name, read on demand off the editor's thread (at most [`WORKERS`] at a time) and kept
+/// until [`Previews::reset`].
 #[derive(Default)]
 pub struct Previews {
     root: Option<PathBuf>,
     files: Option<HashMap<String, PathBuf>>,
     scenery: Value,
     slots: HashMap<String, Slot>,
+    queue: std::collections::VecDeque<Job>,
+    running: usize,
+    /// Counts the footprints taken in: what is derived from them is made again when it changes.
+    generation: u64,
     inbox: Inbox,
 }
 
@@ -223,19 +371,60 @@ impl Previews {
             std::fs::read_to_string(root.join("data/scenery.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     }
 
-    /// Forgets everything read. A fresh inbox: a read started before still delivers to the old one, which nobody reads.
+    /// Forgets everything; a model still being read goes to a mailbox nobody reads any more.
     pub fn reset(&mut self) {
-        *self = Previews::default();
+        let generation = self.generation + 1;
+        *self = Previews { generation, ..Previews::default() };
     }
 
-    /// Starts reading the footprint of `t` when nobody has.
+    /// `data/scenery.json` of the root (each type's `scene_origin`), as [`super::view3d::placement`] wants it.
+    pub fn scenery(&self) -> &Value {
+        &self.scenery
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Starts reading the footprint of `t` when nobody has, before anything else waiting (the type the user is looking at).
     pub fn want(&mut self, t: &SceneryType) {
-        if self.slots.contains_key(&t.name) {
+        self.ask(t, true);
+    }
+
+    /// [`Previews::want`] after everything already waiting (the plan's outlines).
+    pub fn want_later(&mut self, t: &SceneryType) {
+        self.ask(t, false);
+    }
+
+    /// [`Previews::want_later`] for an object drawn with `scene` (its own `scene`; `None`: the type's first, as the game does).
+    pub fn want_scene_later(&mut self, t: &SceneryType, scene: Option<&str>) {
+        self.ask_scene(t, scene, false);
+    }
+
+    /// The footprint of type `t` drawn with `scene` (`None`: the type's first), once read.
+    pub fn ready_scene(&self, t: &SceneryType, scene: Option<&str>) -> Option<&Arc<Footprint>> {
+        match self.slots.get(&slot_key(t, scene)) {
+            Some(Slot::Ready(f)) => Some(f),
+            _ => None,
+        }
+    }
+
+    fn ask(&mut self, t: &SceneryType, first: bool) {
+        self.ask_scene(t, None, first);
+    }
+
+    fn ask_scene(&mut self, t: &SceneryType, scene: Option<&str>, first: bool) {
+        let key = slot_key(t, scene);
+        if self.slots.contains_key(&key) {
+            if first && let Some(i) = self.queue.iter().position(|j| j.name == key) {
+                let job = self.queue.remove(i).expect("found just now");
+                self.queue.push_front(job);
+            }
             return;
         }
         let Some(root) = self.root.clone() else { return };
-        let Some(scene) = t.scene().map(str::to_string) else {
-            self.slots.insert(t.name.clone(), Slot::Failed("no model is known for this type".into()));
+        let Some(scene) = scene.or(t.scene()).map(str::to_string) else {
+            self.slots.insert(key, Slot::Failed("no model is known for this type".into()));
             return;
         };
         let files = self.files.get_or_insert_with(|| {
@@ -244,28 +433,56 @@ impl Previews {
             m
         });
         let Some(path) = files.get(&format!("{scene}.glb")).cloned() else {
-            self.slots.insert(t.name.clone(), Slot::Failed(format!("no {scene}.glb under models/")));
+            self.slots.insert(key, Slot::Failed(format!("no {scene}.glb under models/")));
             return;
         };
-        self.slots.insert(t.name.clone(), Slot::Loading);
-        let (inbox, name, tf) = (self.inbox.clone(), t.name.clone(), new_object_placement(&t.name, &self.scenery));
-        std::thread::spawn(move || {
-            let r = std::fs::read(&path)
-                .map_err(|e| format!("{}: {e}", path.display()))
-                .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
-                .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")));
-            inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, r));
-        });
+        self.slots.insert(key.clone(), Slot::Loading);
+        let job = Job { name: key, scene, path, tf: new_object_placement(&t.name, &self.scenery) };
+        if first {
+            self.queue.push_front(job);
+        } else {
+            self.queue.push_back(job);
+        }
+        self.start();
     }
 
-    /// Takes in what the workers finished.
+    /// Hands waiting models to free workers.
+    fn start(&mut self) {
+        while self.running < WORKERS
+            && let Some(Job { name, scene, path, tf }) = self.queue.pop_front()
+        {
+            self.running += 1;
+            let inbox = self.inbox.clone();
+            std::thread::spawn(move || {
+                // a reader that panics on a bad model still answers, or its place in the pool would be held for good
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    std::fs::read(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                        .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
+                        .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")))
+                }))
+                .unwrap_or_else(|_| Err(format!("{scene}.glb could not be read")));
+                inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, r));
+            });
+        }
+    }
+
+    /// Takes in what the workers finished and starts the next ones.
     pub fn pump(&mut self) {
         let done: Vec<_> = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(|e| e.into_inner()));
         for (name, r) in done {
+            self.running = self.running.saturating_sub(1);
             if matches!(self.slots.get(&name), Some(Slot::Loading)) {
                 self.slots.insert(name, r.map_or_else(Slot::Failed, |f| Slot::Ready(Arc::new(f))));
+                self.generation += 1;
             }
         }
+        self.start();
+    }
+
+    /// Whether models are still waiting or being read.
+    pub fn busy(&self) -> bool {
+        self.running > 0 || !self.queue.is_empty()
     }
 
     pub fn get(&self, ty: &str) -> Option<&Slot> {
@@ -331,6 +548,8 @@ pub struct Browser {
     pub previews: Previews,
     /// The search box takes the focus when the window opens.
     focus: bool,
+    /// What the last "Add a scenery model..." did: the name added, or why not.
+    pub note: Option<Result<String, String>>,
 }
 
 /// What the window asked for this frame.
@@ -339,6 +558,8 @@ pub enum Act {
     /// A type was picked: show it and arm placing.
     Pick(String),
     Rescan,
+    /// "Add a scenery model...": the file picked.
+    Import(PathBuf),
 }
 
 impl Browser {
@@ -369,7 +590,23 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                     act = Some(Act::Rescan);
                 }
             });
-            preview(ui, br, cat, placing);
+            if ui
+                .button("Add a scenery model...")
+                .on_hover_text(
+                    "Pick a binary glTF (.glb) you made: it becomes a scenery type of the mod named after the file, copied to the mod's \
+                     models/scenery/<name>.glb. Undo does not take it back: delete the file to remove it",
+                )
+                .clicked()
+                && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
+            {
+                act = Some(Act::Import(file));
+            }
+            match &br.note {
+                Some(Ok(name)) => _ = ui.add(egui::Label::new(format!("Added {name} to the mod ({}).", model_rel(name))).wrap()),
+                Some(Err(e)) => _ = ui.add(egui::Label::new(egui::RichText::new(e).color(crate::theme::DANGER)).wrap()),
+                None => {}
+            }
+            preview(ui, br, cat, own, placing);
             ui.separator();
             egui::ScrollArea::vertical().id_salt("scenery-list").auto_shrink([false, false]).show(ui, |ui| {
                 let groups = grouped(cat, own, &br.filter);
@@ -400,12 +637,13 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
     br.open = open;
     if let Some(Act::Pick(t)) = &act {
         br.shown = Some(t.clone());
+        br.note = None;
     }
     act
 }
 
 /// The preview of the type shown: its picture, its size and what a click on the plan does.
-fn preview(ui: &mut egui::Ui, br: &mut Browser, cat: &Catalogue, placing: Option<&str>) {
+fn preview(ui: &mut egui::Ui, br: &mut Browser, cat: &Catalogue, own: &BTreeSet<String>, placing: Option<&str>) {
     let size = vec2(ui.available_width().max(200.0), (ui.available_height() * 0.35).clamp(90.0, 170.0));
     let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter_at(r);
@@ -445,11 +683,23 @@ fn preview(ui: &mut egui::Ui, br: &mut Browser, cat: &Catalogue, placing: Option
         (None, _) => "Seen from above at true size; the cross is where you click.".to_string(),
     };
     crate::layout::status_line(ui, &hint, Some(Color32::GRAY));
+    if let Some(t) = t.filter(|t| is_own(t, own)) {
+        for line in own_type_todo(t) {
+            ui.add(egui::Label::new(egui::RichText::new(line).color(crate::theme::WARNING)).wrap()).on_hover_text(TODO_HOVER);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_drawn_with_another_scene_than_its_types_first_gets_a_footprint_of_its_own() {
+        let t = SceneryType { name: "Base_Fort".into(), scenes: vec!["Fort".into(), "Fort_Big".into()], uses: 2, has_collision: false, has_docks: false };
+        assert_eq!((slot_key(&t, None), slot_key(&t, Some("Fort"))), ("Base_Fort".to_string(), "Base_Fort".to_string()));
+        assert_eq!(slot_key(&t, Some("Fort_Big")), "Base_Fort/Fort_Big");
+    }
     use crate::map::glb::fixtures::cube;
 
     fn ty(n: &str, scene: &str, uses: usize) -> SceneryType {
@@ -507,6 +757,49 @@ mod tests {
         assert!((fp.min[1] - 9.0).abs() < 1e-4, "{:?}", fp.min);
         assert!(footprint(&Model::default(), &Transform::IDENTITY, 8).is_none());
         assert_eq!(fp.size_text(), "2 x 2 units, 2 high");
+    }
+
+    #[test]
+    fn a_model_is_added_to_the_mod_and_refused_with_the_reason() {
+        let root = std::env::temp_dir().join(format!("ope-browser-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (assets, m, src) = (root.join("assets"), root.join("mod"), root.join("src"));
+        let put = |p: PathBuf, b: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b).unwrap();
+        };
+        let game = cube([0.0; 3], [1.0; 4]);
+        put(assets.join("models/scenery/Isle_A.glb"), &game);
+        put(assets.join("maps/red/map.json"), br#"{"objects": [{"type": "Base_Fort", "scene": "Fort", "pos": [0, 0, 0]}]}"#);
+        put(assets.join("data/docks.json"), br#"{"Hidden_Dock": {"points": []}}"#);
+        std::fs::create_dir_all(&m).unwrap();
+        let mut p = crate::project::Project::open(&m, Some(assets)).unwrap();
+        let mine = cube([3.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0]);
+        let file = |n: &str, b: &[u8]| {
+            let f = src.join(n);
+            put(f.clone(), b);
+            f
+        };
+        let err = |p: &mut crate::project::Project, f: PathBuf| import_model(p, &f).unwrap_err();
+        assert!(err(&mut p, file("my rock.glb", &mine)).contains("only letters, digits"));
+        for taken in ["Base_Fort", "fort", "Isle_A", "hidden_dock"] {
+            assert!(err(&mut p, file(&format!("{taken}.glb"), &mine)).contains("your game's scenery"), "{taken}");
+        }
+        assert!(err(&mut p, file("Junk.glb", b"not a model")).contains("cannot be read as a model"));
+        let empty = glb::fixtures::glb(&json!({"asset": {"version": "2.0"}, "scenes": [{"nodes": []}], "nodes": []}), &[]);
+        assert!(err(&mut p, file("Empty.glb", &empty)).contains("no triangles"));
+        assert!(err(&mut p, file("Copy.glb", &game)).contains("identical to your game's own model Isle_A"));
+        assert!(!m.join("models").exists(), "nothing written for a refusal");
+        // a good one lands in the mod's models/scenery, is a type of the mod's own, and cannot be added twice
+        assert_eq!(import_model(&mut p, &file("My_Rock.glb", &mine)).unwrap(), "My_Rock");
+        assert_eq!(std::fs::read(m.join("models/scenery/My_Rock.glb")).unwrap(), mine);
+        let cat = crate::map::catalogue::scan(&p.root);
+        let t = cat.find("My_Rock").expect("a type of the new model");
+        assert!(is_own(t, &crate::map::catalogue::scene_files_in(&m)));
+        assert_eq!(own_type_todo(t).len(), 2, "no collision, no dock points yet");
+        assert!(err(&mut p, file("my_rock.glb", &mine)).contains("the mod's scenery"));
+        assert!(p.undo_label().is_none(), "the copy is not an undo step");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
