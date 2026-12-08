@@ -41,10 +41,12 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 ## 2. New ship from your GLB
 
 1. Open the Ships tab. Open the collapsing section "New ship...".
-2. Type the ship's Id, then click "New ship from your own model (.glb)..." and pick your `.glb`.
+2. Type the ship's Id and pick its "Race" (Navy, Pirate or Procyon; the button below stays greyed out until you do), then click
+   "New ship from your own model (.glb)..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
-   file is a minimal `ship.json` (`race`, `points`, `skirmish`), plus every required field whose schema has a default (the five
-   physics numbers), set to that default.
+   file is a minimal `ship.json` (`race` as picked, `points`, `skirmish`), plus every required field whose schema has a default (the
+   five physics numbers), set to that default, and `core_hp` as the engine works it out from your model. Click "Check" now: the
+   new ship has no errors.
 4. Fill in the fields. The form lists the fields that are set, the required ones and any with a problem, under the headings
    "Required", "Basics", "Combat", "Movement", "Look and sound" and "Advanced"; tick "Show all fields" at its top to list the optional
    fields that are not set too (a key the engine fills in when it is left out reads "not set, the engine fills it in (model)" or
