@@ -613,6 +613,8 @@ pub struct State {
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
     pub released: Option<String>,
+    /// The "Name in game" box while it is typed in: the ship and the text, written when the box is left ([`crate::ship_name::set`]).
+    name_edit: Option<(String, String)>,
 }
 
 impl State {
@@ -623,6 +625,7 @@ impl State {
         self.status.clear();
         self.compare_with.clear();
         self.confirm = None;
+        self.name_edit = None;
     }
 
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
@@ -798,6 +801,8 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut ask_delete = false;
     let deletable = can_delete(project, &id);
     let below = below(project, &project.docs[i]);
+    let name = crate::ship_name::current(project, &id);
+    let mut name_commit = None;
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
@@ -824,6 +829,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 }
             });
         }
+        name_commit = name_ui(ui, st, &id, name.as_deref());
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
         fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
@@ -854,6 +860,13 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     {
         st.status = e;
     }
+    // the box may hand over text typed for the ship shown before (left by picking another): it is written to that ship
+    if let Some((ship, text)) = name_commit
+        && text.trim() != crate::ship_name::current(project, &ship).unwrap_or_default()
+        && let Err(e) = crate::ship_name::set(project, &ship, &text)
+    {
+        st.status = e;
+    }
     // `below`, not `revert_file`: a ship based on another keeps the parent's model
     let label = if project.docs[i].is_retail_layer() { format!("Revert {rel} to the original") } else { format!("Revert {rel} to its parent") };
     if revert && let Err(e) = project.do_step(&rel, &label, vec![crate::edit::Edit::set("", below)]) {
@@ -862,6 +875,46 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if ask_delete {
         st.confirm = Some((id.clone(), delete_confirm(project, &id)));
     }
+}
+
+/// The "Name in game" box: shows the ship's name as the game shows it; returns the ship and the text to write once the box is left
+/// (Enter, a click elsewhere, or another ship picked; Esc drops the typed text). The caller writes it when it differs from that
+/// ship's name.
+fn name_ui(ui: &mut egui::Ui, st: &mut State, id: &str, name: Option<&str>) -> Option<(String, String)> {
+    let pending = typed_for_another(&mut st.name_edit, id);
+    let left = ui.horizontal(|ui| {
+        ui.label("Name in game").on_hover_text("The name the game's menus show. Writes the ship's display_name and its text in the mod's menu/strings.json (one undo step)");
+        let mut text = match &st.name_edit {
+            Some((_, t)) => t.clone(),
+            None => name.unwrap_or_default().to_string(),
+        };
+        // one box per ship: the focus of another ship's box is not carried over to this one
+        let r = ui.add(egui::TextEdit::singleline(&mut text).id(egui::Id::new(("ship name in game", id))).hint_text("not set"));
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        name_box_step(&mut st.name_edit, id, text, r.has_focus(), r.lost_focus(), escape)
+    });
+    pending.or(left.inner)
+}
+
+/// The text typed in the "Name in game" box for a ship other than `id`, the one now shown: that box was left by picking another
+/// ship, so the text is that ship's to write. Takes it out of `edit`.
+fn typed_for_another(edit: &mut Option<(String, String)>, id: &str) -> Option<(String, String)> {
+    edit.take_if(|(at, _)| at != id)
+}
+
+/// One frame of ship `id`'s "Name in game" box after it is drawn with `text`: kept in `edit` while focused; once left, the ship and
+/// the text to write, unless the box was left with Esc, which drops it. Typed text in a box that lost its focus unseen (in a frame
+/// the box was not drawn) counts as left.
+fn name_box_step(edit: &mut Option<(String, String)>, id: &str, text: String, focused: bool, left: bool, escape: bool) -> Option<(String, String)> {
+    if focused {
+        *edit = Some((id.to_string(), text));
+        return None;
+    }
+    let typed = edit.take().is_some();
+    if !(left || typed) {
+        return None;
+    }
+    (!escape).then(|| (id.to_string(), text))
 }
 
 /// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch that puts them back in the form.
@@ -1014,6 +1067,26 @@ mod tests {
         write(&dir, "data/x.json", r#"{"a": 2}"#);
         assert_eq!(retail_file(&dir, "data/x.json").unwrap()["a"], 2, "a new import is seen");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_name_box_writes_to_the_ship_it_was_typed_for_and_esc_drops_the_text() {
+        let mut edit = None;
+        assert_eq!(name_box_step(&mut edit, "Ship_A", "Alpha Prime".into(), true, false, false), None, "kept while typed");
+        // Ship_B is picked before the box is left: the text is Ship_A's, whatever Ship_B's box shows
+        assert_eq!(typed_for_another(&mut edit, "Ship_B"), Some(("Ship_A".into(), "Alpha Prime".into())));
+        assert_eq!((edit.clone(), typed_for_another(&mut edit, "Ship_B")), (None, None), "handed over once");
+        name_box_step(&mut edit, "Ship_B", "Oops".into(), true, false, false);
+        assert_eq!(typed_for_another(&mut edit, "Ship_B"), None, "the shown ship's own text stays in its box");
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Oops".into(), false, true, true), None, "Esc writes nothing");
+        assert_eq!(edit, None, "and drops the text");
+        name_box_step(&mut edit, "Ship_B", "Bravo".into(), true, false, false);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Bravo".into(), false, true, false), Some(("Ship_B".into(), "Bravo".into())), "Enter or a click elsewhere writes");
+        // focus lost in a frame the box was not drawn: the next frame shows the box unfocused with the typed text, which is written
+        name_box_step(&mut edit, "Ship_B", "Charlie".into(), true, false, false);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Charlie".into(), false, false, false), Some(("Ship_B".into(), "Charlie".into())));
+        assert_eq!(edit, None);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Bravo".into(), false, false, false), None, "an untouched box writes nothing");
     }
 
     /// A synthetic import with two ships, one with a model, and an empty mod folder.

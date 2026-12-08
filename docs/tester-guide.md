@@ -56,8 +56,11 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    message also shows under its field; click a problem to jump to its field. A misspelt field name the check knows the right name
    for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. If a
    change brings an error, set values and read the errors again until the ship has none.
-5. Save with "Save (Ctrl+S)". A save runs the check again.
-6. Optional: right-click your ship in the list, click "Duplicate" and save. Then select the copy and click "Delete ship..." under its
+5. Type a name in "Name in game" (under the ship's id) and press Enter. One Undo takes it back, Redo puts it again. Save: the
+   ship's `ship.json` has `display_name` (`MODSHIP_<id>_NAME`) and the mod's `menu/strings.json` has that id with your text;
+   the check finds nothing about either. On one of your game's ships the box shows its current name first.
+6. Save with "Save (Ctrl+S)". A save runs the check again.
+7. Optional: right-click your ship in the list, click "Duplicate" and save. Then select the copy and click "Delete ship..." under its
    name. The window lists the files of `ships/<copy id>` in your mod; "Cancel" keeps them, "Delete" removes the folder and the copy
    leaves the list. Your own ship and your game's files stay as they were. Your game's ships have no "Delete ship...".
 
