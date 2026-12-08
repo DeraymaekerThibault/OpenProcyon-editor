@@ -585,15 +585,16 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     crate::map::legend::show(ui, &mut st.legend, rect);
 }
 
-/// The mode line, one line of height always ([`crate::layout::status_line_parts`]): an error first, in red; else `mode` (what a
-/// click does now, [`mode_text`]) and the last message, weaker.
+/// The mode line and the message line under it, one line of height each always ([`crate::layout::status_line_parts`], so the plan
+/// never moves): `mode` (what a click does now, [`mode_text`]), then the last error in red or the last message, weaker, on a line
+/// of its own so that a long mode does not cut it.
 fn message(ui: &mut egui::Ui, st: &State, mode: &str) {
-    let sep = |a: &str, b: &str| if a.is_empty() || b.is_empty() { "" } else { "   " }.to_string();
-    let parts = match &st.error {
-        Some(e) => vec![egui::RichText::new(e).color(crate::theme::DANGER), egui::RichText::new(sep(e, mode)), egui::RichText::new(mode).weak()],
-        None => vec![egui::RichText::new(mode), egui::RichText::new(sep(mode, &st.info)), egui::RichText::new(&st.info).weak()],
+    crate::layout::status_line_parts(ui, &[egui::RichText::new(mode)]);
+    let last = match &st.error {
+        Some(e) => egui::RichText::new(e).color(crate::theme::DANGER),
+        None => egui::RichText::new(&st.info).weak(),
     };
-    crate::layout::status_line_parts(ui, &parts);
+    crate::layout::status_line_parts(ui, &[last]);
 }
 
 /// What a click on the plan (or in the 3D view) does right now, in one sentence: the placing tool that is on, else what selecting
@@ -1149,6 +1150,15 @@ mod tests {
         assert!(empty > 5.0);
         assert_eq!(height(None, "Click on the plan to place Rock."), empty);
         assert_eq!(height(Some(&"a very long refusal ".repeat(40)), ""), empty, "a long text is cut, not wrapped onto more lines");
+        // a long mode does not cut the message: it has its own line (the canvas's width at 1280 px with the right column open)
+        let ctx = egui::Context::default();
+        let st = State { info: "Placed Base_Fort at 120, -340.".into(), ..State::default() };
+        let mode = "Scenery Base_Fort #12 (Pirates): x 120.0, y -340.0, z 0.0, heading 90 deg. Drag to move it; the orange handle turns it.";
+        let mut out =
+            ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(680.0, 300.0))), ..Default::default() }, |ui| message(ui, &st, mode));
+        out.textures_delta.clear();
+        let texts: Vec<String> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        assert!(texts.iter().any(|t| t == "Placed Base_Fort at 120, -340."), "{texts:?}");
     }
 
     #[test]

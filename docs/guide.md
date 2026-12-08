@@ -278,7 +278,7 @@ A ship's guns whose mount type is "Non-Selectable" are part of the ship. They ar
 
 The "Maps" tab has the list of maps on the left, the plan in the middle and the map's settings on the right. The toolbar above the
 plan has labelled groups: "View", "Snap", "Add" and "Selection". The line under the toolbar always says what a click on the plan
-does now.
+does now; the line under it shows the last message, or in red why something was refused.
 
 ### Make the map
 
