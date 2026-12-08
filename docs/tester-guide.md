@@ -66,8 +66,12 @@ Place the points in 3D:
 3. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing" (no name to type
    first). The panel reads "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." or similar; click on
    the hull (Esc, or the button again, stops). The point gets that free name. "Add crew place" places a crew place of the kind
-   picked in the "crew ..." list beside it, named `Crew_<kind>_1` and so on. Select a point in the list (or click it) and drag
-   one of its arrows to move it.
+   picked in the "crew ..." list beside it, named `Crew_<kind>_1` and so on. Select a point in the list (or click it): three
+   thick arrows stand out of it, labelled "starboard" (red), "forward" (green) and "up" (blue) at their tips, and the panel's
+   "Arrows:" line uses the same colours as the "Starboard", "Forward" and "Up" boxes. Hover an arrow (a hand cursor and "Drag to
+   move it ..."), drag it: a label shows the distance. Drag "up" to lift the point above the hull and drop it: it stays there
+   (nothing pulls it back to the hull). A gun mount has a yellow "turn" ring: drag around it and the mount and its arc turn
+   ("Heading" follows).
 4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. Before the guns exist (section 3) the
    "Gun" list under "The new mount gets:" (shown while "Add gun" is on) has only your game's guns: leave it unchosen; the mount
    then has a position, a rotation and the "Firing arc (degrees)" from that box (it starts at the arc of the ship's last mount,

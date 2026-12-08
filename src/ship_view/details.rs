@@ -71,6 +71,11 @@ pub fn show(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     });
 }
 
+/// An sRGB triple as an egui colour.
+fn rgb([r, g, b]: [f32; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+}
+
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
@@ -222,13 +227,22 @@ fn mount_form(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
 
 /// Position as three boxes in ship terms (coloured as the arrows in the view), and a gun mount's heading in degrees.
 fn position_rows(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
+    // the legend of the handles in the view, in their colours
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label("Arrows:").on_hover_text("Drag an arrow of the selected point in the view to move it along that line only: the up arrow lifts it above the hull or sinks it below. Seen from straight above, the up arrow points at you: turn the view to the side to drag it.");
+        for (axis, name) in AXIS_NAMES.iter().enumerate() {
+            ui.colored_label(rgb(axis_color(axis)), *name);
+        }
+        if h.kind == Kind::Gun {
+            ui.label("; the ring turns it.");
+        }
+    });
     let mut pos = h.pos;
     let mut changed = false;
     egui::Grid::new(("ship3d position", h.kind.title(), &h.label)).num_columns(2).show(ui, |ui| {
         for (axis, name) in AXIS_NAMES.iter().enumerate() {
-            let [r, g, b] = axis_color(axis);
-            let color = egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8);
-            ui.colored_label(color, capital(name)).on_hover_text(format!(
+            ui.colored_label(rgb(axis_color(axis)), capital(name)).on_hover_text(format!(
                 "{} of the ship's frame: the {} number of pos (x starboard, y forward, z up). Drag the box or type.",
                 capital(name),
                 ["first", "second", "third"][axis]

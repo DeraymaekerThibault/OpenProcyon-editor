@@ -27,6 +27,7 @@ const STATUS_HEIGHT: f32 = 44.0;
 pub fn hidden(view: &mut ShipView) {
     view.input = Default::default();
     view.hover_label = None;
+    view.handle_labels.clear();
 }
 
 fn v2(p: egui::Pos2) -> Vec2 {
@@ -58,6 +59,19 @@ pub fn central(ui: &mut egui::Ui, view: &mut ShipView) {
     }
     if view.armed.is_some() && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    } else if view.hovered_handle && response.hovered() {
+        ui.ctx().set_cursor_icon(if down { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+    }
+    // the names of the selected point's handles at their tips, in their colours
+    for (at, text, [r, g, b]) in &view.handle_labels {
+        if !rect.contains(egui::pos2(at.x, at.y)) {
+            continue;
+        }
+        let color = egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8);
+        let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), color);
+        let r = egui::Rect::from_min_size(egui::pos2(at.x + 4.0, at.y - 8.0), galley.size()).expand(2.0);
+        ui.painter().rect_filled(r, 3.0, egui::Color32::from_black_alpha(150));
+        ui.painter().galley(egui::pos2(at.x + 4.0, at.y - 8.0), galley, color);
     }
     if let Some((at, text)) = &view.hover_label {
         let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
@@ -105,7 +119,7 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
             ui.label(&view.status);
         }
     });
-    ui.label("Orbit: right or middle drag. Zoom: wheel. Select a point, then drag one of its arrows.");
+    ui.label("Orbit: right or middle drag. Zoom: wheel. Click a point to select it.");
     ui.separator();
     ui.label(format!("Ship {}", if view.ship_id.is_empty() { "(none)" } else { &view.ship_id }));
     // An Add button arms a click on the hull; the new point gets a free name (renamed afterwards in its details below).

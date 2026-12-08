@@ -198,7 +198,12 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
 4. Click on the hull where the point goes. It appears in the list of points on the right, selected, with the name the panel
    said. The name follows the ship's own naming when its points are numbered (after `Gun_Port_2` comes `Gun_Port_3`), else
    `Mount_1`, `Mount_2`, and so on.
-5. To move a point, click it (or its line in the list), then drag one of its arrows. One drag is one step for "Undo".
+5. To move a point, click it (or its line in the list). Three arrows stand out of it, named at their tips in the view and in the
+   panel's "Arrows:" line: red "starboard", green "forward", blue "up". Drag one to move the point along that line only (the
+   pointer turns into a hand over an arrow, and a label shows how far it went). A click on the hull puts a point on its surface;
+   the blue "up" arrow then lifts it above the hull or sinks it into it, and it stays where you drop it. Seen from straight
+   above, the up arrow points at you: turn the view to the side first. A gun mount also has a yellow ring, "turn": drag around it
+   to turn the mount (its arc follows). One drag is one step for "Undo".
 6. "Add tow tower", "Add tow towee" and "Add homing" work the same way (those points have no name). For crew, pick the kind in
    the "crew ..." list, then click "Add crew place": the place is named `Crew_<kind>_1` and so on.
 7. Add at least two guns, an engine, a wake and a flag, then click "Save".
@@ -218,7 +223,7 @@ too.
   swapped for another Medium Mount gun on the Arms screen.", or "Fixed: cannot be swapped on the Arms screen." Hover that line for
   the game's rule. A mount has no size of its own: light, medium or heavy is the fitted gun's mount type.
 - "Starboard", "Forward" and "Up": the position, in the colours of the arrows in the view. Drag a box or click it and type.
-  "Heading" (gun mounts): degrees from facing forward.
+  "Heading" (gun mounts): degrees from facing forward, the same as dragging the ring.
 - "Delete point". It is greyed out, with the reason on hover, for a point the ship's file cannot take away (one of the model's
   own gun mounts, or a mount the original ship has).
 
@@ -536,7 +541,7 @@ A screenshot of the editor's panels, your own model, or a mod made only of your 
 | Right drag | Move the view | Turn the view | Turn the view |
 | Middle drag | Move the view | Turn the view | Move the view |
 | Left click | Select | Select a point, or place one | Select |
-| Left drag | Move the selection, or draw a selection box | Drag a point's arrow | Drag the blue arrow: height |
+| Left drag | Move the selection, or draw a selection box | Drag a point's arrow (starboard, forward, up), or a gun mount's ring to turn it | Drag the blue arrow: height |
 
 ## 11. Glossary
 

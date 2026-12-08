@@ -157,6 +157,11 @@ pub struct ShipView {
     pub input: ViewInput,
     /// A label to paint at a window position (hovered point), set by the scene and painted by the panel.
     pub hover_label: Option<(Vec2, String)>,
+    /// The names of the selected point's handles at their tips ("starboard", "forward", "up", "turn") with their colours (sRGB),
+    /// set by the scene and painted by the panel.
+    pub handle_labels: Vec<(Vec2, String, [f32; 3])>,
+    /// The pointer is on a handle of the selected point (the panel shows a grab cursor).
+    pub hovered_handle: bool,
     /// Draw the damaged variants of sections too (faint, never pickable). Off by default: the engine drops them from the hull.
     pub show_damage: bool,
     /// The guns table the mounts name (`data/weapons/guns.json` as the project sees it; `Null` when unknown): which models a mount
@@ -195,6 +200,8 @@ impl Default for ShipView {
             generation: 0,
             input: ViewInput::default(),
             hover_label: None,
+            handle_labels: vec![],
+            hovered_handle: false,
             show_damage: false,
             guns: Value::Null,
             guns_base: Value::Null,

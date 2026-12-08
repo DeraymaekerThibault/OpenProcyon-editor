@@ -731,6 +731,12 @@ fn a_gun_mount_is_renamed_in_one_step_and_a_taken_name_or_a_model_points_name_is
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "Mount type: Medium Mount"), "{t:?}");
     assert!(t.iter().any(|x| x == "Can be swapped for another Medium Mount gun on the Arms screen."), "{t:?}");
+    // the legend of the arrows, in the colours of the position boxes
+    let color_of = |text: &str| rig.texts().into_iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no {text}")).color;
+    for (legend, label) in [("starboard", "Starboard"), ("forward", "Forward"), ("up", "Up")] {
+        assert_eq!(color_of(legend), color_of(label), "{legend}");
+    }
+    assert_ne!(color_of("up"), color_of("starboard"));
     retype(&mut rig, name_box_id(Kind::Gun, "Mount_1"), "Bow");
     rig.click_text("Rename");
     let v = rig.state();

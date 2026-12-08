@@ -6,8 +6,9 @@
 //! uses to resolve hits, so they are the geometry placement needs.
 
 use super::coords::{facing, to_bevy};
-use super::pick::{axis_drag, pick_point, ray_hit};
-use super::place::move_point;
+pub(crate) use super::pick::distance_to_segment;
+use super::pick::{Grip, axis_drag, heading_from_dir, pick_handle, pick_point, ray_hit, ray_on_level, ring_points};
+use super::place::{move_point, set_heading};
 use super::points::{CrewKind, Hardpoint, Kind, Source, is_damage_layer};
 use super::{ShipView, ViewInput};
 use bevy::asset::RenderAssetUsages;
@@ -22,6 +23,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Orbit>()
         .init_resource::<Dragging>()
         .insert_resource(GlobalAmbientLight { brightness: 350.0, ..default() })
+        .init_gizmo_group::<HandleGizmos>()
         .add_systems(Startup, setup)
         .add_systems(Update, (rebuild_meshes, gun_meshes, camera, interact, highlight, draw).chain());
 }
@@ -68,14 +70,29 @@ impl Default for Orbit {
     }
 }
 
-/// A handle drag in progress. `current` is where the point would land; nothing is edited until the button is released.
+/// A handle drag in progress. `current` is where the point would land (and `rot` how it would face); nothing is edited until the
+/// button is released.
 struct Drag {
     hp: Hardpoint,
-    axis: usize,
+    handle: Grip,
     start_cursor: Vec2,
     start: [f64; 3],
     current: [f64; 3],
+    rot: Option<[f64; 3]>,
 }
+
+/// The selected point's arrows and turning ring: drawn thicker than the other gizmos, over the hull, so they are easy to see and grab.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct HandleGizmos;
+
+/// How long the selected point's arrows are, as a share of the camera's distance (the same for drawing and picking them).
+const HANDLE_SHARE: f32 = 0.16;
+
+/// The radius of a gun mount's turning ring, as a share of the camera's distance.
+const RING_SHARE: f32 = 0.09;
+
+/// The colour of the turning ring.
+const RING_RGB: [f32; 3] = [0.95, 0.85, 0.45];
 
 #[derive(Resource, Default)]
 struct Dragging(Option<Drag>);
@@ -195,6 +212,9 @@ pub fn frame(facts: Option<&Facts>) -> (Vec3, f32) {
 fn setup(mut commands: Commands, mut gizmos: ResMut<GizmoConfigStore>) {
     // Points are inside the hull: draw them over it.
     gizmos.config_mut::<DefaultGizmoConfigGroup>().0.depth_bias = -1.0;
+    let (handles, _) = gizmos.config_mut::<HandleGizmos>();
+    handles.depth_bias = -1.0;
+    handles.line.width = 4.0;
     // Below egui's camera (order 0), so the panels and labels stay on top; inactive until the tab is shown.
     commands.spawn((ShipCamera, Camera3d::default(), Camera { order: -1, is_active: false, ..default() }, Transform::default()));
     commands.spawn((DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(-30.0, 60.0, 40.0).looking_at(Vec3::ZERO, Vec3::Y)));
@@ -263,21 +283,23 @@ fn camera(view: Res<ShipView>, mut orbit: ResMut<Orbit>, mut cam: Single<(&mut C
     camera.is_active = true;
 }
 
-/// Points as drawn: the dragged one at its preview place.
+/// Points as drawn: the dragged one at its preview place and turn.
 fn shown_points(view: &ShipView, drag: &Dragging) -> Vec<Hardpoint> {
     let mut pts = view.points();
     if let Some(d) = &drag.0
         && let Some(h) = pts.iter_mut().find(|h| h.kind == d.hp.kind && h.label == d.hp.label)
     {
         h.pos = d.current;
+        if d.rot.is_some() {
+            h.rot = d.rot;
+        }
     }
     pts
 }
 
-pub(crate) fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let ab = b - a;
-    let t = if ab.length_squared() < 1e-6 { 0.0 } else { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) };
-    p.distance(a + ab * t)
+/// Whether the selected point `h` has a turning ring: a gun mount (the view turns it by its heading).
+fn has_ring(h: &Hardpoint) -> bool {
+    h.kind == Kind::Gun
 }
 
 /// Hover, select, drag a handle, add on click. The panel recorded the pointer in `ShipView::input`.
@@ -286,6 +308,8 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     view.hover_label = None;
     view.hovered_layer = None;
     view.hovered_point = None;
+    view.hovered_handle = false;
+    view.handle_labels.clear();
     let input: ViewInput = view.input;
     let Some(_) = input.rect else {
         drag.0 = None;
@@ -297,37 +321,84 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     let cursor = input.hover;
     let ray = cursor.and_then(|c| camera.viewport_to_world(gt, c).ok());
     let project = |p: Vec3| camera.world_to_viewport(gt, p).unwrap_or(Vec2::splat(f32::MAX / 4.0));
-    let points = shown_points(view, &drag);
-    let handle_len = orbit.dist * 0.12;
+    let handle_len = orbit.dist * HANDLE_SHARE;
+    let ring_r = orbit.dist * RING_SHARE;
+    let axes = AXES.map(|(v, _)| v);
 
     if let Some(d) = drag.0.as_mut() {
         if let Some(c) = cursor {
-            let (axis_world, _) = AXES[d.axis];
-            let dist = axis_drag(axis_world, d.start_cursor, c, project, to_bevy(d.start));
-            let mut g = d.start;
-            g[d.axis] += dist as f64;
-            d.current = g;
+            match d.handle {
+                // along one axis only, never snapped back to the hull: the up arrow lifts the point above it or sinks it below
+                Grip::Axis(a) => {
+                    let dist = axis_drag(axes[a], d.start_cursor, c, project, to_bevy(d.start));
+                    let mut g = d.start;
+                    g[a] += dist as f64;
+                    d.current = g;
+                    view.hover_label = Some((c + Vec2::new(14.0, 14.0), format!("{} {:+.2} (now {:.2})", AXIS_NAMES[a], g[a] - d.start[a], g[a])));
+                }
+                Grip::Turn => {
+                    let anchor = to_bevy(d.start);
+                    if let Some(r) = ray
+                        && let Some(hit) = ray_on_level(r.origin, *r.direction, anchor.y)
+                        && let Some(h) = heading_from_dir(hit - anchor)
+                    {
+                        let mut rot = d.hp.rot.unwrap_or([0.0; 3]);
+                        rot[0] = h;
+                        d.rot = Some(rot);
+                        view.hover_label = Some((c + Vec2::new(14.0, 14.0), format!("heading {:.0} degrees", h.to_degrees())));
+                    }
+                }
+            }
         }
         if input.primary_released || !input.primary_down {
             let d = drag.0.take().expect("checked");
-            if d.current != d.start {
-                match move_point(&view.ship, view.facts.as_ref(), &d.hp, d.current).and_then(|e| view.commit(format!("Move {}", d.hp.label), e)) {
-                    Ok(()) => view.status = format!("Moved {} {}", d.hp.kind.title(), d.hp.label),
-                    Err(e) => view.status = e,
+            let label = d.hp.label.clone();
+            let result = match (d.handle, d.rot) {
+                (Grip::Turn, Some(rot)) if Some(rot) != d.hp.rot => Some(set_heading(&d.hp, rot[0].to_degrees()).and_then(|e| view.commit(format!("Turn {label}"), e))),
+                (Grip::Axis(_), _) if d.current != d.start => {
+                    Some(move_point(&view.ship, view.facts.as_ref(), &d.hp, d.current).and_then(|e| view.commit(format!("Move {label}"), e)))
                 }
+                _ => None,
+            };
+            match result {
+                Some(Ok(())) => view.status = format!("{} {} {label}", if d.handle == Grip::Turn { "Turned" } else { "Moved" }, d.hp.kind.title()),
+                Some(Err(e)) => view.status = e,
+                None => {}
             }
         }
         return;
     }
 
+    let points = shown_points(view, &drag);
+    // the selected point's handles: where their names go, and whether the pointer is on one
+    let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).filter(|h| !view.is_locked(h)).cloned();
+    let mut on_handle = None;
+    if let Some(h) = &selected {
+        let anchor = to_bevy(h.pos);
+        for (i, name) in AXIS_NAMES.iter().enumerate() {
+            view.handle_labels.push((project(anchor + axes[i] * handle_len * 1.08), name.to_string(), axis_color(i)));
+        }
+        if has_ring(h) {
+            view.handle_labels.push((project(anchor + Vec3::new(ring_r, 0.0, ring_r) * std::f32::consts::FRAC_1_SQRT_2), "turn".into(), RING_RGB));
+        }
+        on_handle = cursor.and_then(|c| pick_handle(c, project, anchor, axes, handle_len, has_ring(h).then_some(ring_r)));
+    }
+    view.hovered_handle = on_handle.is_some();
     let positions: Vec<[f64; 3]> = points.iter().map(|h| h.pos).collect();
     if let Some(ray) = ray {
         let (origin, dir) = (ray.origin, *ray.direction);
         view.hovered_point = pick_point(origin, dir, &positions, orbit.dist * 0.015);
         view.hovered_layer = view.facts.as_ref().and_then(|f| ray_hit(origin, dir, &f.layers)).map(|(i, _)| i);
-        if let (Some(i), Some(c)) = (view.hovered_point, cursor) {
-            let h = &points[i];
-            view.hover_label = Some((c + Vec2::new(12.0, 12.0), format!("{} {}", h.kind.title(), h.label)));
+        if let Some(c) = cursor {
+            match (on_handle, view.hovered_point) {
+                (Some(Grip::Axis(a)), _) => {
+                    let what = ["port or starboard", "forward or aft", "up or down (above or below the hull)"][a];
+                    view.hover_label = Some((c + Vec2::new(14.0, 14.0), format!("Drag to move it {what}")));
+                }
+                (Some(Grip::Turn), _) => view.hover_label = Some((c + Vec2::new(14.0, 14.0), "Drag around to turn the mount".into())),
+                (None, Some(i)) => view.hover_label = Some((c + Vec2::new(12.0, 12.0), format!("{} {}", points[i].kind.title(), points[i].label))),
+                (None, None) => {}
+            }
         }
     }
     if !input.primary_pressed {
@@ -343,15 +414,9 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
         return;
     }
     // A handle of the selected point first (its arrows stand out of the sphere), then the points themselves.
-    let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).filter(|h| !view.is_locked(h)).cloned();
-    if let Some(h) = selected {
-        let anchor = to_bevy(h.pos);
-        let best =
-            (0..3).map(|i| (i, distance_to_segment(c, project(anchor), project(anchor + AXES[i].0 * handle_len)))).filter(|(_, d)| *d < 9.0).min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((axis, _)) = best {
-            drag.0 = Some(Drag { start: h.pos, current: h.pos, hp: h, axis, start_cursor: c });
-            return;
-        }
+    if let (Some(h), Some(handle)) = (selected, on_handle) {
+        drag.0 = Some(Drag { start: h.pos, current: h.pos, rot: None, hp: h, handle, start_cursor: c });
+        return;
     }
     view.selected = view.hovered_point.map(|i| (points[i].kind, points[i].label.clone()));
 }
@@ -370,7 +435,7 @@ fn highlight(view: Res<ShipView>, meshes: Query<&HullMesh>, mut materials: ResMu
 }
 
 /// Points, facings, arcs, tow line, selection handles.
-fn draw(mut gizmos: Gizmos, view: Res<ShipView>, drag: Res<Dragging>, orbit: Res<Orbit>) {
+fn draw(mut gizmos: Gizmos, mut handles: Gizmos<HandleGizmos>, view: Res<ShipView>, drag: Res<Dragging>, orbit: Res<Orbit>) {
     if view.input.rect.is_none() {
         return;
     }
@@ -419,10 +484,18 @@ fn draw(mut gizmos: Gizmos, view: Res<ShipView>, drag: Res<Dragging>, orbit: Res
     if let (Some(a), Some(b)) = (tower, towee) {
         gizmos.line(to_bevy(a.pos), to_bevy(b.pos), Color::srgb(0.6, 0.9, 0.3));
     }
+    // the selected point's handles: the arrow being dragged or under the pointer lighter, the others as they are
     if let Some(h) = selected.and_then(|(k, l)| pts.iter().find(|h| h.kind == *k && h.label == *l)).filter(|h| !view.is_locked(h)) {
         let anchor = to_bevy(h.pos);
-        for (axis, color) in AXES {
-            gizmos.arrow(anchor, anchor + axis * len, color);
+        let active = drag.0.as_ref().map(|d| d.handle);
+        let handle_len = orbit.dist * HANDLE_SHARE;
+        for (i, (axis, color)) in AXES.into_iter().enumerate() {
+            let lit = active == Some(Grip::Axis(i)) || (active.is_none() && view.hovered_handle);
+            handles.arrow(anchor, anchor + axis * handle_len, if lit { color.lighter(0.15) } else { color });
+        }
+        if has_ring(h) {
+            let [r, g, b] = RING_RGB;
+            handles.linestrip(ring_points(anchor, orbit.dist * RING_SHARE, 48), Color::srgb(r, g, b));
         }
     }
 }
