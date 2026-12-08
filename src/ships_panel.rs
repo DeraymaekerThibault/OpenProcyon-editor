@@ -146,6 +146,9 @@ const GUNS_REL: &str = "data/weapons/guns.json";
 /// The pointer shape of a gun mount's `gun` field.
 const GUN_FIELD: &str = "/guns/*/gun";
 
+/// The form's maps that have no "Add" row: a gun mount made in the form would lack its gun and arc, which the game refuses.
+pub const ADD_ELSEWHERE: &[(&str, &str)] = &[("/guns", "Add gun mounts in the 3D ship view (\"Add gun\"): a mount is placed there complete, with its gun and firing arc.")];
+
 /// The names in a guns table (its entries; keys that start with `$` are not guns).
 pub fn gun_names(table: &Value) -> Vec<String> {
     table.as_object().map(|m| m.keys().filter(|k| !k.starts_with('$')).cloned().collect()).unwrap_or_default()
@@ -710,7 +713,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, read_only: true };
+                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, add_elsewhere: &[], read_only: true };
                     crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
@@ -780,7 +783,15 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         };
         let inherited = (!below.is_null()).then_some(&below);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-        let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &hidden, choices: &choices, read_only: false };
+        let ctx = crate::form::FormCtx {
+            base: inherited,
+            findings: &notes,
+            focus: pointer.as_deref(),
+            hidden: &hidden,
+            choices: &choices,
+            add_elsewhere: ADD_ELSEWHERE,
+            read_only: false,
+        };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
     if !edits.is_empty()
