@@ -218,6 +218,7 @@ pub const AREAS: &[(&str, &[&str])] = &[
             "OP Board Ship",
             "OP Abandon Ship",
             "OP Teleport",
+            "OP Spawn Ship",
             "OP Follow Group",
             "OP Group Is Cloaked",
             "OP Group Speed",

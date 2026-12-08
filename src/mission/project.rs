@@ -418,17 +418,18 @@ pub fn can_delete_mission(project: &Project, id: &str) -> bool {
 pub fn mission_files(project: &Project, id: &str) -> Result<Vec<String>, String> {
     let (rel, script) = (mission_rel(id)?, script_rel(id)?);
     let dir = std::path::Path::new(&rel).parent().map(|d| project.root.join(d)).unwrap_or_default();
-    let unsaved = (!dir.join(doc::SCRIPT_FILE).is_file() && exists(project, &script)).then(|| scratch_with_script(id)).flatten();
+    let unsaved = (!dir.join(doc::SCRIPT_FILE).is_file() && exists(project, &script)).then(|| scratch_with_script(project, id)).flatten();
     let names = openprocyon::authoring::mission_files(unsaved.as_deref().unwrap_or(&dir));
     let folder = rel.rsplit_once('/').map_or(String::new(), |(f, _)| format!("{f}/"));
     Ok(names.into_iter().map(|n| format!("{folder}{n}")).collect())
 }
 
 /// A scratch folder holding only an empty `script.json`, for [`mission_files`] of a map whose `script.json` is not on disk yet.
-fn scratch_with_script(id: &str) -> Option<std::path::PathBuf> {
+fn scratch_with_script(project: &Project, id: &str) -> Option<std::path::PathBuf> {
     let dir = crate::overlay::scratch("mission-files").join(id);
-    std::fs::create_dir_all(&dir).ok()?;
-    std::fs::write(dir.join(doc::SCRIPT_FILE), "{}").ok()?;
+    let import = project.import.as_deref();
+    crate::project::guard::create_dir_all(&dir, import).ok()?;
+    crate::project::guard::write(&dir.join(doc::SCRIPT_FILE), "{}", import).ok()?;
     Some(dir)
 }
 

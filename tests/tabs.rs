@@ -307,19 +307,19 @@ fn a_new_ship_marks_its_required_fields_puts_them_first_and_says_what_is_missing
     let (mut rig, root) = ships_tab("req_ship", |m| put(m, "ships/Ship_New/ship.json", &json!({"race": "", "points": 5})));
     rig.settle();
     let t = texts_of(&rig);
-    for label in ["Race *", "Core HP *", "Points *", "Physics *", "Mass *"] {
+    for label in ["Race *", "Core hit points *", "Victory point cost *", "Physics *", "Mass *"] {
         assert!(t.contains(&label.to_string()), "{label} in {t:?}");
     }
     assert!(t.contains(&"required: empty".to_string()), "race is set but empty: {t:?}");
     assert!(t.iter().any(|x| x.starts_with("required, not set")), "core HP is missing: {t:?}");
-    assert!(y_of_any(&rig, "Required") < y_of_any(&rig, "Core HP *"), "required fields come first");
-    assert!(!t.contains(&"Geometry".to_string()), "an optional field that is not set waits behind Show all fields");
+    assert!(y_of_any(&rig, "Required") < y_of_any(&rig, "Core hit points *"), "required fields come first");
+    assert!(!t.contains(&"Geometry from ship".to_string()), "an optional field that is not set waits behind Show all fields");
     // issue #10: Show all fields lists them, in their sections, below the required ones
     rig.click_text("Show all fields");
     rig.settle();
-    assert!(y_of_any(&rig, "Physics *") < y_of_any(&rig, "Basics") && y_of_any(&rig, "Basics") < y_of_any(&rig, "Scene"));
-    assert!(y_of_any(&rig, "Advanced") < y_of_any(&rig, "Geometry"));
-    assert!(!t.contains(&"Sight *".to_string()), "an optional field has no mark");
+    assert!(y_of_any(&rig, "Physics *") < y_of_any(&rig, "Basics") && y_of_any(&rig, "Basics") < y_of_any(&rig, "Fleet screen scene"));
+    assert!(y_of_any(&rig, "Advanced") < y_of_any(&rig, "Geometry from ship"));
+    assert!(!t.contains(&"Sight range *".to_string()), "an optional field has no mark");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -328,7 +328,7 @@ fn a_ship_that_extends_another_inherits_its_fields_and_marks_none() {
     let (mut rig, root) = ships_tab("req_extends", |m| put(m, "ships/Ship_New/ship.json", &json!({"extends": "Ship_Retail", "points": 12})));
     rig.settle();
     let t = texts_of(&rig);
-    assert!(t.contains(&"Points".to_string()) && !t.iter().any(|x| x.ends_with(" *")), "{t:?}");
+    assert!(t.contains(&"Victory point cost".to_string()) && !t.iter().any(|x| x.ends_with(" *")), "{t:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -735,7 +735,7 @@ fn a_gun_mount_is_renamed_in_one_step_and_a_taken_name_or_a_model_points_name_is
     use openprocyon_editor::ship_view::{details::name_box_id, points::Kind};
     let mut rig = details_rig();
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Mount type: Medium Mount"), "{t:?}");
+    assert!(t.iter().any(|x| x == "Mount type: Medium Mount (Medium)"), "{t:?}");
     assert!(t.iter().any(|x| x == "Can be swapped for another Medium Mount gun on the Arms screen."), "{t:?}");
     // the legend of the arrows, in the colours of the position boxes
     let color_of = |text: &str| rig.texts().into_iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no {text}")).color;
@@ -779,7 +779,7 @@ fn a_gun_is_picked_and_the_position_heading_and_delete_of_the_details_edit_the_m
     rig.click_text("Gun_H (added)");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["gun"], "Gun_H");
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Mount type: Heavy Mount") && t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
+    assert!(t.iter().any(|x| x == "Mount type: Heavy Mount (Heavy)") && t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
     // the position in ship terms and the heading in degrees
     type_number(&mut rig, "Up", "2.5");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["pos"], json!([0.0, 0.0, 2.5]));
