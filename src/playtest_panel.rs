@@ -118,7 +118,7 @@ enum Action {
 /// What sort of map a map is, for a play-test: what the game does with it and with the ship chosen here. Decided from the map's
 /// files as the rest of the editor reads them ([`map_kind`]); the order is the order the Map picker lists them in.
 ///
-/// What the game does with each (engine v0.3.1, read in its source, not played here):
+/// What the game does with each (PROVISIONAL: engine v0.3.1, read in its source, not played here):
 /// - a battle straight on the map (`--map`, no lobby) on any map that is not a mission: your ship (`--ship`, else the game's
 ///   default ship) at the map's first player's start, the game's default enemy ships at the first player of another team
 ///   (`scenario/spawn.rs` `spawn_skirmish`). The ships the map places for its players are not placed then;
