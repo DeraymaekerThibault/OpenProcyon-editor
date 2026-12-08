@@ -39,6 +39,8 @@ pub struct State {
     /// The last game run ended with an error (its report is in `status`).
     failed: bool,
     version: Option<Result<String, String>>,
+    /// The `--version` query in flight (off the UI thread: a slow game would freeze the window).
+    version_job: Option<std::sync::Mutex<std::sync::mpsc::Receiver<Result<String, String>>>>,
     /// The result of the last "Locate the game" pick; an error is shown under the game line.
     game_pick: Option<Result<(), String>>,
     /// The check of a picked program in flight (it runs the program's `--version`, off the UI thread).
@@ -85,6 +87,7 @@ impl Default for State {
             status: String::new(),
             failed: false,
             version: None,
+            version_job: None,
             game_pick: None,
             pick_job: None,
             plan: None,
@@ -293,7 +296,13 @@ pub const LOCATE_HINT: &str = "use \"Locate the game\" in the Play-test tab to p
 fn game_line(ui: &mut egui::Ui, st: &mut State) {
     poll_locate(ui.ctx(), st);
     let (bin, source) = crate::game_path::current();
-    let version = st.version.get_or_insert_with(launch::game_version).clone();
+    let Some(version) = game_version(ui.ctx(), st) else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Checking the game…");
+        });
+        return;
+    };
     let found = !matches!(&version, Err(e) if e == launch::GAME_NOT_FOUND);
     let mut locate = false;
     ui.horizontal_wrapped(|ui| {
@@ -380,8 +389,10 @@ pub fn poll_locate(ctx: &egui::Context, st: &mut State) {
 }
 
 /// The Start screen's setup line for the game ([`game_check`] on what this state knows).
-pub fn setup_check(st: &mut State) -> crate::project_panel::SetupCheck {
-    let version = game_version(st);
+pub fn setup_check(ctx: &egui::Context, st: &mut State) -> crate::project_panel::SetupCheck {
+    let Some(version) = game_version(ctx, st) else {
+        return crate::project_panel::SetupCheck { ok: false, text: "Checking the game…".into(), detail: String::new(), link: None, action: None };
+    };
     let (bin, source) = crate::game_path::current();
     let pick_error = match &st.game_pick {
         Some(Err(e)) => Some(e.as_str()),
@@ -404,32 +415,32 @@ pub fn game_check(
     use openprocyon::authoring::ENGINE_VERSION;
     let exe = crate::game_path::exe_name();
     let in_use = format!("In use: {} ({}).", bin.display(), source.describe());
+    // PROCYON_GAME_BIN wins over a picked game, which would be saved but never used: no Locate then
+    let env = source == crate::game_path::Source::Env;
+    let fix = |locate: &'static str| if env { "PROCYON_GAME_BIN chooses the game: change or remove it in .env or your environment." } else { locate };
+    let action = (!env).then_some(SetupAction::LocateGame);
     let mut c = match version {
         _ if picking => SetupCheck { ok: false, text: "Checking the program you picked…".into(), detail: String::new(), link: None, action: None },
         Ok(v) if v == ENGINE_VERSION => SetupCheck { ok: true, text: format!("The OpenProcyon game {v} is found: play-testing works."), detail: in_use, link: None, action: None },
         Ok(v) => SetupCheck {
             ok: false,
-            text: format!("Your OpenProcyon game is version {v}; this editor needs {ENGINE_VERSION}. Locate the matching game."),
+            text: format!("Your OpenProcyon game is version {v}; this editor needs {ENGINE_VERSION}. {}", fix("Locate the matching game.")),
             detail: format!("{in_use} With another version, mod files may not mean the same."),
             link: None,
-            action: Some(SetupAction::LocateGame),
+            action,
         },
         Err(e) if e == launch::GAME_NOT_FOUND => SetupCheck {
             ok: false,
-            text: "The OpenProcyon game was not found, so you cannot play-test yet. Show the editor where it is.".into(),
+            text: format!("The OpenProcyon game was not found, so you cannot play-test yet. {}", fix("Show the editor where it is.")),
             detail: format!(
                 "Pick {exe} in the folder you unpacked the game into. A game next to the editor or on your PATH is found without it; PROCYON_GAME_BIN (.env or environment) wins over all."
             ),
             link: None,
-            action: Some(SetupAction::LocateGame),
+            action,
         },
-        Err(e) => SetupCheck {
-            ok: false,
-            text: "The OpenProcyon game could not be checked. Locate it again.".into(),
-            detail: format!("{in_use} {e}"),
-            link: None,
-            action: Some(SetupAction::LocateGame),
-        },
+        Err(e) => {
+            SetupCheck { ok: false, text: format!("The OpenProcyon game could not be checked. {}", fix("Locate it again.")), detail: format!("{in_use} {e}"), link: None, action }
+        }
     };
     if let Some(v) = env_ignored {
         c.detail = format!("{} PROCYON_GAME_BIN is set to {}, which does not exist, so it is ignored.", c.detail, v.display()).trim_start().to_string();
@@ -444,6 +455,7 @@ pub fn game_check(
 pub fn recheck(st: &mut State) {
     crate::game_path::refresh();
     st.version = None;
+    st.version_job = None;
     st.others = None;
     st.game_pick = None;
 }
@@ -471,9 +483,27 @@ fn check_pick(picked: &std::path::Path) -> Result<(), String> {
     launch::version_of(picked).map(|_| ()).map_err(|e| format!("{} did not answer as the OpenProcyon game: {e}", picked.display()))
 }
 
-/// `<game> --version`, run once and kept (the Play-test tab and the Start screen's setup checks).
-pub fn game_version(st: &mut State) -> Result<String, String> {
-    st.version.get_or_insert_with(launch::game_version).clone()
+/// `<game> --version`, asked once on a thread and kept (the Play-test tab and the Start screen's setup checks); `None` until the game
+/// answers, and the frames keep coming meanwhile.
+pub fn game_version(ctx: &egui::Context, st: &mut State) -> Option<Result<String, String>> {
+    if st.version.is_none() {
+        let job = st.version_job.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(launch::game_version());
+            });
+            std::sync::Mutex::new(rx)
+        });
+        match job.get_mut().map_or(Err(std::sync::mpsc::TryRecvError::Disconnected), |r| r.try_recv()) {
+            Ok(v) => st.version = Some(v),
+            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            Err(e) => st.version = Some(Err(format!("the version check stopped: {e}"))),
+        }
+        if st.version.is_some() {
+            st.version_job = None;
+        }
+    }
+    st.version.clone()
 }
 
 /// What the tab says when a game ended without writing a rule report: the mission's reason, and for a run through the lobby that a
