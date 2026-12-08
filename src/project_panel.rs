@@ -62,6 +62,16 @@ fn opened_status(dir: &Path, created: bool) -> String {
     if created { format!("Made a new mod in {}.", dir.display()) } else { format!("Opened the mod in {}.", dir.display()) }
 }
 
+/// Why the folder `dir` cannot be opened as a mod: it has no `mod.json`. Opening any folder as a mod would make every file in it
+/// "the mod's" (and pack them all in an export), and a save would write into it. `None` when it has one, or when `dir` is not a
+/// folder at all (the open says so itself).
+pub fn not_a_mod(dir: &Path) -> Option<String> {
+    (dir.is_dir() && !dir.join("mod.json").is_file()).then(|| {
+        let name = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+        format!("\"{name}\" is not a mod: it has no mod.json, so it was not opened. To start a mod, use \"New mod...\": it makes a new folder for it.")
+    })
+}
+
 /// The open mod, its problems and the messages to show.
 #[derive(Resource, Default)]
 pub struct State {
@@ -76,6 +86,8 @@ pub struct State {
     pub opened: u64,
     /// The mod bar's "New mod" window while it is open (folder, id, author, licence).
     pub new_form: Option<crate::new_mod::NewForm>,
+    /// Where the last new mod was made (the folder it was made in): the next "New mod" window starts there. For this run only.
+    pub new_location: Option<PathBuf>,
     /// The problems drawer is closed. It closes when a check finds nothing and opens when one finds problems where there were none
     /// ([`problems::drawer_closed_after_check`]); the problem counts in the mod bar open and close it by hand.
     pub problems_hidden: bool,
@@ -153,8 +165,13 @@ impl State {
         }
     }
 
-    /// Opens the mod folder `dir` (or makes one of it with `create`).
+    /// Opens the mod folder `dir` (or makes one of it with `create`). Without `create`, a folder with no `mod.json` is refused
+    /// ([`not_a_mod`]): it is not opened, and nothing is written there.
     pub fn open(&mut self, dir: &Path, import: Option<PathBuf>, create: bool) {
+        if let Some(why) = (!create).then(|| not_a_mod(dir)).flatten() {
+            self.status = why;
+            return;
+        }
         let made = if create { Project::create(dir, import) } else { Project::open(dir, import).map(|p| (p, false)) };
         match made {
             Ok((p, created)) => {
@@ -169,14 +186,32 @@ impl State {
     /// [`State::open`] on a worker thread: the window keeps drawing and [`opening_window`] says what is happening. [`State::tick`]
     /// installs the project when it is ready. A second request while one runs is ignored.
     pub fn open_in_background(&mut self, dir: &Path, import: Option<PathBuf>, create: bool) {
+        if let Some(why) = (!create).then(|| not_a_mod(dir)).flatten() {
+            self.status = why;
+            return;
+        }
         let d = dir.to_path_buf();
         self.spawn_open(dir, false, move || if create { Project::create(&d, import) } else { Project::open(&d, import).map(|p| (p, false)) });
     }
 
+    /// Opens the "New mod" window, starting at the place the last new mod was made in.
+    pub fn new_mod_form(&mut self) {
+        self.new_form = Some(crate::new_mod::NewForm::at(self.new_location.clone()));
+    }
+
+    /// The folder `form` makes the mod in, when it may: else the refusal is the status line and `None`.
+    fn new_mod_target(&mut self, form: &crate::new_mod::NewForm, import: Option<&Path>) -> Option<PathBuf> {
+        if let Some(why) = form.refusal(import) {
+            self.status = why;
+            return None;
+        }
+        form.target()
+    }
+
     /// [`State::make_new`] on a worker thread, as [`State::open_in_background`]; the form closes once the mod is made.
     pub fn make_new_in_background(&mut self, form: &crate::new_mod::NewForm, import: Option<PathBuf>) {
-        let Some(dir) = form.dir.clone().filter(|_| form.ready()) else { return };
-        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
+        let Some(dir) = self.new_mod_target(form, import.as_deref()) else { return };
+        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new(), category: form.category.clone() };
         let d = dir.clone();
         self.spawn_open(&dir, true, move || Project::create_with(&d, import, &new));
     }
@@ -219,6 +254,7 @@ impl State {
                 self.opened += 1;
                 if o.from_form {
                     self.new_form = None;
+                    self.new_location = o.dir.parent().map(Path::to_path_buf);
                 }
             }
             Err(e) => self.status = e,
@@ -226,17 +262,18 @@ impl State {
         true
     }
 
-    /// Makes the mod the form describes (id, author and licence as chosen) and opens it, like [`State::open`] with `create`.
-    /// The form stays open when it fails, so another folder can be tried.
+    /// Makes the mod the form describes (in a new folder named after the id inside the chosen place; id, author and licence as
+    /// chosen) and opens it, like [`State::open`] with `create`. The form stays open when it fails, so another place can be tried.
     pub fn make_new(&mut self, form: &crate::new_mod::NewForm, import: Option<PathBuf>) {
-        let Some(dir) = form.dir.as_deref().filter(|_| form.ready()) else { return };
-        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
-        match Project::create_with(dir, import, &new) {
+        let Some(dir) = self.new_mod_target(form, import.as_deref()) else { return };
+        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new(), category: form.category.clone() };
+        match Project::create_with(&dir, import, &new) {
             Ok((p, created)) => {
-                let status = opened_status(dir, created);
+                let status = opened_status(&dir, created);
                 self.install(p, status);
                 self.opened += 1;
                 self.new_form = None;
+                self.new_location = form.location.clone();
             }
             Err(e) => self.status = e,
         }
@@ -477,13 +514,8 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             {
                 st.open_in_background(&dir, import.map(Path::to_path_buf), false);
             }
-            if ui
-                .add_enabled(refusal.is_none(), egui::Button::new("New mod..."))
-                .on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there unless it has them")
-                .on_disabled_hover_text(refusal.unwrap_or_default())
-                .clicked()
-            {
-                st.new_form = Some(crate::new_mod::NewForm::default());
+            if ui.add_enabled(refusal.is_none(), egui::Button::new("New mod...")).on_hover_text(NEW_MOD_HOVER).on_disabled_hover_text(refusal.unwrap_or_default()).clicked() {
+                st.new_mod_form();
             }
             close = ui
                 .add_enabled(st.project.is_some() && unsaved == 0, egui::Button::new("Close mod"))
@@ -584,16 +616,24 @@ pub fn update_option(ui: &mut egui::Ui, st: &mut State) {
     }
 }
 
-/// The "New mod" window (from the mod bar's menu): folder, id, author and licence, then Create mod.
+/// The hover text of every "New mod..." button.
+const NEW_MOD_HOVER: &str = "Choose where you keep your mods, an id and a licence: makes a new folder named after the id there, with mod.json and LICENSE in it";
+
+/// The "New mod" window (from the mod bar's menu): where mods are kept, id, author and licence, then Create mod.
 pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>) {
     let Some(mut form) = st.new_form.clone() else { return };
     let (mut make, mut cancel) = (false, false);
     egui::Window::new("New mod").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+        ui.set_max_width(440.0);
         crate::new_mod::new_form_fields(ui, &mut form, "bar-new-mod-licence");
+        let why = form.refusal(import);
         ui.horizontal(|ui| {
-            make = crate::layout::add_unless(ui, form.missing(), egui::Button::new("Create mod")).clicked();
+            make = crate::layout::add_unless(ui, why.as_deref(), egui::Button::new("Create mod")).clicked();
             cancel = ui.button("Cancel").clicked();
         });
+        if let Some(why) = &why {
+            ui.add(egui::Label::new(egui::RichText::new(why).color(crate::theme::WARNING)).wrap());
+        }
     });
     if cancel {
         st.new_form = None;
@@ -908,7 +948,7 @@ pub fn read_only_bar(ui: &mut egui::Ui, st: &mut State, what: &str) {
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(crate::theme::WARNING, format!("Read-only: {what}. Make or open a mod to change it (the change is saved in the mod)."));
         if ui.button("New mod...").clicked() {
-            st.new_form = Some(crate::new_mod::NewForm::default());
+            st.new_mod_form();
         }
         if ui.button("Open mod...").clicked() {
             st.open_asked = true;
@@ -1026,8 +1066,8 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
     update_option(ui, st);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.button("New mod...").on_hover_text("Pick a folder, an id and a licence; writes mod.json and LICENSE there").clicked() {
-            st.new_form = Some(crate::new_mod::NewForm::default());
+        if ui.button("New mod...").on_hover_text(NEW_MOD_HOVER).clicked() {
+            st.new_mod_form();
         }
         if ui.button("Open mod...").clicked()
             && let Some(dir) = rfd::FileDialog::new().pick_folder()
@@ -1109,9 +1149,12 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
     }
 }
 
-/// The engine's schema of `mod.json` (`authoring::schemas`).
+/// The engine's schema of `mod.json` (`authoring::schemas`), with the editor's PROVISIONAL suggested categories
+/// ([`crate::form::examples::MOD`]) where the engine gives none.
 pub fn mod_schema() -> serde_json::Value {
-    schema_named("mod.schema.json")
+    let mut s = schema_named("mod.schema.json");
+    crate::form::examples::annotate(&mut s, crate::form::examples::MOD);
+    s
 }
 
 /// One of the engine's schemas by file name (`ship.schema.json`, `guns.schema.json`, ...); `Null` when the engine has no such schema.
@@ -1171,34 +1214,97 @@ mod tests {
         assert!(!dir.join("other").exists());
         st.project.as_mut().unwrap().undo();
         // the New mod form closes only when the mod was made
-        let form = crate::new_mod::NewForm { dir: Some(dir.join("n")), id: "n".into(), ..Default::default() };
+        let form = crate::new_mod::NewForm { location: Some(dir.clone()), id: "n".into(), ..Default::default() };
         st.new_form = Some(form.clone());
         st.make_new_in_background(&form, None);
         wait_open(&mut st);
         assert!(st.new_form.is_none() && dir.join("n/mod.json").is_file());
+        // the next New mod window starts in the same place
+        st.new_mod_form();
+        assert_eq!(st.new_form.as_ref().and_then(|f| f.location.clone()), Some(std::path::absolute(&dir).unwrap()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_new_mod_form_makes_the_mod_with_the_chosen_licence() {
+    fn the_new_mod_form_makes_the_mod_in_a_new_folder_inside_the_place_chosen() {
         use crate::new_mod::NewForm;
         use crate::project::licence::Licence;
-        let dir = std::env::temp_dir().join(format!("procyon-editor-sidenew-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let place = std::env::temp_dir().join(format!("procyon-editor-sidenew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join("letter.txt"), "personal").unwrap();
+        let listing = |d: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
         let mut st = State::default();
-        let mut form = NewForm { dir: Some(dir.join("m")), id: "  ".into(), licence: Licence::Cc0, author: "Ada".into() };
+        let mut form = NewForm { location: Some(place.clone()), id: "  ".into(), licence: Licence::Cc0, author: "Ada".into(), category: "Ships".into(), ..Default::default() };
         st.new_form = Some(form.clone());
         st.make_new(&form, None);
-        assert!(st.project.is_none() && !dir.exists(), "an empty id is not ready");
+        assert!(st.project.is_none() && st.new_form.is_some(), "an id with spaces is refused");
+        assert_eq!(listing(&place), ["letter.txt"], "nothing is written");
+        // a folder of that name that holds files is refused, and nothing is written in it
+        std::fs::create_dir(place.join("gates")).unwrap();
+        std::fs::write(place.join("gates/old.txt"), "x").unwrap();
         form.id = "gates".into();
-        st.new_form = Some(form.clone());
         st.make_new(&form, None);
-        assert!(st.project.is_some() && st.new_form.is_none() && st.opened == 1);
-        let licence = std::fs::read_to_string(dir.join("m/LICENSE")).unwrap();
-        assert!(licence.contains("CC0-1.0"), "{licence}");
-        assert!(licence.contains("Ada"), "{licence}");
-        assert!(std::fs::read_to_string(dir.join("m/mod.json")).unwrap().contains("\"gates\""));
+        assert!(st.project.is_none() && st.status.contains("holds files"), "{}", st.status);
+        assert_eq!(listing(&place.join("gates")), ["old.txt"]);
+        // a new id: the mod is made in place/<id>, and nothing lands in the place itself
+        form.id = "gates2".into();
+        st.make_new(&form, None);
+        assert!(st.project.is_some() && st.new_form.is_none() && st.opened == 1, "{}", st.status);
+        assert_eq!(st.project.as_ref().unwrap().dir, std::path::absolute(place.join("gates2")).unwrap());
+        assert_eq!(listing(&place), ["gates", "gates2", "letter.txt"], "the mod is its own folder; nothing else is written in the place");
+        assert_eq!(listing(&place.join("gates2")), ["LICENSE", "mod.json"]);
+        let licence = std::fs::read_to_string(place.join("gates2/LICENSE")).unwrap();
+        assert!(licence.contains("CC0-1.0") && licence.contains("Ada"), "{licence}");
+        let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(place.join("gates2/mod.json")).unwrap()).unwrap();
+        assert_eq!((meta["id"].as_str(), meta["category"].as_str()), (Some("gates2"), Some("Ships")), "the id and the category chosen");
+        assert_eq!(st.new_location, Some(place.clone()), "the next new mod starts in the same place");
         drop(st);
+        let _ = std::fs::remove_dir_all(&place);
+    }
+
+    #[test]
+    fn a_category_outside_the_list_survives_opening_drawing_and_saving() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-category-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = r#"{"id": "m", "name": "M", "category": "Fan art", "format": 1}"#;
+        std::fs::write(dir.join("mod.json"), text).unwrap();
+        let mut st = State::default();
+        st.open(&dir, None, false);
+        assert!(st.project.is_some(), "{}", st.status);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1000.0, 900.0)).build_ui_state(|ui, st: &mut State| tab(ui, st), st);
+        for _ in 0..3 {
+            h.run();
+        }
+        assert_eq!(h.state().unsaved(), 0, "drawing the custom category changes nothing");
+        h.state_mut().save();
+        assert_eq!(h.state().status, "Nothing to save.");
+        assert_eq!(std::fs::read_to_string(dir.join("mod.json")).unwrap(), text);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_mod_on_a_folder_without_mod_json_refuses_and_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-notamod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("photos")).unwrap();
+        std::fs::write(dir.join("letter.txt"), "personal").unwrap();
+        let before = crate::project::layers::listing(&dir);
+        let mut st = State::default();
+        st.open_in_background(&dir, None, false);
+        assert!(st.opening.is_none() && st.project.is_none(), "not opened");
+        assert!(st.status.contains("is not a mod") && st.status.contains("New mod..."), "{}", st.status);
+        st.status.clear();
+        st.open(&dir, None, false);
+        assert!(st.project.is_none() && st.status.contains("no mod.json"), "{}", st.status);
+        assert_eq!(crate::project::layers::listing(&dir), before, "nothing is written");
+        assert!(!dir.join("mod.json").exists() && !dir.join("LICENSE").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

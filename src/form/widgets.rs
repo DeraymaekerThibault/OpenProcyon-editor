@@ -54,6 +54,8 @@ impl Choice<'_> {
 }
 
 const ERROR: Color32 = crate::theme::DANGER;
+/// The last entry of a text field's list of suggested values: any other text, typed in a box.
+pub const CUSTOM: &str = "Custom...";
 const WARNING: Color32 = crate::theme::WARNING;
 
 /// Where a row sits, which decides its extra buttons.
@@ -614,6 +616,7 @@ impl<'a> St<'a> {
                     }
                 });
             }
+            Kind::String if !node.examples.is_empty() => self.suggested(ui, node, ptr, v),
             Kind::String => {
                 let mut s = v.as_str().unwrap_or_default().to_string();
                 let edit = if node.multiline.unwrap_or_else(|| is_long_text(ptr)) {
@@ -660,6 +663,45 @@ impl<'a> St<'a> {
                 }
             }
             _ => self.raw(ui, ptr, v),
+        }
+    }
+
+    /// A text field with suggested values (`examples`): a drop-down of them, then [`CUSTOM`], which shows a text box for any other
+    /// text. A value that is not in the list shows as custom and is kept as it is. Picking a value is one step (not typing); the
+    /// custom box types like any text box.
+    fn suggested(&mut self, ui: &mut egui::Ui, node: &Node, ptr: &str, v: &Value) {
+        let current = v.as_str().unwrap_or_default();
+        let key = self.id.with(("custom", ptr));
+        let listed = node.examples.iter().any(|e| e == current);
+        let mut custom = (!listed && !current.is_empty()) || ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+        let text = if custom {
+            CUSTOM.to_string()
+        } else if current.is_empty() {
+            "(none)".to_string()
+        } else {
+            current.to_string()
+        };
+        egui::ComboBox::from_id_salt(self.id.with(("suggested", ptr))).selected_text(text).show_ui(ui, |ui| {
+            for e in &node.examples {
+                if ui.selectable_label(!custom && e == current, e).clicked() {
+                    custom = false;
+                    ui.data_mut(|d| d.remove_temp::<bool>(key));
+                    if e != current {
+                        self.out.push(Edit::set(ptr, json!(e)));
+                    }
+                }
+            }
+            if ui.selectable_label(custom, CUSTOM).on_hover_text("Type your own value").clicked() {
+                custom = true;
+                ui.data_mut(|d| d.insert_temp(key, true));
+            }
+        });
+        if custom {
+            let mut s = current.to_string();
+            if ui.add(egui::TextEdit::singleline(&mut s).desired_width(140.0).hint_text("your own")).changed() {
+                self.typed += 1;
+                self.out.push(Edit::set(ptr, json!(s)));
+            }
         }
     }
 
@@ -1027,6 +1069,87 @@ mod tests {
         };
         assert!(!run(false).is_empty(), "an editable form's Set writes the key");
         assert!(run(true).is_empty(), "a read-only form writes nothing");
+    }
+
+    /// The edits of each frame that had any, with whether they were typing.
+    type EditLog = Vec<(Vec<Edit>, bool)>;
+
+    /// A harness drawing `mod.json` with the Mod tab's schema: the state is the document (each frame's edits applied to it) and the
+    /// edits of each frame that had any, with whether they were typing.
+    fn mod_form(doc: Value, read_only: bool) -> egui_kittest::Harness<'static, (Value, EditLog)> {
+        let schema = crate::project_panel::mod_schema();
+        egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 900.0)).build_ui_state(
+            move |ui, (doc, log): &mut (Value, EditLog)| {
+                let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only };
+                let (edits, typing) = show_typed(ui, &schema, doc, &ctx, egui::Id::new("mod"));
+                for e in &edits {
+                    apply(doc, e).unwrap();
+                }
+                if !edits.is_empty() {
+                    log.push((edits, typing));
+                }
+            },
+            (doc, Vec::new()),
+        )
+    }
+
+    #[test]
+    fn a_text_field_with_examples_is_a_drop_down_with_custom() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = mod_form(json!({"id": "m", "category": "Other"}), false);
+        h.run();
+        let all = ["Ships", "Weapons", "Maps", "Missions", "Campaign", "Gameplay", "Visuals", "Sound", "Other", CUSTOM];
+        let before: Vec<usize> = all.iter().map(|c| h.query_all_by_label(c).count()).collect();
+        h.get_by_value("Other").click(); // the drop-down: its value is the text it shows
+        h.run();
+        for (c, n) in all.iter().zip(before) {
+            assert_eq!(h.query_all_by_label(c).count(), n + 1, "{c} is offered"); // "Missions" is also the label of mod.json's missions
+        }
+        // choosing a value: one edit, a step of its own (not typing)
+        h.get_all_by_label("Visuals").last().unwrap().click();
+        h.run();
+        h.run();
+        assert_eq!(h.state().0["category"], "Visuals");
+        assert_eq!(h.state().1.len(), 1);
+        assert_eq!(h.state().1[0], (vec![Edit::set("/category", json!("Visuals"))], false));
+        // "Custom..." writes nothing and shows a box; what is typed there is typing (it joins the step before, as any text box)
+        h.get_by_value("Visuals").click();
+        h.run();
+        h.get_by_label(CUSTOM).click();
+        h.run();
+        h.run();
+        assert_eq!(h.state().1.len(), 1, "choosing Custom... changes nothing yet");
+        let boxed = h.get_all_by_value("Visuals").next().unwrap(); // the box: the drop-down now says Custom...
+        boxed.focus();
+        boxed.type_text("!");
+        h.run();
+        h.run();
+        assert_eq!(h.state().0["category"], "Visuals!");
+        assert!(h.state().1[1..].iter().all(|(_, typing)| *typing), "{:?}", h.state().1);
+        assert!(h.query_by_value(CUSTOM).is_some(), "a value outside the list shows as custom");
+    }
+
+    #[test]
+    fn a_value_outside_the_examples_is_shown_as_custom_and_kept() {
+        use egui_kittest::kittest::Queryable;
+        let doc = json!({"id": "m", "category": "Fan art"});
+        for read_only in [false, true] {
+            let mut h = mod_form(doc.clone(), read_only);
+            h.run();
+            h.run();
+            assert!(h.query_by_value(CUSTOM).is_some() && h.query_all_by_value("Fan art").next().is_some(), "the drop-down says custom, the box holds the text");
+            assert!(h.state().1.is_empty() && h.state().0 == doc, "drawing it changes nothing");
+        }
+        // read-only: choosing from the list writes nothing
+        let mut h = mod_form(json!({"id": "m", "category": "Other"}), true);
+        h.run();
+        h.get_by_value("Other").click();
+        h.run();
+        if let Some(n) = h.query_by_label("Ships") {
+            n.click();
+        }
+        h.run();
+        assert!(h.state().1.is_empty());
     }
 
     #[test]

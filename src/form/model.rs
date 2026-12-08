@@ -66,6 +66,9 @@ pub struct Node {
     /// Where the engine takes the value when the file leaves the key out (`x-default-from`: `model`, `race_and_size`, ...), when it
     /// derives one.
     pub default_from: Option<String>,
+    /// Suggested values of a text field (JSON Schema `examples`, strings only): the form offers them in a drop-down with a last
+    /// entry "Custom..." for any other text. Not an enum: any text stays valid. Empty when the schema gives none.
+    pub examples: Vec<String>,
 }
 
 impl Node {
@@ -111,7 +114,7 @@ impl Node {
 }
 
 fn any(description: String) -> Node {
-    Node { kind: Kind::Any, optional: false, description, default: None, title: String::new(), multiline: None, group: None, default_from: None }
+    Node { kind: Kind::Any, optional: false, description, default: None, title: String::new(), multiline: None, group: None, default_from: None, examples: Vec::new() }
 }
 
 /// [`resolve_kind`], then the node's own annotations, which win over those of a `$ref`'s target.
@@ -128,6 +131,9 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
     }
     if let Some(f) = schema["x-default-from"].as_str() {
         node.default_from = Some(f.to_string());
+    }
+    if let Some(ex) = schema["examples"].as_array() {
+        node.examples = ex.iter().filter_map(Value::as_str).map(str::to_string).collect();
     }
     node
 }
@@ -160,6 +166,7 @@ fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
         multiline: None,
         group: None,
         default_from: None,
+        examples: Vec::new(),
     };
 
     // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; anything else is raw JSON.

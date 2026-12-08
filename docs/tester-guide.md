@@ -25,10 +25,14 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 ## 1. Make a new mod
 
-1. Click "Mod: No mod open" at the top left, then "New mod...". Pick an empty folder outside your import and outside this repository, set the
-   Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
-2. The status line says "Made a new mod in <folder>." (the folder now has `mod.json` and `LICENSE`). The Mod tab shows the mod's
-   details (`mod.json`) as a form, and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
+1. Click "Mod: No mod open" at the top left, then "New mod...". Next to "Keep it in", "Choose..." a folder outside your import and outside this
+   repository (where you keep mods: the mod gets a new folder named after the Id inside it; "The mod will be made in ..." shows
+   it), set the Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
+2. The status line says "Made a new mod in <folder>/<id>." (that new folder has `mod.json` and `LICENSE`; nothing else is written
+   in the folder you chose). An Id whose folder already holds files is refused with the reason under "Create mod"; "Open mod..."
+   on a folder without `mod.json` says it "is not a mod" and writes nothing. The Mod tab shows the mod's
+   details (`mod.json`) as a form ("Category" is a drop-down of suggested categories with "Custom..." for your own text, the same
+   list as in the "New mod" window; a category of your own shows as "Custom..." with its text and is kept), and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
    The problems drawer at the bottom opens by itself when a check finds problems and is closed while there are none; click the
    counts to open or close it.
 3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
@@ -123,8 +127,11 @@ if you hit it, add the point again in the view instead.
 
 ## 7. Export
 
-1. On the Mod tab, under "Export", click "Export zip..." It says how many files go into `<id>/` in the zip, and lists warnings. A mod made only of your
-   own files should give no warning. The export only warns when `LICENSE` is missing; it does not check whether it is the notice or
+1. On the Mod tab, under "Export", click "Export zip..." It shows the folder, how many files (and how large) go into `<id>/`
+   in the zip, the top of the folder (folders with file counts, then files, "and N more" after twelve), how many hidden or backup
+   items are left out (dot names, `~`, `.tmp`), and lists warnings. A mod made only of your own files should give no warning. Put
+   a stray folder or file at the top of the mod (`Photos/`, `notes.pdf`): it is warned about ("... a mod does not normally hold"),
+   and the export is still possible. Otherwise the export only warns when `LICENSE` is missing; it does not check whether it is the notice or
    the full text (maintainer decision, may return), so replace the notice yourself.
 2. The export does not check what the files are (maintainer decision): you are responsible for what you share, so do not put
    game files in your mod.

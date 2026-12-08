@@ -73,6 +73,7 @@ a newer release exists, and the bottom line of the window links to it. Untick it
 
 **A mod is a folder.** "New mod..." makes one, "Open mod..." opens one. The name of the open mod is at the top left
 ("Mod: ..."); click it for "Open mod...", "New mod..." and "Close mod". Everything you change is saved in that folder.
+A folder is a mod when it has a `mod.json`: "Open mod..." refuses any other folder ("... is not a mod") and writes nothing there.
 
 **Original, changed, added.** Lists of ships, guns, bullets, maps and missions tag each entry:
 
@@ -121,9 +122,14 @@ where the two differ, the hover text includes "Key: ...". Hovering a problem sho
 This makes a mod that changes one number on an original ship, then plays it.
 
 1. On the Start screen, click "New mod...". A "New mod" window opens.
-2. Next to "Folder", click "Pick..." and choose an empty folder (not inside your game or the OpenProcyon folder). The "Id" box
-   fills in with the folder's name; change it if you like (letters, digits, `_` and `-`).
-3. Type your name in "Author" and choose a "Licence" (CC-BY-4.0 is the default).
+2. Next to "Keep it in", click "Choose..." and choose the folder where you keep your mods (Documents, say; not inside your game).
+   This is not the mod itself: the mod gets a new folder of its own inside it. Type an "Id" (letters, digits, `-`, `_` and `.`,
+   no spaces): it names that new folder, and the window shows it ("The mod will be made in ..."). "Create mod" stays greyed out,
+   with the reason under it, while the id is missing or not allowed, a folder of that name already holds files, or the place is
+   inside your game's import or cannot be written to. The next "New mod..." starts in the same place (until you quit).
+3. Type your name in "Author", pick a "Category" (where the game's Mods screen lists the mod: Ships, Weapons, Maps, Missions,
+   Campaign, Gameplay, Visuals, Sound or Other; "Custom..." takes your own word) and choose a "Licence" (CC-BY-4.0 is the
+   default). The Mod tab's "Category" field offers the same list later.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
@@ -416,7 +422,9 @@ There is no multiplayer play-test: the editor starts one game on your computer.
 ### Export and the licence
 
 1. On the "Mod" tab, under "Export", click "Export zip...". Unsaved changes are saved first.
-2. Read what it says: how many files go into the zip, and any warning.
+2. Read what it says: the folder the zip is made from, how many files go into it and their size, what is at the top of the
+   folder (each folder with its number of files, then the files; "and N more" after twelve), and any warning. Hidden files and
+   folders (names starting with a dot, such as `.git`) and backups (ending in `~` or `.tmp`) are left out; a line says how many.
 3. Click "Choose where to save..." and pick where the zip goes. With a warning, tick "I have read the warnings and want to export
    anyway" first.
 
@@ -457,6 +465,7 @@ The line at the bottom of the window shows the last message, cut short when long
 | "...: identical to the game's own model of ...; use your own model, or extend ... instead" | That model is the game's. Use your own, or base a new ship on that one ("Based on"). |
 | "...: refused, it is inside the game import ..." | Your mod folder is inside your game's import. Make the mod in another folder. |
 | "no LICENSE file: say under which licence others may use the mod" (export) | Add a licence file to the mod folder. |
+| "folders a mod does not normally hold: ..." or "files a mod does not normally hold at its top: ..." (export) | The folder holds things that are not laid out like your game's files (photos, documents...). Check it is the right folder; move what is not the mod out of it. The export is still possible. |
 
 Some things the editor cannot do yet:
 

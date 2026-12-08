@@ -586,6 +586,34 @@ pub fn run_pending(st: &mut State, mod_dir: Option<&Path>) {
     }
 }
 
+/// How many top entries of the mod folder the export lists before "and N more".
+const EXPORT_TOP_SHOWN: usize = 12;
+
+/// What the zip will hold, before a place to save it is chosen: the folder, the file count and size, and the top of the folder
+/// (folders with their file counts, then files), so a wrong folder shows before a zip exists.
+fn export_preview(ui: &mut egui::Ui, plan: &ExportPlan) {
+    let n = plan.files.len();
+    ui.label(format!("{n} file{} ({}) go into {}/ in the zip, from the folder:", if n == 1 { "" } else { "s" }, export::size_text(plan.bytes), plan.id));
+    ui.add(egui::Label::new(egui::RichText::new(plan.mod_dir.display().to_string()).weak()).wrap());
+    let top = plan.top();
+    ui.indent("export-top", |ui| {
+        for e in top.iter().take(EXPORT_TOP_SHOWN) {
+            match e.files {
+                Some(k) => ui.label(format!("{}/  ({k} file{})", e.name, if k == 1 { "" } else { "s" })),
+                None => ui.label(&e.name),
+            };
+        }
+        if top.len() > EXPORT_TOP_SHOWN {
+            ui.weak(format!("and {} more", top.len() - EXPORT_TOP_SHOWN));
+        }
+    });
+    if !plan.left_out.is_empty() {
+        let k = plan.left_out.len();
+        ui.weak(format!("Left out: {k} hidden or backup item{} (names starting with a dot, or ending in ~ or .tmp).", if k == 1 { "" } else { "s" }))
+            .on_hover_text(export::some_of(&plan.left_out, 20));
+    }
+}
+
 /// The Mod tab's Export section: plan the zip (saving first), read its warnings, choose where it goes. Saving is the caller's, as
 /// for [`show`].
 pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: usize) {
@@ -613,7 +641,7 @@ pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: us
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         Some(Ok(plan)) => {
-            ui.label(format!("{} files go into {}/ in the zip.", plan.files.len(), plan.id));
+            export_preview(ui, plan);
             for w in &plan.warnings {
                 ui.colored_label(ui.visuals().warn_fg_color, w);
             }
