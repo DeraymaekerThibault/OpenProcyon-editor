@@ -34,7 +34,7 @@ const RED: egui::Color32 = crate::theme::DANGER;
 const FOLD_FROM: usize = 3;
 
 /// Id of a widget of this section (what a test or a scroll-to reads with `Context::read_response`). Keys in use: `"filter"`,
-/// `"only-problems"`, `"save"`, `"new-id"`, `"new-mission"`, `("mission", id)`, `"add-rule"`, `("rule", i)`, `("once", i)`,
+/// `"only-problems"`, `"save"`, `"new-id"`, `"new-human"`, `("new-ending", template id)`, `("new-param", name)`, `"new-mission"`, `("mission", id)`, `"add-rule"`, `("rule", i)`, `("once", i)`,
 /// `("active", i)`, `("up", i)`, `("down", i)`, `("dup", i)`, `("del", i)`, `"rename"`, `("add-menu", is_condition)`,
 /// `("item", is_condition, i)` (the form: fields are [`sf::field_id`] of it), `("item-up" | "item-down" | "item-del", is_condition, i)`.
 pub fn wid(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
@@ -112,10 +112,18 @@ pub struct State {
     pub only_problems: bool,
     /// The id typed in "New mission".
     pub new_id: String,
+    /// What "New mission" asks besides the id: the human's player and the ending.
+    pub new_ask: mproject::NewMission,
+    /// The mission "Delete mission..." asks about, with the window's content.
+    pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The mission list's filter.
     pub list_filter: String,
-    /// The last thing that was refused or done, shown under the picker.
+    /// The last thing that was refused, shown under the picker in red.
     pub status: String,
+    /// The last thing that was done (a mission deleted), shown under the picker.
+    pub info: String,
+    /// A mission was just deleted: the Missions tab runs the mod's check again ([`take_deleted`]).
+    deleted: bool,
     /// The text of the rename box of the selected rule, while it is being typed.
     rename: Option<(usize, String)>,
     /// The open add menu: which list (true: conditions) and its search.
@@ -176,6 +184,7 @@ fn action(ui: &mut egui::Ui, id: egui::Id, text: &str, refusal: &Option<String>)
 enum Act {
     Open(String),
     NewMission(String),
+    DeleteMission(String),
     Select(usize),
     AddRule,
     ToggleTemplates,
@@ -246,39 +255,123 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
             (m.id.clone(), tag, unsaved)
         })
         .collect();
-    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable: false }).collect();
-    if let Some(crate::entity_list::Act::Select(id)) =
-        crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), Default::default())
-    {
-        acts.push(Act::Open(id));
+    let list: Vec<crate::entity_list::Row> =
+        rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable: mproject::can_delete_mission(project, id) }).collect();
+    let menu = crate::entity_list::Menu { duplicate: None, delete: Some("Delete mission...") };
+    match crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), menu) {
+        Some(crate::entity_list::Act::Select(id)) => acts.push(Act::Open(id)),
+        Some(crate::entity_list::Act::Delete(id)) => acts.push(Act::DeleteMission(id)),
+        _ => {}
     }
     if let Some(name) = st.mission.as_ref().and_then(|id| missions.iter().find(|m| &m.id == id)).and_then(|m| m.name.as_deref()) {
         ui.weak(format!("Open: {name}"));
     }
-    ui.horizontal(|ui| {
-        ui.label("New mission");
-        let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id(wid("new-id")).hint_text("id, for example my_mission").desired_width(160.0));
-        if crate::layout::id_button(ui, wid("new-mission"), "Create", false, None).clicked() || crate::layout::entered(ui, &r) {
-            acts.push(Act::NewMission(st.new_id.trim().to_string()));
-        }
-    });
+    if new_mission_form(ui, st) {
+        acts.push(Act::NewMission(st.new_id.trim().to_string()));
+    }
     if !st.status.is_empty() {
         ui.colored_label(RED, st.status.clone());
+    }
+    if !st.info.is_empty() {
+        ui.label(st.info.clone());
+    }
+    if !acts.is_empty() {
+        st.info.clear();
     }
     for a in acts {
         match a {
             Act::Open(id) => open(st, project, &id),
             Act::NewMission(id) => {
-                if id.is_empty() {
-                    st.status = "type an id for the new mission".into();
-                } else if report(st, mproject::new_mission(project, &id, None)).is_some() {
+                let ask = st.new_ask.clone();
+                if report(st, mproject::new_mission_asked(project, &id, None, &ask)).is_some() {
                     st.new_id.clear();
+                    st.new_ask = Default::default();
                     open(st, project, &id);
                 }
+            }
+            Act::DeleteMission(id) => {
+                // the campaign order is read from the open mod.json
+                if project.dir.join("mod.json").is_file() {
+                    let _ = project.open_doc("mod.json");
+                }
+                st.confirm = Some((id.clone(), mproject::mission_delete_confirm(project, &id)));
             }
             _ => {}
         }
     }
+    delete_window(ui.ctx(), st, project);
+}
+
+/// Asks [`State::confirm`]'s question; on Delete deletes the mission's files (its map stays) and says what was removed.
+fn delete_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
+    let Some((id, confirm)) = &st.confirm else { return };
+    let Some(answer) = crate::delete::window(ctx, confirm) else { return };
+    let id = id.clone();
+    st.confirm = None;
+    if answer != crate::delete::Answer::Delete {
+        return;
+    }
+    if let Some(files) = report(st, mproject::delete_mission(project, &id)) {
+        if st.mission.as_deref() == Some(id.as_str()) {
+            st.mission = None;
+            st.cache = None;
+        }
+        st.status.clear();
+        st.deleted = true;
+        st.info = match files.len() {
+            0 => format!("Deleted the new mission {id} (it was never saved); its map stays."),
+            n => format!("Deleted mission {id}: removed {n} file{} from maps/{id}; its map stays.", if n == 1 { "" } else { "s" }),
+        };
+    }
+}
+
+/// The "New mission" box: the id, the human's player, the ending (one of [`mproject::endings`], the engine's templates) and the
+/// ending's parameters. Create is greyed out with the reason until they are given. Returns whether Create was asked for.
+fn new_mission_form(ui: &mut egui::Ui, st: &mut State) -> bool {
+    let mut go = false;
+    let refusal = st.new_ask.refusal(&st.new_id);
+    ui.horizontal(|ui| {
+        ui.label("New mission");
+        let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id(wid("new-id")).hint_text("id, for example my_mission").desired_width(160.0));
+        let button = |ui: &mut egui::Ui| crate::layout::id_button(ui, wid("new-mission"), "Create", false, None);
+        let create = crate::layout::add_if(ui, refusal.is_none(), refusal.as_deref().unwrap_or_default(), button);
+        go = create.clicked() || (refusal.is_none() && crate::layout::entered(ui, &r));
+    });
+    if st.new_id.trim().is_empty() {
+        return go;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Your player");
+        ui.add(egui::TextEdit::singleline(&mut st.new_ask.human).id(wid("new-human")).hint_text("the human's side, for example Navy").desired_width(160.0));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Ending");
+        for t in mproject::endings() {
+            let on = st.new_ask.ending.as_ref() == Some(&t.id);
+            if crate::layout::id_button(ui, wid(("new-ending", t.id.as_str())), &t.title, on, None).on_hover_text(&t.description).clicked() && !on {
+                st.new_ask.ending = Some(t.id.clone());
+                st.new_ask.params.clear();
+            }
+        }
+    });
+    if let Some(t) = st.new_ask.template() {
+        for p in &t.parameters {
+            ui.horizontal(|ui| {
+                ui.label(if p.default.is_some() { p.label.clone() } else { format!("{} *", p.label) });
+                let v = st.new_ask.params.entry(p.name.clone()).or_default();
+                let hint = match (p.kind.as_str(), &p.default) {
+                    ("group", _) => "a player's name (a new one is added to the players)".to_string(),
+                    (_, Some(d)) => d.clone(),
+                    _ => String::new(),
+                };
+                ui.add(egui::TextEdit::singleline(v).id(wid(("new-param", p.name.as_str()))).hint_text(hint).desired_width(200.0));
+            });
+        }
+    }
+    if let Some(why) = &refusal {
+        ui.weak(why);
+    }
+    go
 }
 
 impl State {
@@ -302,6 +395,11 @@ pub fn open_from_elsewhere(ctx: &egui::Context, project: &mut Project, id: &str)
     }
     ctx.data_mut(|d| d.insert_temp(tab_request_id(), true));
     Ok(())
+}
+
+/// `true` once after a mission was deleted: the mod's problems list is checked again (it still lists the deleted files).
+pub fn take_deleted(ctx: &egui::Context) -> bool {
+    state(ctx).lock().is_ok_and(|mut st| std::mem::take(&mut st.deleted))
 }
 
 fn tab_request_id() -> egui::Id {
@@ -621,7 +719,7 @@ fn apply(st: &mut State, project: &mut Project, id: &str, rel: &str, acts: Vec<A
     let mut changed = false;
     for a in acts {
         let r: Result<(), String> = match a {
-            Act::Open(_) | Act::NewMission(_) => Ok(()),
+            Act::Open(_) | Act::NewMission(_) | Act::DeleteMission(_) => Ok(()),
             Act::Select(i) => {
                 st.rule = i;
                 st.menu = None;

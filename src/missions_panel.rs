@@ -17,6 +17,9 @@ pub fn tab(ui: &mut egui::Ui, ps: &mut project_panel::State) {
         return;
     };
     sections(ui, project);
+    if rules_view::take_deleted(ui.ctx()) {
+        ps.check();
+    }
 }
 
 /// The pages of an open mission. Only the page shown is drawn: the sections used to be stacked open one under the other, which was
