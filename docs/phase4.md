@@ -75,7 +75,7 @@ type's in `data/scenery.json` (the scene's root node offset; until OpenProcyon#7
 Before freeze: all of it, except the kind of each key (read `pos`, `rot`, `type`, `id` through one accessor module `map_doc`).
 Built (T5): the "Maps" tab, `src/maps_panel.rs` (drawing and buttons) over `src/map/view2d.rs` (what the plan shows and what a drag,
 turn, placement, duplicate or delete writes; unit-tested) and `map::project::change_entries` (a group move or turn is one undo step).
-It shows the merged view of a project map document, never a copy: map picker (mod, retail, "retail, changed by the mod"; a new map
+It shows the merged view of a project map document, never a copy: map picker (the mod's own, original, "original, changed by the mod"; a new map
 not saved yet is listed too), new map, snap switches, Fit (Save, Undo and Redo are the mod bar's since UI wave 2; since wave 3 the
 map's settings, skirmish section and players are in a column at the right of the canvas, which keeps its width and scrolls), pan (right or middle drag), zoom (wheel), objects,
 ships, mines and players' starts with their headings, click, shift and box selection, drag (one step, snapped), a turn handle above the

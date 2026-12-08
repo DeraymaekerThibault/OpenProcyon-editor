@@ -71,9 +71,9 @@ pub fn set_text(project: &mut Project, id: &str, which: Text, text: &str, typing
 /// Sets `world_half`: a finite number above zero (the playable square is `2 * world_half` wide). Written as the f32's shortest decimal.
 pub fn set_world_half(project: &mut Project, id: &str, half: f64, typing: bool) -> Result<(), String> {
     if !half.is_finite() || half <= 0.0 {
-        return Err(format!("world_half must be a number above 0, not {half}"));
+        return Err(format!("the world half-size must be a number above 0, not {half}"));
     }
-    apply(project, id, "Set world_half", vec![Edit::set(pointer(&[doc::KEY_WORLD_HALF]), short(half as f32))], typing)
+    apply(project, id, "Set world half-size", vec![Edit::set(pointer(&[doc::KEY_WORLD_HALF]), short(half as f32))], typing)
 }
 
 /// Picks the sky (`None`: no key, the engine's default sky). Picking the sky the map has already (same name, with or without a
@@ -110,7 +110,7 @@ pub fn set_lighting_enabled(project: &mut Project, id: &str, on: bool) -> Result
         return Ok(());
     }
     if !on && inherited(project, id, doc::KEY_LIGHTING) {
-        return Err("the retail map has its own lighting and a mod cannot remove it: edit its colours instead".into());
+        return Err("the original map has its own lighting and a mod cannot remove it: edit its colours instead".into());
     }
     let edit = if on { Edit::set(pointer(&[doc::KEY_LIGHTING]), doc::default_lighting()) } else { Edit::remove(pointer(&[doc::KEY_LIGHTING])) };
     apply(project, id, if on { "Turn lighting on" } else { "Turn lighting off" }, vec![edit], false)
@@ -236,7 +236,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str, 
 
     let mut half = doc::world_half(&map).unwrap_or(doc::DEFAULT_WORLD_HALF);
     ui.horizontal(|ui| {
-        ui.label("world_half");
+        ui.label("World half-size").on_hover_text("world_half: half the width of the world square");
         let r = ui.add(egui::DragValue::new(&mut half).update_while_editing(false).speed(10.0).range(10.0..=100_000.0)).on_hover_text(hint("/world_half"));
         if r.changed() {
             let r = set_world_half(project, id, half, true);
@@ -263,7 +263,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str, 
             }
         });
         if skies.is_empty() {
-            ui.label(egui::RichText::new("no skies found in the import").weak());
+            ui.label(egui::RichText::new("no skies found in your game").weak());
         }
     });
     if let Some(p) = pick {

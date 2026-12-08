@@ -200,9 +200,10 @@ fn mine_row(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) {
             }
         })
     });
-    ui.add(egui::TextEdit::singleline(&mut t.mine_type).hint_text("or type a bullet").desired_width(120.0));
-    if crate::layout::add_if(ui, !t.mine_type.trim().is_empty(), "Pick a mine type in the list, or type a bullet in the box, first.", egui::Button::new("Arm"))
-        .on_hover_text("PROVISIONAL: a typed type is not checked against the game")
+    ui.add(egui::TextEdit::singleline(&mut t.mine_type).hint_text("or type a mine type").desired_width(120.0))
+        .on_hover_text("A mine type is a bullet of the bullets table (data/weapons/bullets.json): type one the list does not offer");
+    if crate::layout::add_if(ui, !t.mine_type.trim().is_empty(), "Pick a mine type in the list, or type one in the box, first.", egui::Button::new("Place"))
+        .on_hover_text("Then click on the plan to place a mine of the typed type. PROVISIONAL: a typed type is not checked against the game")
         .clicked()
     {
         arm = Some(t.mine_type.trim().to_string());
@@ -210,9 +211,9 @@ fn mine_row(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) {
     if let Some(ty) = arm {
         t.stop();
         t.info = if mines::is_known(project, id, &ty) {
-            format!("Click on the plan to place {ty} (shift keeps it armed).")
+            format!("Click on the plan to place {ty} (hold Shift to place more than one).")
         } else {
-            format!("{ty} is not a mine bullet the game's table lists (PROVISIONAL): placed as typed. Click on the plan.")
+            format!("{ty} is not a mine type your game lists (PROVISIONAL): placed as typed. Click on the plan.")
         };
         t.error = None;
         t.mine_armed = Some(ty);
@@ -270,7 +271,7 @@ fn form(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str, i: us
         }
     });
     ui.label(match state {
-        Link::NoMission => "No mission.json for this map: the map's entry only (a skirmish map).".to_string(),
+        Link::NoMission => "This map has no mission: only the map's own nebula is edited (a skirmish map).".to_string(),
         Link::Linked { polygon_name, in_sync: true, .. } => format!("Linked to the mission: record and volume '{polygon_name}' agree."),
         Link::Linked { polygon_name, .. } => format!("The mission's volume '{polygon_name}' differs from this polygon: the next polygon edit makes them equal."),
         Link::Missing => "The mission has no record of this nebula: only the map's entry is edited.".to_string(),

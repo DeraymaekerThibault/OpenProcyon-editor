@@ -205,7 +205,7 @@ pub fn checklist(map: &Value) -> Vec<Check> {
             unfunded.is_empty(),
             true,
             "historical map: every playable player has placed ships".to_string(),
-            &format!("players {} have no ship in \"ships\": add ships for them, or tick \"Open map\" so the players assemble fleets (PROVISIONAL)", unfunded.join(", ")),
+            &format!("players {} have no placed ships: add ships for them, or tick \"Open map\" so the players assemble fleets (PROVISIONAL)", unfunded.join(", ")),
         ));
     }
     // Not a blocker of the listing: the engine reads a missing team race as 4 (open) and the lobby then lets the players choose. Since
@@ -689,7 +689,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) 
 fn lobby_listing(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value) {
     ui.strong("Lobby listing");
     let mut on = doc::skirmish(map);
-    if ui.checkbox(&mut on, "Skirmish map").on_hover_text("\"skirmish\": the skirmish lobby lists the map. A retail campaign map never gets it.").changed() {
+    if ui.checkbox(&mut on, "Skirmish map").on_hover_text("\"skirmish\": the skirmish lobby lists the map. An original campaign map never gets it.").changed() {
         let r = set_skirmish(project, id, on);
         st.run(r);
     }
@@ -717,9 +717,10 @@ fn victory_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id:
     ui.strong("How the game ends");
     let decides = mdoc::script_decides(script);
     ui.label(
-        "The map's own end rules (below) decide, as in the retail maps, unless the script says \"victory\": \"script\". Then the script's \
+        "The map's own end rules (below) decide, as in the original maps, unless \"Script decides\" is picked. Then the script's \
          Team X Wins, Remaining Team Wins and End Game actions (and its tasks with a team) decide, and the map's rules are still tested first.",
-    );
+    )
+    .on_hover_text("\"Script decides\" writes \"victory\": \"script\" in the script");
     ui.horizontal(|ui| {
         if ui.radio(!decides, "Map rules decide").clicked() && decides {
             let r = set_script_decides(project, id, false);
@@ -917,7 +918,7 @@ fn victory_field(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
 /// The map's script rules, summed up: they are edited in the Missions tab, which edits a script as it does a mission (rules,
 /// groups, paths, volumes, points, tasks, with the plan). One rule editor for both.
 fn script_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value, script: &Value, media: &Value) {
-    ui.strong("Script rules (script.json)");
+    ui.strong("Script rules").on_hover_text(format!("maps/{id}/script.json"));
     if script.is_null() {
         ui.label("This map has no script.");
     } else {
@@ -944,14 +945,15 @@ fn script_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: 
 }
 
 fn media_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, media: &Value) {
-    ui.strong("Words (media.json)");
+    ui.strong("Words").on_hover_text(format!("maps/{id}/media.json"));
     if media.is_null() {
-        ui.label("This map has no media.json. Adding an entry creates maps/<id>/media.json in the mod; without one a speech event does nothing.");
+        ui.label("This map has no words yet. Adding an entry makes its words file in the mod; without one a speech event does nothing.")
+            .on_hover_text(format!("Adding an entry creates maps/{id}/media.json in the mod"));
     }
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut st.new_key).hint_text("entry name").desired_width(160.0));
         for t in MediaTable::ALL {
-            if ui.button(format!("Add to {}", t.key())).clicked() {
+            if ui.button(format!("Add to {}", crate::form::widgets::humanise(t.key()).to_lowercase())).on_hover_text(format!("the {} table", t.key())).clicked() {
                 let key = st.new_key.clone();
                 if st.run(add_media(project, id, t, &key)).is_some() {
                     st.new_key.clear();

@@ -98,7 +98,7 @@ pub fn merged_view<'a>(project: &'a Project, id: &str) -> Option<&'a Value> {
 pub fn new_map(project: &mut Project, id: &str) -> Result<usize, String> {
     let rel = map_rel(id)?;
     if project.import.as_ref().is_some_and(|i| i.join(&rel).is_file()) {
-        return Err(format!("'{id}' is a retail map: open it (changes are saved as a diff in the mod) or pick another id"));
+        return Err(format!("'{id}' is a map of your game (an original map): open it (only your changes are saved in the mod) or pick another id"));
     }
     project.open_new_doc(&rel, None, doc::new_map(id)).map_err(|e| if e.ends_with("exists already") { format!("the mod has a map '{id}' already: open it") } else { e })
 }

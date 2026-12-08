@@ -39,7 +39,7 @@ fn retail_types_are_read_only_and_a_mods_own_type_is_not() {
     let (_root, assets, m) = setup("retail");
     let mut p = Project::open(&m, Some(assets)).unwrap();
     docks::ensure_open(&mut p, true);
-    assert!(docks::retail_reason(&p, "Isle_A").unwrap().contains("retail map"), "used by a retail map");
+    assert!(docks::retail_reason(&p, "Isle_A").unwrap().contains("original map"), "used by a retail map");
     assert!(docks::retail_reason(&p, "Base_X").is_some());
     assert_eq!(docks::retail_reason(&p, "My_Fort"), None);
     let err = docks::write(&mut p, "Base_X", &Action::AddDock { pos: [1.0, 2.0, 3.0] }).unwrap_err();
