@@ -329,7 +329,7 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
     let Some(version) = game_version(ui.ctx(), st) else {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Checking the game…");
+            ui.label("Checking the game...");
         });
         return;
     };
@@ -443,7 +443,7 @@ pub fn poll_locate(ctx: &egui::Context, st: &mut State) {
 /// The Start screen's setup line for the game ([`game_check`] on what this state knows).
 pub fn setup_check(ctx: &egui::Context, st: &mut State) -> crate::project_panel::SetupCheck {
     let Some(version) = game_version(ctx, st) else {
-        return crate::project_panel::SetupCheck { ok: false, text: "Checking the game…".into(), detail: String::new(), link: None, action: None };
+        return crate::project_panel::SetupCheck { ok: false, text: "Checking the game...".into(), detail: String::new(), link: None, action: None };
     };
     let (bin, source) = crate::game_path::current();
     let pick_error = match &st.game_pick {
