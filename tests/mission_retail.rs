@@ -177,7 +177,7 @@ fn retail_with(r: &Rig) -> Value {
 fn the_notice_lists_the_limits_for_a_retail_mission_only() {
     let r = rig("notice", retail());
     let notes = retail_limits(&r.p, ID);
-    assert!(notes.iter().any(|n| n.contains("after all retail rules")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("after all original rules")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("whole actions list")), "{notes:?}");
     assert!(retail_limits(&r.p, "my_own").is_empty());
 }

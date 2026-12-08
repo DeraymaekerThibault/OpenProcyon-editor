@@ -236,7 +236,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         let mut text = current.clone();
         ui.horizontal(|ui| {
             ui.label(label);
-            ui.add(egui::TextEdit::singleline(&mut text).hint_text("id in media.json messages").desired_width(200.0));
+            ui.add(egui::TextEdit::singleline(&mut text).hint_text("message id").desired_width(200.0)).on_hover_text("An id of the messages table in the mission's media.json");
         });
         if text != current {
             actions.push(Action::Message(key, Some(text)));

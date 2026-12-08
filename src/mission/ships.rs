@@ -689,7 +689,8 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                     ops.push(Op::ShipType(i, t));
                 }
                 if unknown_type(&types, ty) {
-                    ui.colored_label(crate::theme::WARNING, "⚑ unknown type: the game drops this ship").on_hover_text("The types are the ships/ folders of the overlay");
+                    ui.colored_label(crate::theme::WARNING, "⚑ unknown type: the game drops this ship")
+                        .on_hover_text("The types are the ships of your game and of the mod (the ships/ folders)");
                 }
                 ui.weak("Owner");
                 let group = mdoc::ship_group(s).unwrap_or("");
@@ -738,7 +739,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
             Op::StartVec(fwd, v) => set_start_vec(project, &id, fwd, v, true),
             Op::AddShip => match &new_ship {
                 Some((t, p)) => add_ship(project, &id, t, p).map(|_| ()),
-                None if types.is_empty() => Err("no ship class found in the overlay or the mod: import the game's assets first".to_string()),
+                None if types.is_empty() => Err("no ship class found in your game or the mod: import your game first".to_string()),
                 None => Err("add a player first".to_string()),
             },
             Op::DeleteShip(i) => delete_ship(project, &id, i),

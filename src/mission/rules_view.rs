@@ -236,7 +236,7 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
         .map(|m| {
             let origin = match m.origin {
                 Origin::Mod => "added",
-                Origin::Retail => "retail",
+                Origin::Retail => "original",
                 Origin::RetailChanged => "changed",
             };
             let tag = if m.script { format!("{origin}, skirmish script") } else { origin.to_string() };

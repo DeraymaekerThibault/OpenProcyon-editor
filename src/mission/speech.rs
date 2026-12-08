@@ -267,7 +267,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let root = egui::Id::new(("mission-speech", id.as_str()));
     let mut actions = vec![];
     if media_doc.is_null() {
-        ui.label("This mission has no media.json yet; the first entry makes it.");
+        ui.label("This mission has no words file yet; the first entry makes it.").on_hover_text("media.json");
     }
     for table in MediaTable::ALL {
         let title = match table {

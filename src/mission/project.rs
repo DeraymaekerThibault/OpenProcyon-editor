@@ -224,7 +224,7 @@ pub fn new_mission_json() -> Value {
 pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result<MissionDocs, String> {
     let (m, md, mp) = (mission_rel(id)?, media_rel(id)?, map_rel(id)?);
     if is_retail_id(id) {
-        return Err(format!("'{id}' is a retail mission id: open it (changes are saved as a diff in the mod) or pick another id"));
+        return Err(format!("'{id}' is an original mission's id: open it (only your changes are saved in the mod) or pick another id"));
     }
     if exists(project, &m) || exists(project, &md) {
         return Err(format!("the mod or the import has a mission '{id}' already: open it"));
@@ -234,7 +234,7 @@ pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result
         return Err(format!("the map '{id}' has a skirmish script: open it to edit its rules, or pick another id"));
     }
     if project.import.as_ref().is_some_and(|i| i.join(&mp).is_file()) {
-        return Err(format!("'{id}' is a retail map: pick another id (a mission of its own can extend it)"));
+        return Err(format!("'{id}' is an original map: pick another id (a mission of its own can extend it)"));
     }
     let parent = match map {
         Some(other) => {
@@ -310,9 +310,9 @@ pub fn retail_limits(project: &Project, id: &str) -> Vec<String> {
     let Ok(rel) = rules_rel(project, id) else { return vec![] };
     let Some(d) = project.doc(&rel).filter(|d| !d.edited.is_null() && !whole(project, &rel)) else { return vec![] };
     let mut out = vec![
-        "A rule you add runs after all retail rules (the engine appends; there is no \"insert after\" yet).".to_string(),
-        "Changing one action or condition of a retail rule saves that rule's whole actions list (or conditions list): arrays inside an entry replace.".to_string(),
-        "Renaming a retail rule is a removal plus a new rule appended at the end.".to_string(),
+        "A rule you add runs after all original rules (the engine appends; there is no \"insert after\" yet).".to_string(),
+        "Changing one action or condition of an original rule saves that rule's whole actions list (or conditions list): arrays inside an entry replace.".to_string(),
+        "Renaming an original rule is a removal plus a new rule appended at the end.".to_string(),
     ];
     // every list the engine merges by key (`doc::list_key`, the engine's `keyed_lists`: ships, points, tasks, rules)
     for (ptr, field, noun) in doc::MissionList::ALL.into_iter().filter_map(|l| Some((doc::list_pointer(l), doc::list_key(l)?, doc::list_noun(l)))) {
@@ -320,7 +320,7 @@ pub fn retail_limits(project: &Project, id: &str) -> Vec<String> {
             && let Err(e) = keyed::keys_of(list, field)
         {
             out.push(format!(
-                "The retail {noun} list has a {noun} with a repeated or missing '{field}' ({e}): the engine keeps those retail entries as they are and merges the rest by key, but which entry a repeated name would change is not certain, so the editor refuses keyed edits of this list (PROVISIONAL, to loosen)."
+                "The original {noun} list has a {noun} with a repeated or missing '{field}' ({e}): the engine keeps those original entries as they are and merges the rest by key, but which entry a repeated name would change is not certain, so the editor refuses keyed edits of this list (PROVISIONAL, to loosen)."
             ));
         }
     }

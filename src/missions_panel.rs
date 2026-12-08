@@ -119,7 +119,7 @@ fn retail_notice(ui: &mut egui::Ui, project: &Project) {
     if notes.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(format!("{id} extends a retail mission: what saves as a diff")).default_open(false).show(ui, |ui| {
+    egui::CollapsingHeader::new(format!("{id} changes an original mission: what is saved, and its limits")).default_open(false).show(ui, |ui| {
         for n in notes {
             ui.colored_label(crate::theme::WARNING, format!("- {n}"));
         }
