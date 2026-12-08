@@ -76,6 +76,8 @@ pub struct State {
     pub v3: crate::map::view3d::View3d,
     // T12: the scenery-points mode of the 3D view (dock points and crew places of a mod's own scenery)
     pub t12: crate::map::docks::State,
+    /// The map being asked about in the delete window, and what the window shows.
+    pub confirm: Option<(String, crate::delete::Confirm)>,
 }
 
 impl Default for State {
@@ -113,6 +115,7 @@ impl Default for State {
             legend: false,
             v3: Default::default(),  // T9
             t12: Default::default(), // T12
+            confirm: None,
         }
     }
 }
@@ -189,6 +192,43 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State) {
         return;
     };
     body(ui, st, project);
+    delete_window(ui.ctx(), st, ps);
+}
+
+/// Asks [`State::confirm`]'s question; on Delete deletes the map's folder, shows the next map in the list (as it was), lets the
+/// Missions tab go of its mission, says what was removed and checks the mod again (as after a save).
+fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::State) {
+    let Some((id, confirm)) = &st.confirm else { return };
+    let Some(answer) = crate::delete::window(ctx, confirm) else { return };
+    let id = id.clone();
+    st.confirm = None;
+    let Some(project) = ps.project.as_mut().filter(|_| answer == crate::delete::Answer::Delete) else { return };
+    let shown: Vec<String> = st.maps.iter().map(|m| m.id.clone()).filter(|id| crate::entity_list::passes(&st.list_filter, id)).collect();
+    match maps::delete_map(project, &id) {
+        Ok(files) => {
+            st.maps_stale = true;
+            st.cat = None;
+            if st.map.as_deref() == Some(id.as_str()) {
+                st.map = None;
+                st.forget_map();
+                if let Some(next) = crate::ships_panel::neighbour(&shown, &id) {
+                    st.show_map(project, &next);
+                }
+            }
+            if let Ok(mut m) = crate::mission::rules_view::state(ctx).lock()
+                && m.mission.as_deref() == Some(id.as_str())
+            {
+                m.mission = None;
+            }
+            st.error = None;
+            st.info = match files.len() {
+                0 => format!("Deleted the new map {id} (it was never saved)."),
+                n => format!("Deleted map {id}: removed maps/{id} from the mod ({n} file{}).", if n == 1 { "" } else { "s" }),
+            };
+            ps.check();
+        }
+        Err(e) => st.error = Some(e),
+    }
 }
 
 /// Everything below the "no mod" check. Save, Undo and Redo are the mod bar's.
@@ -574,10 +614,21 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             (m.id.clone(), tag, unsaved)
         })
         .collect();
-    let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();
-    let height = (ui.available_height() - 110.0).max(100.0);
-    if let Some(crate::entity_list::Act::Select(id)) = crate::entity_list::show(ui, "map-list", &list, &mut st.list_filter, st.map.as_deref(), height, None) {
-        st.show_map(project, &id);
+    // memoised: the check looks at the disk, and the list is drawn every frame
+    thread_local! {
+        static DELETABLE: crate::memo::Memo<(crate::project::CacheKey, Vec<String>), Vec<bool>> = Default::default();
+    }
+    let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let deletable = DELETABLE.with(|m| m.get((project.cache_key(), ids.clone()), || ids.iter().map(|id| maps::can_delete_map(project, id)).collect()));
+    let list: Vec<crate::entity_list::Row> =
+        rows.iter().zip(deletable).map(|((id, tag, unsaved), deletable)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable }).collect();
+    // room under the list: its right-click hint (two lines when a map can be deleted), New map, Refresh and the map's line
+    let height = (ui.available_height() - if list.iter().any(|r| r.deletable) { 150.0 } else { 110.0 }).max(100.0);
+    let menu = crate::entity_list::Menu { duplicate: None, delete: Some("Delete map...") };
+    match crate::entity_list::show(ui, "map-list", &list, &mut st.list_filter, st.map.as_deref(), height, menu) {
+        Some(crate::entity_list::Act::Select(id)) => st.show_map(project, &id),
+        Some(crate::entity_list::Act::Delete(id)) => st.confirm = Some((id.clone(), maps::map_delete_confirm(project, &id))),
+        Some(crate::entity_list::Act::Duplicate(_)) | None => {}
     }
     ui.horizontal(|ui| {
         let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).hint_text("new map id").desired_width(110.0));
@@ -594,9 +645,17 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             }
         }
     });
-    if ui.small_button("Refresh").on_hover_text("List the maps again").clicked() {
-        st.maps_stale = true;
-    }
+    ui.horizontal(|ui| {
+        if ui.small_button("Refresh").on_hover_text("List the maps again").clicked() {
+            st.maps_stale = true;
+        }
+        // only a map the mod has alone; one of your game's maps is changed, not deleted
+        if let Some(id) = st.map.clone().filter(|id| maps::can_delete_map(project, id))
+            && ui.small_button("Delete map...").on_hover_text(format!("Remove maps/{id} from the mod, with its mission: a window lists its files and asks first")).clicked()
+        {
+            st.confirm = Some((id.clone(), maps::map_delete_confirm(project, &id)));
+        }
+    });
     if let Some(m) = st.map.as_ref().and_then(|id| st.maps.iter().find(|m| &m.id == id)) {
         ui.weak(map_text(m));
     }

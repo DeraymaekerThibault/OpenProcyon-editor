@@ -51,6 +51,9 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. Set
    values and read the errors again until the ship has none.
 5. Save with "Save (Ctrl+S)". A save runs the check again.
+6. Optional: right-click your ship in the list, click "Duplicate" and save. Then select the copy and click "Delete ship..." under its
+   name. The window lists the files of `ships/<copy id>` in your mod; "Cancel" keeps them, "Delete" removes the folder and the copy
+   leaves the list. Your own ship and your game's files stay as they were. Your game's ships have no "Delete ship...".
 
 Place the points in 3D:
 
@@ -142,6 +145,7 @@ editor's panels are fine.
 | 2. Fields filled from the problems panel | | which fields were hard to find; anything required that no message named |
 | 2. Points placed in 3D (gun, engine, wake, flag, tow, homing) | | wrong picks or hover, black view, panels wiped, drag off |
 | 2. Undo and redo | | |
+| 2. Duplicate deleted again (optional) | | anything left behind in the mod folder |
 | 3. New bullet from scratch | | fields the problems panel named |
 | 3. New gun from scratch, bullet picked | | |
 | 4. Gun mounted on the ship | | |
