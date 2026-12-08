@@ -90,14 +90,14 @@ put("assets/models/scenery/Test_Island.glb", scenery_glb([(0, 0, 4, 80, 60, 8), 
 put("assets/models/scenery/Test_Rock.glb", scenery_glb([(0, 0, 3, 10, 8, 6)], [0.55, 0.5, 0.45, 1]))
 put("assets/models/scenery/Test_Base.glb", scenery_glb([(0, 0, 3, 40, 40, 6), (0, 0, 10, 12, 12, 8)], [0.6, 0.6, 0.7, 1]))
 # the base's first dock point is 2 up: the engine puts the model 2 below its `pos`
-put("assets/data/docks.json", json.dumps({"Test_Base": {"points": [{"pos": [0, 0, 2]}]}}, indent=2))
+put("assets/data/docks.json", json.dumps({"Base_Test": {"points": [{"pos": [0, 0, 2]}]}}, indent=2))
 put("assets/maps/test_map/map.json", json.dumps({"name": "Test", "world_half": 500,
     "objects": [
         {"type": "Test_Island", "id": 1, "scene": "Test_Island", "pos": [-220, 150, 0], "rot": [1, 0, 0, 0, 1, 0, 0, 0, 1]},
         {"type": "Test_Island", "id": 2, "scene": "Test_Island", "pos": [180, 210, 0], "rot": [0.8660254, -0.5, 0, 0.5, 0.8660254, 0, 0, 0, 1]},
         {"type": "Test_Rock", "id": 3, "scene": "Test_Rock", "pos": [20, -60, 0]},
         {"type": "Test_Rock", "id": 4, "scene": "Test_Rock", "pos": [70, -120, 0]},
-        {"type": "Test_Base", "id": 5, "scene": "Test_Base", "pos": [-150, -240, 0], "rot": [0, 1, 0, -1, 0, 0, 0, 0, 1]}],
+        {"type": "Base_Test", "id": 5, "scene": "Test_Base", "pos": [-150, -240, 0], "rot": [0, 1, 0, -1, 0, 0, 0, 0, 1], "player": 1}],
     "ships": [{"id": 6, "type": "Ship_Test", "player": 0, "pos": [-60, 20, 0]}],
     "mines": [{"id": 7, "type": "Bullet_Test", "pos": [120, 40, 0]}, {"id": 8, "type": "Bullet_Test", "pos": [150, 70, 0]}],
     "players": [{"name": "North", "team": 0, "start": [0, 330, 0], "forward": [0, -1, 0], "playable": True}, {"name": "South", "team": 1, "start": [0, -330, 0], "forward": [0, 1, 0], "playable": True}],

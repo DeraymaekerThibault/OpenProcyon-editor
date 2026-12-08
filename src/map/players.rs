@@ -175,11 +175,13 @@ pub fn set_start(project: &mut Project, id: &str, index: usize, at: [f32; 2]) ->
     maps::change_entries(project, id, &label, &[ch])
 }
 
-/// Deletes player `index` as one undo step. The pre-placed ships of the map name their owner by index, so the ones owned by a later
-/// player are renumbered in the same step, and a player that still owns ships is not deleted.
+/// Deletes player `index` as one undo step. The pre-placed ships and the bases of the map name their owner by index, so the ones
+/// owned by a later player are renumbered in the same step, and a player that still owns ships or bases is not deleted.
 pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<(), String> {
     let rel = rel_of(id)?;
     maps::check_add_delete(project, &rel, Array::Players)?;
+    // on a mission map the objects' owners are the mission's players, not these (`owner::owners`)
+    let mission = super::nebula::mission_view(project, id).is_some();
     let map = map_of(project, id)?;
     let player = doc::players(map).get(index).ok_or_else(|| format!("{rel}: no player {index}"))?;
     let name = doc::player_name(player).map_or_else(|| format!("player {index}"), str::to_string);
@@ -190,6 +192,10 @@ pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<()
             Some(p) if p > index as u64 => edits.push(Edit::set(pointer(&["ships", &i.to_string(), doc::SHIP_PLAYER_KEY]), json!(p - 1))),
             _ => {}
         }
+    }
+    // Bases name their owner by index too (`objects[].player`, -1 for nobody): the same renumbering, and the same refusal.
+    if !mission {
+        edits.extend(super::owner::renumber_owners(map, index, &name)?);
     }
     edits.push(Edit::remove(pointer(&["players", &index.to_string()])));
     project.do_step(&rel, &format!("Delete player {name}"), edits)

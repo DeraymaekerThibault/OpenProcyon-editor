@@ -114,7 +114,7 @@ fn the_backdrop_path_and_message_of_one_map_are_not_shown_on_another() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Round-4 backlog: the "Scenery..." list's filter has the focus when the list opens, so typing filters at once.
+/// Round-4 backlog: the scenery browser's search box has the focus when "Scenery..." opens it, so typing filters at once.
 #[test]
 fn the_place_scenery_filter_takes_the_focus_when_the_list_opens() {
     let (mut rig, root) = maps_tab("place-filter", 1000.0);
@@ -123,8 +123,9 @@ fn the_place_scenery_filter_takes_the_focus_when_the_list_opens() {
     assert!(rig.focused(), "a widget has the focus once the list is open");
     rig.type_text("Isle");
     assert!(rig.texts().iter().any(|d| d.text == "Isle"), "the typed text went into the filter box");
-    // closed and opened again: the filter takes the focus again
-    rig.key(egui::Key::Escape);
+    // closed and opened again (the button opens and closes the window): the filter takes the focus again
+    rig.click_text("Scenery...");
+    assert!(!rig.texts().iter().any(|d| d.text == "Isle"), "the window is closed");
     rig.click_text("Scenery...");
     assert!(rig.focused(), "the filter has the focus again after reopening");
     let _ = std::fs::remove_dir_all(&root);
@@ -174,6 +175,9 @@ fn the_mode_line_says_what_a_click_does_and_changes_when_a_tool_is_chosen() {
     let placing = line(&rig);
     assert!(placing.text.starts_with("Click the plan to place Isle_A."), "{}", placing.text);
     assert_eq!(placing.rect.min.y, idle.rect.min.y, "the mode line stays where it was");
+    // the browser stays open while placing, its types in groups, and says what a click does under its preview
+    assert!(rig.texts().iter().any(|d| d.text == "Other (1)"), "Isle_A (no Island prefix) is under Other");
+    assert!(rig.texts().iter().any(|d| d.text.starts_with("Click the plan to place Isle_A. Shift keeps placing")), "the window is still open");
     let _ = std::fs::remove_dir_all(&root);
 }
 

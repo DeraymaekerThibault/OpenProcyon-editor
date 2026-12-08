@@ -315,7 +315,7 @@ pub struct Models {
     pub scenery: Value,
 }
 
-fn walk_glb(dir: &Path, depth: usize, out: &mut HashMap<String, PathBuf>) {
+pub(crate) fn walk_glb(dir: &Path, depth: usize, out: &mut HashMap<String, PathBuf>) {
     if depth > 8 {
         return;
     }

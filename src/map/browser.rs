@@ -1,0 +1,533 @@
+//! The scenery browser of the Maps tab: a window that stays open while placing, with a search box, the scenery types grouped so that
+//! they can be found (the mod's own models first, then bases, islands, asteroids, wrecks and the rest, [`super::owner::kind_of`]), a
+//! top-down preview of the type picked, and the footprint the plan draws under the cursor while placing (the "ghost").
+//!
+//! The preview is the model's triangles seen from above at true scale, placed by the engine's own rule (`view3d::placement`, which
+//! calls `authoring::scenery_transform`: the type's scene origin is where `pos` lands), rasterised to a small grid of cells with the
+//! highest point of each. Models are read and rasterised on a worker thread each, so a large model does not stop the editor; only the
+//! small grid is kept. PROVISIONAL: the cells are a coarse picture (at most [`RES`] across); textures and colours are not shown.
+
+use super::catalogue::{Catalogue, SceneryType};
+use super::glb::{self, Model};
+use super::owner::{self, Kind};
+use bevy::math::Vec3;
+use bevy::prelude::Transform;
+use bevy_egui::egui::{self, Color32, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Cells along the longer side of a footprint.
+pub const RES: usize = 64;
+
+// ---- groups ----
+
+/// A heading of the browser's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// Types whose model lies in the mod's own `models/` and not in your game's.
+    Own,
+    Kind(Kind),
+}
+
+impl Group {
+    pub fn heading(self) -> &'static str {
+        match self {
+            Group::Own => "Your mod's models",
+            Group::Kind(k) => k.heading(),
+        }
+    }
+}
+
+/// Whether `t`'s model is one of the mod's own (`own`: the mod's scene names that your game does not have).
+pub fn is_own(t: &SceneryType, own: &BTreeSet<String>) -> bool {
+    t.scenes.iter().any(|s| own.contains(s))
+}
+
+/// The types of `cat` that match `filter` (as [`super::view2d::filtered_types`]), in their groups, in the browser's order; groups
+/// with nothing in them are left out.
+pub fn grouped<'a>(cat: &'a Catalogue, own: &BTreeSet<String>, filter: &str) -> Vec<(Group, Vec<&'a SceneryType>)> {
+    let found = super::view2d::filtered_types(cat, filter);
+    let order = std::iter::once(Group::Own).chain(Kind::ALL.map(Group::Kind));
+    order
+        .map(|g| {
+            let of = |t: &&SceneryType| match g {
+                Group::Own => is_own(t, own),
+                Group::Kind(k) => !is_own(t, own) && owner::kind_of(&t.name) == k,
+            };
+            (g, found.iter().copied().filter(of).collect::<Vec<_>>())
+        })
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
+/// What the catalogue knows of `t`, in a few words: how often your maps use it, dock points, collision.
+pub fn facts(t: &SceneryType) -> String {
+    let mut v = vec![];
+    match (t.scene(), t.uses) {
+        (None, _) => v.push("no model known".to_string()),
+        (Some(_), 0) => v.push("on no map yet".to_string()),
+        (Some(_), n) => v.push(format!("{n} on maps")),
+    }
+    if t.has_docks {
+        v.push("dock points".into());
+    }
+    if !t.has_collision {
+        v.push("no collision".into());
+    }
+    v.join(", ")
+}
+
+// ---- the footprint ----
+
+/// A model seen from above at true scale, around the point a map object's `pos` puts it at (game x, y). Cells are rows from
+/// `min[1]` up, `w` across; each holds the highest point over it (game z), or `None`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Footprint {
+    pub min: [f32; 2],
+    pub cell: f32,
+    pub w: usize,
+    pub h: usize,
+    pub cells: Vec<Option<f32>>,
+    /// The lowest and highest point (game z).
+    pub z: [f32; 2],
+    pub triangles: usize,
+    /// Rows of filled cells joined into world rectangles `[x0, y0, x1, y1]`, for the ghost.
+    pub spans: Vec<[f32; 4]>,
+}
+
+impl Footprint {
+    /// Width and depth in world units (game x and y).
+    pub fn size(&self) -> [f32; 2] {
+        [self.w as f32 * self.cell, self.h as f32 * self.cell]
+    }
+
+    pub fn filled(&self) -> usize {
+        self.cells.iter().filter(|c| c.is_some()).count()
+    }
+
+    /// "40 x 40 units, 14 high".
+    pub fn size_text(&self) -> String {
+        let [x, y] = self.size();
+        format!("{x:.0} x {y:.0} units, {:.0} high", self.z[1] - self.z[0])
+    }
+}
+
+/// The footprint of `model` placed by `tf` (the engine's placement of a new object of the type at the origin, unturned), `res` cells
+/// along its longer side. `None` for a model with no triangles.
+pub fn footprint(model: &Model, tf: &Transform, res: usize) -> Option<Footprint> {
+    let game = |p: &[f32; 3]| {
+        let w = tf.transform_point(Vec3::from(*p));
+        [w.x, -w.z, w.y]
+    };
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &model.positions {
+        let g = game(p);
+        for i in 0..3 {
+            lo[i] = lo[i].min(g[i]);
+            hi[i] = hi[i].max(g[i]);
+        }
+    }
+    if model.triangle_count() == 0 || !lo[0].is_finite() {
+        return None;
+    }
+    let res = res.max(1);
+    let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / res as f32).max(1e-3);
+    let w = (((hi[0] - lo[0]) / cell).ceil() as usize).clamp(1, res);
+    let h = (((hi[1] - lo[1]) / cell).ceil() as usize).clamp(1, res);
+    let mut cells: Vec<Option<f32>> = vec![None; w * h];
+    let at = |x: f32, y: f32| (((x - lo[0]) / cell).floor().clamp(0.0, (w - 1) as f32) as usize, ((y - lo[1]) / cell).floor().clamp(0.0, (h - 1) as f32) as usize);
+    let mut put = |cx: usize, cy: usize, z: f32| {
+        let c = &mut cells[cy * w + cx];
+        *c = Some(c.map_or(z, |o| o.max(z)));
+    };
+    for t in model.positions.as_chunks::<3>().0 {
+        let [a, b, c] = [game(&t[0]), game(&t[1]), game(&t[2])];
+        let top = a[2].max(b[2]).max(c[2]);
+        // the corners always mark their cells, so a thin triangle still shows
+        for v in [a, b, c] {
+            let (x, y) = at(v[0], v[1]);
+            put(x, y, top);
+        }
+        let edge = |p: [f32; 3], q: [f32; 3], x: f32, y: f32| (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
+        let area = edge(a, b, c[0], c[1]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let (x0, y0) = at(a[0].min(b[0]).min(c[0]), a[1].min(b[1]).min(c[1]));
+        let (x1, y1) = at(a[0].max(b[0]).max(c[0]), a[1].max(b[1]).max(c[1]));
+        for cy in y0..=y1 {
+            for cx in x0..=x1 {
+                let (x, y) = (lo[0] + (cx as f32 + 0.5) * cell, lo[1] + (cy as f32 + 0.5) * cell);
+                let (e0, e1, e2) = (edge(a, b, x, y), edge(b, c, x, y), edge(c, a, x, y));
+                if (e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0) || (e0 <= 0.0 && e1 <= 0.0 && e2 <= 0.0) {
+                    put(cx, cy, top);
+                }
+            }
+        }
+    }
+    let mut spans = vec![];
+    for cy in 0..h {
+        let mut cx = 0;
+        while cx < w {
+            if cells[cy * w + cx].is_none() {
+                cx += 1;
+                continue;
+            }
+            let start = cx;
+            while cx < w && cells[cy * w + cx].is_some() {
+                cx += 1;
+            }
+            spans.push([lo[0] + start as f32 * cell, lo[1] + cy as f32 * cell, lo[0] + cx as f32 * cell, lo[1] + (cy + 1) as f32 * cell]);
+        }
+    }
+    Some(Footprint { min: [lo[0], lo[1]], cell, w, h, cells, z: [lo[2], hi[2]], triangles: model.triangle_count(), spans })
+}
+
+/// The placement of a new object of type `ty` at the origin, unturned: the engine's rule (`view3d::placement`).
+pub fn new_object_placement(ty: &str, scenery: &Value) -> Transform {
+    super::view3d::placement(&json!({"type": ty, "pos": [0.0, 0.0, 0.0]}), scenery)
+}
+
+// ---- reading on worker threads ----
+
+#[derive(Clone, Debug)]
+pub enum Slot {
+    Loading,
+    Ready(Arc<Footprint>),
+    Failed(String),
+}
+
+type Inbox = Arc<Mutex<Vec<(String, Result<Footprint, String>)>>>;
+
+/// The footprints of scenery types, by type name, read on demand off the editor's thread and kept until [`Previews::reset`].
+#[derive(Default)]
+pub struct Previews {
+    root: Option<PathBuf>,
+    files: Option<HashMap<String, PathBuf>>,
+    scenery: Value,
+    slots: HashMap<String, Slot>,
+    inbox: Inbox,
+}
+
+impl Previews {
+    /// Another root (or a rescan) forgets everything read.
+    pub fn set_root(&mut self, root: &Path) {
+        if self.root.as_deref() == Some(root) {
+            return;
+        }
+        self.reset();
+        self.root = Some(root.to_path_buf());
+        self.scenery =
+            std::fs::read_to_string(root.join("data/scenery.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    }
+
+    /// Forgets everything read. A fresh inbox: a read started before still delivers to the old one, which nobody reads.
+    pub fn reset(&mut self) {
+        *self = Previews::default();
+    }
+
+    /// Starts reading the footprint of `t` when nobody has.
+    pub fn want(&mut self, t: &SceneryType) {
+        if self.slots.contains_key(&t.name) {
+            return;
+        }
+        let Some(root) = self.root.clone() else { return };
+        let Some(scene) = t.scene().map(str::to_string) else {
+            self.slots.insert(t.name.clone(), Slot::Failed("no model is known for this type".into()));
+            return;
+        };
+        let files = self.files.get_or_insert_with(|| {
+            let mut m = HashMap::new();
+            super::view3d::walk_glb(&root.join("models"), 0, &mut m);
+            m
+        });
+        let Some(path) = files.get(&format!("{scene}.glb")).cloned() else {
+            self.slots.insert(t.name.clone(), Slot::Failed(format!("no {scene}.glb under models/")));
+            return;
+        };
+        self.slots.insert(t.name.clone(), Slot::Loading);
+        let (inbox, name, tf) = (self.inbox.clone(), t.name.clone(), new_object_placement(&t.name, &self.scenery));
+        std::thread::spawn(move || {
+            let r = std::fs::read(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))
+                .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
+                .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")));
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, r));
+        });
+    }
+
+    /// Takes in what the workers finished.
+    pub fn pump(&mut self) {
+        let done: Vec<_> = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(|e| e.into_inner()));
+        for (name, r) in done {
+            if matches!(self.slots.get(&name), Some(Slot::Loading)) {
+                self.slots.insert(name, r.map_or_else(Slot::Failed, |f| Slot::Ready(Arc::new(f))));
+            }
+        }
+    }
+
+    pub fn get(&self, ty: &str) -> Option<&Slot> {
+        self.slots.get(ty)
+    }
+
+    pub fn ready(&self, ty: &str) -> Option<&Arc<Footprint>> {
+        match self.slots.get(ty) {
+            Some(Slot::Ready(f)) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+// ---- drawing ----
+
+const GHOST: Color32 = Color32::from_rgb(120, 200, 255);
+
+/// The ghost of `fp` with its placement point at `at` (world), drawn with the plan's `to_screen`.
+pub fn paint_ghost(p: &egui::Painter, fp: &Footprint, at: [f32; 2], to_screen: impl Fn([f32; 2]) -> Pos2) {
+    let fill = Color32::from_rgba_unmultiplied(GHOST.r(), GHOST.g(), GHOST.b(), 70);
+    for s in &fp.spans {
+        p.rect_filled(Rect::from_two_pos(to_screen([at[0] + s[0], at[1] + s[1]]), to_screen([at[0] + s[2], at[1] + s[3]])), 0.0, fill);
+    }
+    let [x0, y0] = fp.min;
+    let [w, h] = fp.size();
+    p.rect_stroke(Rect::from_two_pos(to_screen([at[0] + x0, at[1] + y0]), to_screen([at[0] + x0 + w, at[1] + y0 + h])), 0.0, Stroke::new(1.0, GHOST), StrokeKind::Middle);
+    let c = to_screen(at);
+    p.line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], Stroke::new(1.0, Color32::WHITE));
+    p.line_segment([c - vec2(0.0, 5.0), c + vec2(0.0, 5.0)], Stroke::new(1.0, Color32::WHITE));
+}
+
+/// The preview picture of `fp` in `r`: the cells from above, lighter where the model is higher, a cross at the placement point.
+pub fn paint_preview(p: &egui::Painter, fp: &Footprint, r: Rect) {
+    p.rect_filled(r, 2.0, Color32::from_rgb(12, 16, 32));
+    let [w, h] = fp.size();
+    let k = ((r.width() - 12.0) / w).min((r.height() - 12.0) / h);
+    let origin = r.center() - vec2(w * k / 2.0, -h * k / 2.0);
+    let to = |x: f32, y: f32| pos2(origin.x + (x - fp.min[0]) * k, origin.y - (y - fp.min[1]) * k);
+    let span = (fp.z[1] - fp.z[0]).max(1e-3);
+    for cy in 0..fp.h {
+        for cx in 0..fp.w {
+            let Some(z) = fp.cells[cy * fp.w + cx] else { continue };
+            let t = ((z - fp.z[0]) / span).clamp(0.0, 1.0);
+            let v = 90.0 + 150.0 * t;
+            let (x, y) = (fp.min[0] + cx as f32 * fp.cell, fp.min[1] + cy as f32 * fp.cell);
+            p.rect_filled(Rect::from_two_pos(to(x, y), to(x + fp.cell, y + fp.cell)).expand(0.5), 0.0, Color32::from_rgb((v * 0.5) as u8, (v * 0.75) as u8, v as u8));
+        }
+    }
+    let c = to(0.0, 0.0);
+    p.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], Stroke::new(1.0, Color32::WHITE));
+    p.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], Stroke::new(1.0, Color32::WHITE));
+}
+
+// ---- the window ----
+
+#[derive(Default)]
+pub struct Browser {
+    pub open: bool,
+    pub filter: String,
+    /// The type shown in the preview (the one picked last).
+    pub shown: Option<String>,
+    pub previews: Previews,
+    /// The search box takes the focus when the window opens.
+    focus: bool,
+}
+
+/// What the window asked for this frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// A type was picked: show it and arm placing.
+    Pick(String),
+    Rescan,
+}
+
+impl Browser {
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        self.focus = self.open;
+    }
+}
+
+/// The browser window, over `plan` (the canvas's rect); `placing` is the type the plan places now.
+pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTreeSet<String>, placing: Option<&str>, plan: Rect) -> Option<Act> {
+    let mut act = None;
+    let mut open = br.open;
+    egui::Window::new("Scenery")
+        .id(egui::Id::new("scenery-browser"))
+        .open(&mut open)
+        .default_pos(plan.left_top() + vec2(8.0, 8.0))
+        .default_size(vec2(300.0, plan.height().max(300.0) - 16.0))
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut br.filter).hint_text("search").desired_width(180.0));
+                if std::mem::take(&mut br.focus) {
+                    r.request_focus();
+                }
+                if ui.small_button("Rescan").on_hover_text("Look for scenery types and models again (after adding a model to the mod by hand)").clicked() {
+                    act = Some(Act::Rescan);
+                }
+            });
+            preview(ui, br, cat, placing);
+            ui.separator();
+            egui::ScrollArea::vertical().id_salt("scenery-list").auto_shrink([false, false]).show(ui, |ui| {
+                let groups = grouped(cat, own, &br.filter);
+                for (g, types) in &groups {
+                    egui::CollapsingHeader::new(format!("{} ({})", g.heading(), types.len())).id_salt(("scenery-group", g.heading())).default_open(true).show(ui, |ui| {
+                        for t in types {
+                            let picked = br.shown.as_deref() == Some(t.name.as_str());
+                            let r = ui.horizontal(|ui| {
+                                let r = ui.selectable_label(picked, &t.name);
+                                ui.weak(facts(t));
+                                r
+                            });
+                            let hover = format!("type {} with model {}.glb", t.name, t.scene().unwrap_or("?"));
+                            if r.inner.on_hover_text(hover).clicked() {
+                                act = Some(Act::Pick(t.name.clone()));
+                            }
+                        }
+                    });
+                }
+                if cat.scenery.is_empty() {
+                    ui.label("No scenery found: the types come from your game's maps and from the mod's own scenery models.")
+                        .on_hover_text("The maps of the import hold the types; models/scenery/ holds the mod's own models");
+                } else if groups.is_empty() {
+                    ui.weak("Nothing matches the search.");
+                }
+            });
+        });
+    br.open = open;
+    if let Some(Act::Pick(t)) = &act {
+        br.shown = Some(t.clone());
+    }
+    act
+}
+
+/// The preview of the type shown: its picture, its size and what a click on the plan does.
+fn preview(ui: &mut egui::Ui, br: &mut Browser, cat: &Catalogue, placing: Option<&str>) {
+    let size = vec2(ui.available_width().max(200.0), (ui.available_height() * 0.35).clamp(90.0, 170.0));
+    let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter_at(r);
+    let t = br.shown.as_deref().and_then(|n| cat.find(n));
+    let line = match t {
+        None => {
+            p.rect_filled(r, 2.0, Color32::from_rgb(12, 16, 32));
+            p.text(r.center(), egui::Align2::CENTER_CENTER, "Pick a type below to see it here", egui::FontId::proportional(13.0), Color32::GRAY);
+            "Pick a type, then click the plan where it goes.".to_string()
+        }
+        Some(t) => {
+            br.previews.want(t);
+            match br.previews.get(&t.name) {
+                Some(Slot::Ready(fp)) => {
+                    paint_preview(&p, fp, r);
+                    format!("{}: {}", t.name, fp.size_text())
+                }
+                Some(Slot::Failed(e)) => {
+                    p.rect_filled(r, 2.0, Color32::from_rgb(12, 16, 32));
+                    p.text(r.center(), egui::Align2::CENTER_CENTER, "No picture", egui::FontId::proportional(13.0), Color32::GRAY);
+                    format!("{}: no picture ({e})", t.name)
+                }
+                _ => {
+                    p.rect_filled(r, 2.0, Color32::from_rgb(12, 16, 32));
+                    p.text(r.center(), egui::Align2::CENTER_CENTER, "Reading the model...", egui::FontId::proportional(13.0), Color32::GRAY);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    format!("{}: reading the model...", t.name)
+                }
+            }
+        }
+    };
+    crate::layout::status_line(ui, &line, None);
+    let armed = t.is_some_and(|t| placing == Some(t.name.as_str()));
+    let hint = match (t, armed) {
+        (Some(t), true) => format!("Click the plan to place {}. Shift keeps placing; Esc stops.", t.name),
+        (Some(_), false) => "Not placing now: click its name to place one.".to_string(),
+        (None, _) => "Seen from above at true size; the cross is where you click.".to_string(),
+    };
+    crate::layout::status_line(ui, &hint, Some(Color32::GRAY));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::glb::fixtures::cube;
+
+    fn ty(n: &str, scene: &str, uses: usize) -> SceneryType {
+        SceneryType { name: n.into(), scenes: vec![scene.into()], uses, ..Default::default() }
+    }
+
+    #[test]
+    fn the_list_groups_own_models_first_then_by_kind_and_the_search_filters() {
+        let cat = Catalogue {
+            scenery: vec![
+                ty("Asteroid_A", "AstA", 2),
+                ty("Base_Fort", "Fort", 1),
+                ty("Island04", "Isle", 3),
+                ty("My_Rock", "My_Rock", 0),
+                ty("Ship_X_Wrecked", "Wreck", 1),
+                ty("Zz", "Zz", 1),
+            ],
+            ..Default::default()
+        };
+        let own = BTreeSet::from(["My_Rock".to_string()]);
+        let heads = |f: &str| grouped(&cat, &own, f).iter().map(|(g, v)| (g.heading(), v.iter().map(|t| t.name.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        assert_eq!(
+            heads(""),
+            vec![
+                ("Your mod's models", vec!["My_Rock"]),
+                ("Bases", vec!["Base_Fort"]),
+                ("Islands", vec!["Island04"]),
+                ("Asteroids", vec!["Asteroid_A"]),
+                ("Wrecks", vec!["Ship_X_Wrecked"]),
+                ("Other", vec!["Zz"])
+            ]
+        );
+        assert_eq!(heads("fort"), vec![("Bases", vec!["Base_Fort"])]);
+        assert!(heads("nothing").is_empty());
+        assert_eq!(facts(&ty("A", "A", 0)), "on no map yet, no collision");
+        assert_eq!(facts(&SceneryType { has_docks: true, has_collision: true, ..ty("A", "A", 3) }), "3 on maps, dock points");
+    }
+
+    #[test]
+    fn the_footprint_is_the_model_from_above_at_true_size_around_the_placement_point() {
+        // a cube of side 2 at the origin: 2 x 2 across, 2 high, every cell filled
+        let m = glb::read(&cube([0.0; 3], [1.0; 4])).unwrap();
+        let fp = footprint(&m, &new_object_placement("T", &json!({})), 8).unwrap();
+        assert_eq!((fp.w, fp.h, fp.triangles), (8, 8, 12));
+        assert!((fp.size()[0] - 2.0).abs() < 1e-4 && (fp.min[0] + 1.0).abs() < 1e-4, "{fp:?}");
+        assert_eq!(fp.filled(), 64);
+        assert!((fp.z[1] - fp.z[0] - 2.0).abs() < 1e-4);
+        assert_eq!(fp.spans.len(), 8, "one span per row");
+        // the type's scene origin (game axes) is the model point that lands on `pos`: x 5 moves the picture 5 left
+        let fp = footprint(&m, &new_object_placement("T", &json!({"T": {"scene_origin": [5.0, 0.0, 0.0]}})), 8).unwrap();
+        assert!((fp.min[0] + 6.0).abs() < 1e-4, "{:?}", fp.min);
+        // glTF -z is game +y: a cube moved to glTF z -10 lies at game y 10
+        let m = glb::read(&cube([0.0, 0.0, -10.0], [1.0; 4])).unwrap();
+        let fp = footprint(&m, &new_object_placement("T", &json!({})), 8).unwrap();
+        assert!((fp.min[1] - 9.0).abs() < 1e-4, "{:?}", fp.min);
+        assert!(footprint(&Model::default(), &Transform::IDENTITY, 8).is_none());
+        assert_eq!(fp.size_text(), "2 x 2 units, 2 high");
+    }
+
+    #[test]
+    fn previews_are_read_off_thread_and_a_missing_model_says_why() {
+        let root = std::env::temp_dir().join(format!("ope-browser-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("models/scenery")).unwrap();
+        std::fs::write(root.join("models/scenery/Box.glb"), cube([0.0; 3], [1.0; 4])).unwrap();
+        let mut p = Previews::default();
+        p.set_root(&root);
+        p.want(&ty("Box", "Box", 0));
+        p.want(&ty("Gone", "Gone", 0));
+        assert!(matches!(p.get("Gone"), Some(Slot::Failed(e)) if e.contains("no Gone.glb")));
+        for _ in 0..500 {
+            p.pump();
+            if p.ready("Box").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(p.ready("Box").map(|f| f.triangles), Some(12));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
