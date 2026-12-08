@@ -170,7 +170,12 @@ impl State {
     /// The scenery catalogue of the project's overlay, scanned when first asked for (or after `rescan`).
     fn catalogue(&mut self, project: &Project, rescan: bool) -> &Catalogue {
         if rescan || self.cat.as_ref().is_none_or(|(root, _)| *root != project.root) {
-            self.cat = Some((project.root.clone(), catalogue::scan(&project.root)));
+            let mut cat = catalogue::scan(&project.root);
+            // an open collision document (an import's entry not saved yet) says more than the disk
+            if let Some(d) = project.doc(crate::map::docks::COLLISION) {
+                cat.scenery.iter_mut().for_each(|t| t.has_collision = d.edited.get(&t.name).is_some());
+            }
+            self.cat = Some((project.root.clone(), cat));
         }
         &self.cat.as_ref().expect("scanned just now").1
     }
@@ -903,7 +908,7 @@ fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
     }
 }
 
-/// "Add a scenery model...": copies `file` into the mod, scans again and shows the new type in the browser (or says why not there).
+/// "Import scenery model (.glb)...": copies `file` into the mod with its collision, scans again and shows the new type in the browser (or says why not there).
 fn import_scenery(st: &mut State, project: &mut Project, file: &std::path::Path) {
     let r = crate::map::browser::import_model(project, file);
     if let Ok(name) = &r {

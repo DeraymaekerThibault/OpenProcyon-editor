@@ -259,8 +259,10 @@ fn names_in(dir: &Path) -> BTreeSet<String> {
 /// Copies the model `file` into the mod as a new scenery type named after the file (`models/scenery/<name>.glb`) and returns the
 /// name. Refused, with the reason, for a name that is not a plain file name, a name your game or the mod already uses for a scenery
 /// type, a scene or a model (the new type would take that one's collision and dock points, or its model would not be found), a file
-/// the editor cannot read as a model, one with no triangles, and a model identical to one of your game's.
-/// Written straight to the disk through the write guard, as "New ship from your own model" is: not an undo step.
+/// the editor cannot read as a model, one with no triangles or none the engine makes a collision of, and a model identical to one of
+/// your game's. The model is written straight to the disk through the write guard, as "New ship from your own model" is: not an undo
+/// step. In the same call the type's `data/collision.json` entry is made by the engine (`authoring::scenery_collision`, as "Generate
+/// collision" does) as one undo step, saved with the next save.
 pub fn import_model(project: &mut crate::project::Project, file: &Path) -> Result<String, String> {
     let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
     check_model_name(&name)?;
@@ -281,18 +283,21 @@ pub fn import_model(project: &mut crate::project::Project, file: &Path) -> Resul
     if let Some(import) = project.import.as_deref() {
         let mut files = HashMap::new();
         super::view3d::walk_glb(&import.join("models"), 0, &mut files);
-        let same = files.values().find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(p).is_ok_and(|b| b == bytes));
-        if let Some(p) = same {
+        if let Some(p) = crate::ships_panel::identical_file(&bytes, files.values()) {
             let other = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?");
             return Err(format!("{name}.glb is identical to your game's own model {other}: use a model you made."));
         }
     }
+    // the collision is the engine's, made before anything is written: a model it cannot make one of is refused whole
+    let collision = super::docks::collision_edits(&name, &bytes).map_err(|e| format!("{name}.glb gives no collision ({e}): nothing was added."))?;
     let dest = project.dir.join(model_rel(&name));
     crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
-    // the editor's own write: take the file into the overlay now, as a new ship's model is; when that fails the copy is taken
-    // back, so the import can be tried again
-    if let Err(e) = project.rebuild() {
+    // the editor's own write: take the file into the overlay now, as a new ship's model is; when that or the collision entry fails
+    // the copy is taken back, so the import can be tried again
+    let rest = project.rebuild().and_then(|()| project.do_step(super::docks::COLLISION, &format!("Generate collision of {name}"), collision));
+    if let Err(e) = rest {
         let _ = crate::project::guard::remove_file(&dest, project.import.as_deref());
+        let _ = project.rebuild();
         return Err(format!("{name}.glb was not added: {e}"));
     }
     Ok(name)
@@ -548,7 +553,7 @@ pub struct Browser {
     pub previews: Previews,
     /// The search box takes the focus when the window opens.
     focus: bool,
-    /// What the last "Add a scenery model..." did: the name added, or why not.
+    /// What the last "Import scenery model (.glb)..." did: the name added, or why not.
     pub note: Option<Result<String, String>>,
 }
 
@@ -558,7 +563,7 @@ pub enum Act {
     /// A type was picked: show it and arm placing.
     Pick(String),
     Rescan,
-    /// "Add a scenery model...": the file picked.
+    /// "Import scenery model (.glb)...": the file picked.
     Import(PathBuf),
 }
 
@@ -591,10 +596,11 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                 }
             });
             if ui
-                .button("Add a scenery model...")
+                .button("Import scenery model (.glb)...")
                 .on_hover_text(
                     "Pick a binary glTF (.glb) you made: it becomes a scenery type of the mod named after the file, copied to the mod's \
-                     models/scenery/<name>.glb. Undo does not take it back: delete the file to remove it",
+                     models/scenery/<name>.glb, with its collision made from the model by the engine (data/collision.json, saved with \
+                     the next save). Undo takes back the collision only: delete the file to remove the model",
                 )
                 .clicked()
                 && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
@@ -602,7 +608,7 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                 act = Some(Act::Import(file));
             }
             match &br.note {
-                Some(Ok(name)) => _ = ui.add(egui::Label::new(format!("Added {name} to the mod ({}).", model_rel(name))).wrap()),
+                Some(Ok(name)) => _ = ui.add(egui::Label::new(format!("Added {name} to the mod ({}) with its collision; save to keep the collision.", model_rel(name))).wrap()),
                 Some(Err(e)) => _ = ui.add(egui::Label::new(egui::RichText::new(e).color(crate::theme::DANGER)).wrap()),
                 None => {}
             }
@@ -796,10 +802,74 @@ mod tests {
         let cat = crate::map::catalogue::scan(&p.root);
         let t = cat.find("My_Rock").expect("a type of the new model");
         assert!(is_own(t, &crate::map::catalogue::scene_files_in(&m)));
-        assert_eq!(own_type_todo(t).len(), 2, "no collision, no dock points yet");
+        assert_eq!(own_type_todo(t).len(), 2, "no collision on disk before the save, no dock points yet");
         assert!(err(&mut p, file("my_rock.glb", &mine)).contains("the mod's scenery"));
-        assert!(p.undo_label().is_none(), "the copy is not an undo step");
+        assert_eq!(p.undo_label(), Some("Generate collision of My_Rock"), "the copy is not an undo step, its collision entry is");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_imported_model_gets_its_collision_is_placed_and_the_engine_finds_no_error() {
+        use crate::ship_view::test_glb;
+        let root = std::env::temp_dir().join(format!("ope-browser-import-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (assets, m, src) = (root.join("assets"), root.join("mod"), root.join("src"));
+        let put = |p: PathBuf, b: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b).unwrap();
+        };
+        // a synthetic base (check_mod takes a folder with ships/ as an import) and an empty mod
+        put(assets.join("ships/Ship_T/ship.json"), b"{}");
+        put(assets.join("models/scenery/Isle_A.glb"), &cube([0.0; 3], [1.0; 4]));
+        put(m.join("mod.json"), br#"{"id": "scenery_import_test"}"#);
+        put(src.join("My_Rock.glb"), &test_glb::synthetic());
+        let mut p = crate::project::Project::open(&m, Some(assets.clone())).unwrap();
+        assert_eq!(import_model(&mut p, &src.join("My_Rock.glb")).unwrap(), "My_Rock");
+        // the collision is the engine's entry for the model, one undo step in the same import
+        let want = openprocyon::authoring::scenery_collision(&test_glb::synthetic()).unwrap();
+        assert_eq!(p.doc(super::super::docks::COLLISION).unwrap().edited["My_Rock"], want);
+        assert_eq!(p.undo_label(), Some("Generate collision of My_Rock"));
+        // the type is in the browser's catalogue, of the mod's own, and is placed on a new map of the mod
+        let cat = crate::map::catalogue::scan(&p.root);
+        let t = cat.find("My_Rock").expect("the browser lists the new type").clone();
+        assert!(is_own(&t, &crate::map::catalogue::scene_files_in(&m)));
+        crate::map::project::new_map(&mut p, "mine").unwrap();
+        crate::map::project::add_entry(&mut p, "mine", crate::map::doc::Array::Objects, crate::map::view2d::scenery_entry(&t, [10.0, 20.0])).unwrap();
+        let report = p.save();
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert!(read_json(&m.join("data/collision.json"))["My_Rock"]["indices"].is_array(), "the collision is saved");
+        let found = openprocyon::authoring::check_mod(&m, Some(&assets));
+        let line = |f: &openprocyon::authoring::Finding| format!("{}: {}: {}", f.file, f.path, f.message);
+        let errors: Vec<String> = found.iter().filter(|f| f.level == openprocyon::authoring::Level::Error).map(line).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        let about: Vec<String> = found.iter().filter(|f| f.file.contains("collision") || f.message.contains("My_Rock")).map(line).collect();
+        assert!(about.is_empty(), "nothing said of the new type or its collision: {about:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copy_of_a_game_model_is_refused_and_nothing_is_written() {
+        use crate::ship_view::test_glb;
+        let root = std::env::temp_dir().join(format!("ope-browser-import-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (assets, m, src) = (root.join("assets"), root.join("mod"), root.join("src"));
+        let put = |p: PathBuf, b: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b).unwrap();
+        };
+        put(assets.join("models/scenery/sub/Rock_B.glb"), &test_glb::synthetic());
+        put(src.join("Mine.glb"), &test_glb::synthetic());
+        std::fs::create_dir_all(&m).unwrap();
+        let mut p = crate::project::Project::open(&m, Some(assets)).unwrap();
+        let err = import_model(&mut p, &src.join("Mine.glb")).unwrap_err();
+        assert!(err.contains("identical to your game's own model Rock_B"), "{err}");
+        assert!(!m.join("models").exists() && !m.join("data").exists(), "nothing copied");
+        assert!(p.undo_label().is_none() && p.dirty_rels().is_empty(), "no collision entry either");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn read_json(p: &Path) -> Value {
+        serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
     }
 
     #[test]

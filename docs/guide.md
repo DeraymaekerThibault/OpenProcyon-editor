@@ -307,13 +307,16 @@ You can also click an original map and change it; your mod then saves only what 
    it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
 6. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
 
-To use a model you made as scenery, click "Add a scenery model..." in the "Scenery" window and pick a `.glb` file. It becomes a
-type of your mod named after the file (so name the file as you want the type to be called: letters, digits, `_` and `-`), is
-copied to your mod's `models/scenery` folder and is shown in the window under "Your mod's models". The window refuses, and says
-why, a file it cannot read as a model, a model with no triangles, a copy of one of your game's models, and a name your game or
-your mod already uses for scenery (the new type would take that one's collision and dock points). Undo does not take the copy
-back: delete the file from the folder to remove it. Under the picture, the window says what the new type still lacks: "No
-collision yet" (ships and shells pass through it) and "No dock points yet", with where to add them (see "The 3D view of a map").
+To use a model you made as scenery, click "Import scenery model (.glb)..." in the "Scenery" window and pick a `.glb` file. It
+becomes a type of your mod named after the file (so name the file as you want the type to be called: letters, digits, `_` and
+`-`), is copied to your mod's `models/scenery` folder and is shown in the window under "Your mod's models", ready to place. In the
+same step the editor has the engine make its collision from the model (its entry in `data/collision.json`, as "Generate collision"
+does: every mesh but damaged stand-ins, or only the meshes named `Collision...` when the model has any), so ships and shells hit
+it; the collision is written with your next Save. The window refuses, and says why, a file it cannot read as a model, a model with
+no triangles, a copy of one of your game's models, and a name your game or your mod already uses for scenery (the new type would
+take that one's collision and dock points); nothing is copied then. Undo takes back the collision only, not the copy: delete the
+file from the folder to remove the model. Under the picture, the window says what the new type still lacks: "No dock points yet",
+with where to add them (see "The 3D view of a map"), and "No collision yet" if you undid it.
 
 "Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
 "Height" for where it is, and "Heading" (degrees clockwise from the top of the plan) for which way it faces; mines have no
