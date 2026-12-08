@@ -153,11 +153,24 @@ Works (headless):
   (read only). Rows say retail / extends / overrides / added / new and unsaved; filter and sort. A ship opens through the project and is
   edited with the P2 form on the engine's ship schema (the merged ship, each field badged against the retail or `extends` parent), the problems of that
   file under their fields. A retail ship changed this way is saved as `{"extends": <id>, changed keys}` (tested: only the change).
+- The ship, gun and bullet forms are split into sections (ships: Basics, Combat, Movement, Look and sound, Advanced; guns: Basics,
+  Firing, Range and accuracy, Aiming, Look and sound; bullets: Basics, Look and sound, Advanced) by a PROVISIONAL table in
+  `src/form/groups.rs`, written into the editor's copy of the schema as `x-group` / `x-groups` until the engine's schemas carry them
+  (issue #10). A field that is not set and is optional is listed only with "Show all fields" (per form, for the session); a field
+  with a value here or in the parent, a required one, one with a finding or the focus, or one already shown stays, so a field never
+  moves when it is set or reset. A key with the engine's `x-default-from` reads "not set, the engine fills it in (<source>)".
+- Labels and text boxes (issue #15, editor half): a field's own schema `title` is its label and a schema `x-multiline` (PROVISIONAL
+  name) picks a one-line or a multi-line box. The engine's schemas carry neither yet, so labels are still the key made readable
+  (`core_hp` as "Core HP", the key on hover) and multi-line boxes are still chosen by key name (`description`, `text`, `briefing`,
+  `summary`, `notes`, `intro`), both PROVISIONAL until the engine adds them and a new tag is pinned.
 - New ship: extending an existing one (nothing is written until something changes), or from the author's own GLB, which is copied to
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry
   schema; only the changed entries and keys are saved (merged-path files). New gun or bullet from scratch is the default; it needs every field the game
-  requires before the game loads it (the form does not mark required fields yet: the problems list names what is missing, PROVISIONAL).
+  requires before the game loads it. The form marks those fields `*`, puts them first and opens the sections that hold them, from the
+  schema's `x-required-new` (engine v0.3.1; the engine strips the `required` keyword because a mod file is merged over a parent); an
+  empty one reads "required, not set". The same list marks a new ship's fields (`race`, `core_hp`, `points`, the five physics
+  numbers: PROVISIONAL in the engine). A ship that extends another, or a change to a retail entry, marks nothing: it inherits them.
   Duplicating a retail entry shows a warning after the duplicate was made: the copy is a new key, saved whole, so the mod would carry
   the game's data. A gun's bullet fields get a picker of the bullet ids, drawn once (the form skips those rows). Guns and bullets keep
   separate name boxes for new entries.
@@ -284,7 +297,7 @@ Not done: files that replace a retail file whole (`Replaced` kind, e.g. a hand-m
 base is retail content and reverting would mean writing a copy of it; delete the file instead. Maps and missions are not covered (B5).
 
 Engine requirements: a reference to a retail entry (so a duplicate can be saved as a diff, not whole); required fields marked in the
-schemas (new gun and bullet need them); `authoring` telling which fields are engine extensions (B2) so badges could say retail or extension.
+schemas (done in v0.3.1 as `x-required-new`, which the form uses); `authoring` telling which fields are engine extensions (B2) so badges could say retail or extension.
 
 ## Engine requirements, all packages
 

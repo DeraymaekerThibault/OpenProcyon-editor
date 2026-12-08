@@ -215,6 +215,59 @@ fn the_placing_hint_does_not_push_the_plan_down() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// ---- issue #11: the ship and weapon forms mark what a new file or entry must set ----
+
+/// The Ships tab over the world `name`, with ship `id` selected.
+fn ships_tab(name: &str, m_setup: impl FnOnce(&Path)) -> (Rig<'static, (project_panel::State, openprocyon_editor::ships_panel::State, Focus)>, PathBuf) {
+    let (root, assets, m) = world(name);
+    m_setup(&m);
+    let mut st = openprocyon_editor::ships_panel::State::default();
+    st.selected = Some("Ship_New".into());
+    let import = assets.clone();
+    let rig = Rig::new((1000.0, 3000.0), (open(&m, &assets), st, Focus::default()), move |ui, (ps, st, focus)| {
+        openprocyon_editor::ships_panel::tab(ui, st, ps, focus, Some(&import));
+    });
+    (rig, root)
+}
+
+fn texts_of<S>(rig: &Rig<S>) -> Vec<String> {
+    rig.texts().into_iter().map(|d| d.text).collect()
+}
+
+#[test]
+fn a_new_ship_marks_its_required_fields_puts_them_first_and_says_what_is_missing() {
+    let (mut rig, root) = ships_tab("req_ship", |m| put(m, "ships/Ship_New/ship.json", &json!({"race": "", "points": 5})));
+    rig.settle();
+    let t = texts_of(&rig);
+    for label in ["Race *", "Core HP *", "Points *", "Physics *", "Mass *"] {
+        assert!(t.contains(&label.to_string()), "{label} in {t:?}");
+    }
+    assert!(t.contains(&"required: empty".to_string()), "race is set but empty: {t:?}");
+    assert!(t.iter().any(|x| x.starts_with("required, not set")), "core HP is missing: {t:?}");
+    assert!(y_of_any(&rig, "Required") < y_of_any(&rig, "Core HP *"), "required fields come first");
+    assert!(!t.contains(&"Geometry".to_string()), "an optional field that is not set waits behind Show all fields");
+    // issue #10: Show all fields lists them, in their sections, below the required ones
+    rig.click_text("Show all fields");
+    rig.settle();
+    assert!(y_of_any(&rig, "Physics *") < y_of_any(&rig, "Basics") && y_of_any(&rig, "Basics") < y_of_any(&rig, "Scene"));
+    assert!(y_of_any(&rig, "Advanced") < y_of_any(&rig, "Geometry"));
+    assert!(!t.contains(&"Sight *".to_string()), "an optional field has no mark");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_ship_that_extends_another_inherits_its_fields_and_marks_none() {
+    let (mut rig, root) = ships_tab("req_extends", |m| put(m, "ships/Ship_New/ship.json", &json!({"extends": "Ship_Retail", "points": 12})));
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.contains(&"Points".to_string()) && !t.iter().any(|x| x.ends_with(" *")), "{t:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn y_of_any<S>(rig: &Rig<S>, text: &str) -> f32 {
+    rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.min.y
+}
+
 // ---- step 15: the problems panel shows what `--check-mod --json` says ----
 
 #[test]

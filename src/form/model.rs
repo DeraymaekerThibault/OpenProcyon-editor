@@ -56,6 +56,16 @@ pub struct Node {
     pub description: String,
     /// The schema's `default`, when it has one other than `null`.
     pub default: Option<Value>,
+    /// The field's own `title` (a property's, not the name of a type its `$ref` names), empty when none: the form's label for it.
+    pub title: String,
+    /// The schema's hint that a text holds prose and wants a multi-line box (`x-multiline`, PROVISIONAL name: issue #15 asks the
+    /// engine for it); `None` when the schema says nothing.
+    pub multiline: Option<bool>,
+    /// The section of the form the field belongs in (`x-group`; for now the editor's PROVISIONAL table, [`super::groups`], writes it).
+    pub group: Option<String>,
+    /// Where the engine takes the value when the file leaves the key out (`x-default-from`: `model`, `race_and_size`, ...), when it
+    /// derives one.
+    pub default_from: Option<String>,
 }
 
 impl Node {
@@ -101,10 +111,28 @@ impl Node {
 }
 
 fn any(description: String) -> Node {
-    Node { kind: Kind::Any, optional: false, description, default: None }
+    Node { kind: Kind::Any, optional: false, description, default: None, title: String::new(), multiline: None, group: None, default_from: None }
 }
 
+/// [`resolve_kind`], then the node's own annotations, which win over those of a `$ref`'s target.
 fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
+    let mut node = resolve_kind(root, schema, depth);
+    if let Some(t) = schema["title"].as_str().filter(|t| !t.is_empty()) {
+        node.title = t.to_string();
+    }
+    if let Some(m) = schema["x-multiline"].as_bool() {
+        node.multiline = Some(m);
+    }
+    if let Some(g) = schema["x-group"].as_str() {
+        node.group = Some(g.to_string());
+    }
+    if let Some(f) = schema["x-default-from"].as_str() {
+        node.default_from = Some(f.to_string());
+    }
+    node
+}
+
+fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
     let description = schema["description"].as_str().unwrap_or_default().to_string();
     if depth > MAX_DEPTH {
         return any(description);
@@ -112,6 +140,8 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
     if let Some(r) = schema["$ref"].as_str() {
         let Some(target) = root.pointer(r.trim_start_matches('#')) else { return any(description) };
         let mut node = resolve(root, target, depth + 1);
+        // a definition's title names its type (`GunDoc`), not the field: only the property's own title (added by `resolve`) is a label
+        node.title.clear();
         if !description.is_empty() {
             node.description = description;
         }
@@ -121,7 +151,16 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
         return node;
     }
     let default = schema.get("default").filter(|d| !d.is_null()).cloned();
-    let done = |kind: Kind, optional: bool, description: String, default: Option<Value>| Node { kind, optional, description, default };
+    let done = |kind: Kind, optional: bool, description: String, default: Option<Value>| Node {
+        kind,
+        optional,
+        description,
+        default,
+        title: String::new(),
+        multiline: None,
+        group: None,
+        default_from: None,
+    };
 
     // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; anything else is raw JSON.
     for key in ["anyOf", "oneOf"] {
@@ -218,6 +257,51 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
         _ => Kind::Any,
     };
     done(kind, optional, description, default)
+}
+
+/// The fields a NEW document must set (a ship that extends nothing, a gun or bullet the import does not have), as JSON pointers: the
+/// engine's `x-required-new` annotation at the root of `schema` (dotted paths such as `physics.Mass`). Empty when the schema has none
+/// (`mod.json`). The engine's schemas carry no `required` keyword (a mod file is merged over a parent, so a partial file is valid);
+/// this list is what `check_mod` asks of a new one.
+pub fn required_new(schema: &Value) -> Vec<String> {
+    root_annotation(schema, "x-required-new")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|dotted| edit::pointer(&dotted.split('.').collect::<Vec<_>>()))
+        .collect()
+}
+
+/// The annotation `key` of the document's root object: on the root (the ship), or on the object the root names by `$ref` (a gun's or
+/// bullet's entry schema).
+pub fn root_annotation<'a>(schema: &'a Value, key: &str) -> Option<&'a Value> {
+    schema.get(key).or_else(|| {
+        let r = schema.get("$ref")?.as_str()?;
+        schema.pointer(r.trim_start_matches('#'))?.get(key)
+    })
+}
+
+/// The root object's own schema (the target of its `$ref` when it has one), to write annotations into.
+pub fn root_object_mut(schema: &mut Value) -> &mut Value {
+    match schema.get("$ref").and_then(Value::as_str).map(|r| r.trim_start_matches('#').to_string()) {
+        Some(p) if schema.pointer(&p).is_some() => schema.pointer_mut(&p).expect("checked"),
+        _ => schema,
+    }
+}
+
+/// Whether `ptr` is one of `required` or holds one (a section such as `physics` that has required fields inside).
+pub fn holds_required(required: &[String], ptr: &str) -> bool {
+    required.iter().any(|r| r == ptr || r.starts_with(&format!("{ptr}/")))
+}
+
+/// Whether a value counts as not filled in for a required field: absent, `null` or empty text.
+pub fn is_empty_value(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.trim().is_empty(),
+        Some(_) => false,
+    }
 }
 
 /// The values a constant-like schema allows (`const` or a one-value or many-value `enum`).
@@ -485,6 +569,42 @@ mod tests {
             Value::Array(a) => a.iter().for_each(|c| no_ref(c, root)),
             _ => {}
         }
+    }
+
+    #[test]
+    fn required_new_comes_from_the_schema_annotation() {
+        let ship = required_new(&schema("ship.schema.json"));
+        assert!(ship.contains(&"/race".to_string()) && ship.contains(&"/physics/Mass".to_string()), "{ship:?}");
+        assert!(holds_required(&ship, "/physics") && holds_required(&ship, "/physics/Mass") && !holds_required(&ship, "/sight"));
+        assert!(!holds_required(&ship, "/phys"), "a prefix of a key is not a parent");
+        let guns = required_new(&crate::weapons_panel::entry_schema(&schema("guns.schema.json")));
+        assert!(guns.contains(&"/MuzzleSpeed".to_string()) && guns.contains(&"/visual/pivot".to_string()), "{guns:?}");
+        assert!(required_new(&schema("mod.schema.json")).is_empty());
+        assert!(is_empty_value(None) && is_empty_value(Some(&json!(" "))) && !is_empty_value(Some(&json!(0))) && !is_empty_value(Some(&json!(false))));
+    }
+
+    #[test]
+    fn a_fields_own_title_and_long_text_hint_are_read_and_a_types_title_is_not() {
+        let s = json!({
+            "$defs": {"Doc": {"title": "Doc", "type": "object", "properties": {"x": {"type": "string"}}}},
+            "type": "object",
+            "properties": {
+                "core_hp": {"title": "Core hit points", "type": ["number", "null"]},
+                "notes": {"type": "string", "x-multiline": true},
+                "description": {"type": "string", "x-multiline": false},
+                "part": {"$ref": "#/$defs/Doc"},
+                "named": {"$ref": "#/$defs/Doc", "title": "Named part"},
+                "maybe": {"anyOf": [{"$ref": "#/$defs/Doc"}, {"type": "null"}]}
+            }
+        });
+        let n = Node::from_schema(&s);
+        assert_eq!(n.at("/core_hp").unwrap().title, "Core hit points");
+        assert_eq!(n.at("/notes").unwrap().multiline, Some(true));
+        assert_eq!(n.at("/description").unwrap().multiline, Some(false));
+        assert_eq!(n.at("/core_hp").unwrap().multiline, None);
+        assert_eq!(n.at("/part").unwrap().title, "", "the type's name is not the field's label");
+        assert_eq!(n.at("/named").unwrap().title, "Named part");
+        assert_eq!(n.at("/maybe").unwrap().title, "");
     }
 
     #[test]

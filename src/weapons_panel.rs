@@ -64,6 +64,13 @@ pub fn entry_schema(table_schema: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The schema the form of one entry of `table` is drawn with: [`entry_schema`] with the form's sections ([`crate::form::groups`]).
+pub fn form_schema(table: Table) -> Value {
+    let mut s = entry_schema(&project_panel::schema_named(table.schema_name()));
+    crate::form::groups::annotate(&mut s, if table == Table::Guns { crate::form::groups::GUN } else { crate::form::groups::BULLET });
+    s
+}
+
 /// Edits relative to the entry `name` turned into edits of the table: every pointer gets `/<escaped name>` in front.
 pub fn prefix_edits(name: &str, edits: Vec<Edit>) -> Vec<Edit> {
     edits.iter().map(|e| crate::ships_panel::prefixed(name, e)).collect()
@@ -162,6 +169,16 @@ pub fn hidden_fields(table: Table, entry: &Value) -> Vec<String> {
     if table == Table::Guns { bullet_fields(entry).iter().map(|k| format!("/{}", escape(k))).collect() } else { vec![] }
 }
 
+/// The label of the bullet picker `key`: the key, with the required mark (tinted while no bullet is picked) when `required` (the
+/// pointers a new entry must set) lists it.
+pub fn bullet_label(key: &str, current: &str, required: &[String]) -> egui::RichText {
+    if !required.iter().any(|r| *r == format!("/{}", escape(key))) {
+        return egui::RichText::new(key);
+    }
+    let rich = egui::RichText::new(format!("{key} {}", crate::form::widgets::REQUIRED_MARK));
+    if current.is_empty() { rich.color(crate::theme::WARNING) } else { rich }
+}
+
 /// The edit that sets bullet field `key` of gun `gun` to `bullet`.
 pub fn bullet_pick_edit(gun: &str, key: &str, bullet: &str) -> Edit {
     Edit::set(format!("/{}/{}", escape(gun), escape(key)), json!(bullet))
@@ -221,7 +238,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     if Table::of_file(&focus.rel).is_some() && st.take_focus(focus) {
         *focus = Focus::default();
     }
-    let schemas = st.schemas.get_or_insert_with(|| [Table::Guns, Table::Bullets].map(|t| entry_schema(&project_panel::schema_named(t.schema_name())))).clone();
+    let schemas = st.schemas.get_or_insert_with(|| [Table::Guns, Table::Bullets].map(form_schema)).clone();
     if ps.project.is_none() {
         retail(ui, st, ps, import, &schemas);
         return;
@@ -316,10 +333,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     }
                 }
             });
-            // PROVISIONAL: the form does not mark required fields, so the Problems list is the only pointer.
             ui.weak(format!(
-                "A new {} from scratch needs every field the game requires before it loads (the Problems list at the bottom names any required fields that are still missing).",
-                table.word()
+                "A new {} from scratch must set every field marked {} before the game loads it; they come first in its form.",
+                table.word(),
+                crate::form::widgets::REQUIRED_MARK
             ));
         });
         ui.separator();
@@ -342,11 +359,13 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                             revert = Some(Some(pointer_of_entry.clone()));
                         }
                     }
+                    // an entry the import does not have is new: it must set the engine's required fields (`x-required-new`)
+                    let required = if doc.base.get(&name).is_none() { crate::form::model::required_new(&schemas[table as usize]) } else { vec![] };
                     if table == Table::Guns {
                         for key in bullet_fields(entry) {
                             let current = entry.get(&key).and_then(Value::as_str).unwrap_or("");
                             ui.horizontal(|ui| {
-                                ui.label(&key);
+                                ui.label(bullet_label(&key, current, &required));
                                 egui::ComboBox::from_id_salt(("bullet-pick", &name, &key)).selected_text(if current.is_empty() { "(none)" } else { current }).show_ui(ui, |ui| {
                                     for b in &bullets {
                                         if ui.selectable_label(b == current, b).clicked() && b != current {
