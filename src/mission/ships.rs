@@ -14,9 +14,8 @@
 //!   `primary` is exclusive per owner (one step), a rename of a ship follows the rules' `Group,Unit` references, a delete takes the
 //!   ship out of every group and is refused while a rule names the unit.
 //!
-//! PROVISIONAL: [`ship_types`] scans the `ships/<id>/ship.json` folders of the overlay and the mod (the engine has no list of ship
-//! classes, engine requirement 7; a wrong `type` drops the ship silently, docs/missions.md section 4); the "Player N" / "Ship N"
-//! default names. The human's-ship line ([`human_ship`]) shows the engine's own choice (`campaign::human_ship`), never checks it.
+//! [`ship_types`] is the engine's `authoring::ship_classes` of the merged view (a wrong `type` drops the ship silently,
+//! docs/missions.md section 4). PROVISIONAL: the "Player N" / "Ship N" default names. The human's-ship line ([`human_ship`]) shows the engine's own choice (`campaign::human_ship`), never checks it.
 
 use bevy_egui::egui;
 use serde_json::{Value, json};
@@ -30,8 +29,8 @@ use crate::project::Project;
 
 // ---- reading ----
 
-/// The ship classes a mission can place: every `ships/<id>/ship.json` of the overlay and of the mod, sorted. PROVISIONAL (see the
-/// module doc).
+/// The ship classes a mission can place: the engine's `authoring::ship_classes` of the overlay (import and mod), and of the mod
+/// folder for a ship it gained since the overlay was built; sorted.
 pub fn ship_types(project: &Project) -> Vec<String> {
     crate::ships_panel::project_ship_ids(project)
 }

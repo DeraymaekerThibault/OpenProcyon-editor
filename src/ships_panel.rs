@@ -65,12 +65,9 @@ pub fn ship_id_of(rel: &str) -> Option<&str> {
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
 }
 
-/// Every ship id with a `ships/<id>/ship.json` below `root`.
+/// Every ship id with a `ships/<id>/ship.json` below `root`, sorted: the engine's `authoring::ship_classes` (the loader's own list).
 pub fn list_ship_ids(root: &Path) -> Vec<String> {
-    let Ok(dir) = std::fs::read_dir(root.join("ships")) else { return vec![] };
-    let mut ids: Vec<String> = dir.flatten().filter(|e| e.path().join("ship.json").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    ids.sort();
-    ids
+    openprocyon::authoring::ship_classes(root)
 }
 
 /// Every ship id of the open project: [`list_ship_ids`] of the overlay and of the mod folder (a ship the mod gained since the
