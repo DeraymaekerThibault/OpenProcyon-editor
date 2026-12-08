@@ -837,16 +837,17 @@ fn typed_for_another(edit: &mut Option<(String, String)>, id: &str) -> Option<(S
 }
 
 /// One frame of ship `id`'s "Name in game" box after it is drawn with `text`: kept in `edit` while focused; once left, the ship and
-/// the text to write, unless the box was left with Esc, which drops it.
+/// the text to write, unless the box was left with Esc, which drops it. Typed text in a box that lost its focus unseen (in a frame
+/// the box was not drawn) counts as left.
 fn name_box_step(edit: &mut Option<(String, String)>, id: &str, text: String, focused: bool, left: bool, escape: bool) -> Option<(String, String)> {
     if focused {
         *edit = Some((id.to_string(), text));
         return None;
     }
-    if !left {
+    let typed = edit.take().is_some();
+    if !(left || typed) {
         return None;
     }
-    *edit = None;
     (!escape).then(|| (id.to_string(), text))
 }
 
@@ -1005,6 +1006,11 @@ mod tests {
         assert_eq!(edit, None, "and drops the text");
         name_box_step(&mut edit, "Ship_B", "Bravo".into(), true, false, false);
         assert_eq!(name_box_step(&mut edit, "Ship_B", "Bravo".into(), false, true, false), Some(("Ship_B".into(), "Bravo".into())), "Enter or a click elsewhere writes");
+        // focus lost in a frame the box was not drawn: the next frame shows the box unfocused with the typed text, which is written
+        name_box_step(&mut edit, "Ship_B", "Charlie".into(), true, false, false);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Charlie".into(), false, false, false), Some(("Ship_B".into(), "Charlie".into())));
+        assert_eq!(edit, None);
+        assert_eq!(name_box_step(&mut edit, "Ship_B", "Bravo".into(), false, false, false), None, "an untouched box writes nothing");
     }
 
     /// A synthetic import with two ships, one with a model, and an empty mod folder.

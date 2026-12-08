@@ -27,7 +27,7 @@ pub fn current(project: &mut Project, id: &str) -> Option<String> {
 }
 
 /// The id the name is written under: the ship's own `display_name` when the mod gave it (not inherited from the ship below, not one
-/// of the game's ids, whose text other screens may share), else [`derived_key`].
+/// of the game's ids, whose text other screens may share, not the id the editor gives another ship), else [`derived_key`].
 fn key_for(project: &mut Project, id: &str) -> Result<String, String> {
     let ship = project.open_doc(&ship_rel(id))?;
     let doc = &project.docs[ship];
@@ -35,9 +35,15 @@ fn key_for(project: &mut Project, id: &str) -> Result<String, String> {
     let strings = project.open_doc(STRINGS_REL)?;
     let retail = |k: &str| project.docs[strings].base.get(k).is_some();
     Ok(match own {
-        Some(k) if !k.is_empty() && !retail(&k) => k,
+        Some(k) if !k.is_empty() && !retail(&k) && !another_ships_key(&k, id) => k,
         _ => derived_key(id),
     })
+}
+
+/// Whether `key` is the id [`derived_key`] gives a ship other than `id` (a `display_name` typed or copied from that ship): writing
+/// under it would rename that ship too.
+fn another_ships_key(key: &str, id: &str) -> bool {
+    key != derived_key(id) && key.starts_with("MODSHIP_") && key.ends_with("_NAME")
 }
 
 /// Sets the ship's name in game to `text`: its `display_name` and the text in the mod's string table, as one undo step.
@@ -112,5 +118,12 @@ mod tests {
         let errors: Vec<_> = check_mod(&m, Some(&assets)).into_iter().filter(|f| f.level == Level::Error).collect();
         assert!(errors.is_empty(), "{errors:#?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn another_ships_name_id_is_not_reused() {
+        assert!(another_ships_key("MODSHIP_Ship_B_NAME", "Ship_C"));
+        assert!(!another_ships_key("MODSHIP_Ship_C_NAME", "Ship_C"));
+        assert!(!another_ships_key("MY_NAME", "Ship_C"));
     }
 }
