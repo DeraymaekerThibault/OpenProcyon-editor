@@ -47,6 +47,10 @@ pub struct State {
     outlines: crate::map::outline::Cache,
     /// The scenery type being placed: the next click on empty space adds one.
     place: Option<String>,
+    /// "Add ship": the owner (a player index) and the class picked, and whether the next click on empty space places one.
+    ship_owner: Option<usize>,
+    ship_type: Option<String>,
+    ship_armed: bool,
     cat: Option<(PathBuf, Catalogue)>,
     turn_deg: f32,
     // T6 hook (map settings): the form's own state.
@@ -99,6 +103,9 @@ impl Default for State {
             browser: Default::default(),
             outlines: Default::default(),
             place: None,
+            ship_owner: None,
+            ship_type: None,
+            ship_armed: false,
             cat: None,
             turn_deg: 15.0,
             settings: settings::State::default(),
@@ -129,6 +136,7 @@ impl State {
         self.shape = [0; 4];
         self.fit = true;
         self.place = None;
+        (self.ship_owner, self.ship_armed) = (None, false);
         self.turning = None;
         // T7
         self.players.reset();
@@ -339,6 +347,18 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     });
     // The Add group: drawn before the map is read for this frame, because the nebula and mine tools take the project mutably. One
     // placing tool at a time: choosing one switches the others off. The 3D view does not place: the group is greyed out there.
+    // "Add ship": its owner and class are asked for before the button is enabled; a map with a mission refuses it.
+    let ship_types = crate::mission::ships::picker_order(&crate::mission::ships::ship_types(project));
+    let (ship_owners, ship_refusal) = match maps::merged_view(project, &id) {
+        Some(map) => (
+            (0..doc::players(map).len()).map(|i| players::player_label(map, i)).collect::<Vec<_>>(),
+            crate::map::ships::add_refusal(map, matches!(owners, owner::Owners::Mission(_)), st.ship_owner, st.ship_type.as_deref(), &ship_types),
+        ),
+        None => (vec![], Some("No map open.".to_string())),
+    };
+    if ship_refusal.is_some() {
+        st.ship_armed = false;
+    }
     crate::layout::group_row(ui, "Add", "Put something new on the map: choose what, then click the plan", |ui| {
         let in_3d = st.v3.on;
         ui.add_enabled_ui(!in_3d, |ui| {
@@ -352,6 +372,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             if crate::map_edit::t8_tools::add_tools(ui, &mut st.t8, project, &id) {
                 st.place = None;
                 st.players.armed = None;
+                st.ship_armed = false;
             }
             // T7: a player and its start, as "Add player on plan" in "Players and teams" does
             let armed = st.players.armed == Some(players::Arm::NewPlayer);
@@ -360,7 +381,41 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             if r.clicked() {
                 st.place = None;
                 st.t8.stop();
+                st.ship_armed = false;
                 t7_action = Some(players::Action::Arm(players::Arm::NewPlayer));
+            }
+            // a ship of a set fleet: whose, which class, then the plan
+            ui.separator();
+            let whose = st.ship_owner.and_then(|p| ship_owners.get(p)).map_or("owner...", String::as_str);
+            crate::layout::fixed_width(ui, 100.0, |ui| {
+                egui::ComboBox::from_id_salt("map-ship-owner")
+                    .selected_text(whose)
+                    .width(100.0)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for (i, n) in ship_owners.iter().enumerate() {
+                            if ui.selectable_label(st.ship_owner == Some(i), n).clicked() {
+                                st.ship_owner = Some(i);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Whose ship: a player of the map (written as ships[].player)");
+            });
+            let ty = st.ship_type.clone().unwrap_or_default();
+            if let Some(t) = crate::mission::ships::type_picker_fixed(ui, egui::Id::new("map-ship-type"), &ty, &ship_types, 110.0) {
+                st.ship_type = Some(t);
+            }
+            let r = crate::layout::add_unless(ui, ship_refusal.as_deref(), egui::Button::new("Ship").selected(st.ship_armed)).on_hover_text(
+                "Place a ship of the owner and type picked beside it: then click the plan. A map that is not open (\"assemble\" off) gives each player the ships placed for it",
+            );
+            if r.clicked() {
+                st.place = None;
+                st.t8.stop();
+                st.players.armed = None;
+                st.ship_armed = true;
+                st.error = None;
+                st.info.clear();
             }
         })
         .response
@@ -377,6 +432,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // The plan as the document is now: undo, redo and outside changes show at once. A base's label says whom it belongs to.
     let mut scene = view2d::build_scene(map);
     owner::label_owners(&mut scene, map, owners.names());
+    crate::map::ships::label_owners(&mut scene, map);
     let now = view2d::shape(map);
     if now != st.shape {
         st.shape = now;
@@ -443,6 +499,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     }
     if st.players.armed.is_some() {
         st.place = None;
+        st.ship_armed = false;
     }
     // end T7
 
@@ -523,12 +580,17 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     if let (Some(ty), Some(cursor), None) = (st.place.clone(), out.cursor_world, out.hovered) {
         ghost(ui, st, project, &scene, &ty, cursor, rect);
     }
+    // While placing a ship: a ring where a click would put it.
+    if let (true, Some(cursor), None) = (st.ship_armed, out.cursor_world, out.hovered) {
+        let at = view2d::placement_pos(cursor, &scene, &st.view.snap);
+        ui.painter_at(rect).circle_stroke(st.view.to_screen(rect, at), 8.0, egui::Stroke::new(1.0, Color32::from_rgb(120, 200, 255)));
+    }
     let (typing, hovering) = (ui.ctx().egui_wants_keyboard_input(), out.response.hovered());
     let (delete_key, escape) = ui.input(|i| (i.key_pressed(egui::Key::Delete), i.key_pressed(egui::Key::Escape)));
     if delete_key && !typing && hovering {
         act = Some(Act::Delete);
     }
-    if escape && st.place.take().is_some() {
+    if escape && (st.place.take().is_some() || std::mem::take(&mut st.ship_armed)) {
         st.info = "Placing stopped.".into();
     }
     // T7: Esc stops a start being placed; the formation preview is drawn over the plan
@@ -583,6 +645,21 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         && let (Some(ty), Some(at)) = (st.place.clone(), out.cursor_world)
     {
         place_at(st, project, &id, &scene, &ty, at, ui.input(|i| i.modifiers.shift));
+    } else if out.response.clicked_by(egui::PointerButton::Primary)
+        && out.hovered.is_none()
+        && st.ship_armed
+        && let Some(cursor) = out.cursor_world
+    {
+        let at = view2d::placement_pos(cursor, &scene, &st.view.snap);
+        match crate::map::ships::add_ship(project, &id, st.ship_owner, st.ship_type.as_deref(), at) {
+            Ok(index) => {
+                st.select_next = vec![Ref::new(Array::Ships, index)];
+                st.error = None;
+                st.info = format!("Placed {} at {:.0}, {:.0}.", st.ship_type.as_deref().unwrap_or_default(), at[0], at[1]);
+                st.ship_armed = ui.input(|i| i.modifiers.shift);
+            }
+            Err(e) => st.error = Some(e),
+        }
     }
     // T8 begin: nebula polygons and the nebula and mine tools, on top of the plan (they take the pointer only while a tool is on)
     crate::map_edit::t8_tools::overlay(ui, &mut st.t8, project, &id, &st.view, rect);
@@ -615,6 +692,9 @@ fn mode_text(st: &State, selection: &str) -> String {
     }
     if let Some(t) = st.t8.mode_text() {
         return t;
+    }
+    if st.ship_armed {
+        return format!("Click the plan to place {} for the owner picked. Shift places more than one; Esc stops.", st.ship_type.as_deref().unwrap_or("a ship"));
     }
     match (st.players.armed, &st.place) {
         (Some(players::Arm::NewPlayer), _) => return "Click the plan where the new player's start goes. Esc stops.".into(),
@@ -890,6 +970,7 @@ fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
         Some(crate::map::browser::Act::Pick(t)) => {
             st.t8.stop();
             st.players.armed = None;
+            st.ship_armed = false;
             st.error = None;
             st.info.clear(); // what a click does now is on the mode line
             st.place = Some(t);

@@ -421,6 +421,13 @@ pub const TEAM_NAME_KEY: &str = "name_id";
 /// The key of the owner of a pre-placed ship, as the last pointer segment of an edit.
 pub const SHIP_PLAYER_KEY: &str = "player";
 
+/// A new pre-placed ship of class `ty` for player `owner` at `pos` (engine `MapShipDoc`: `type`, `player`, `pos`; `id` is the
+/// project's to give). No `rot`: the engine turns a placed fleet to its player's `forward`, and no `name` or `primary`: the class's
+/// name pool and the map order stand in for them (v0.3.1 `menu/skirmish.rs` `placed_fleet`).
+pub fn new_ship(ty: &str, owner: usize, pos: [f64; 3]) -> Value {
+    serde_json::json!({"type": ty, SHIP_PLAYER_KEY: owner, "pos": pos})
+}
+
 /// The key of the owner of a scenery object (a base): an index into the map's (or its mission's) players, -1 for nobody.
 pub const OBJECT_PLAYER_KEY: &str = "player";
 
