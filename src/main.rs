@@ -16,8 +16,8 @@ use openprocyon::authoring::ENGINE_VERSION;
 struct Assets {
     dir: Option<PathBuf>,
     status: Imported,
-    /// `PROCYON_ASSETS` when it names no folder: the lookup went on without it, and the setup line says so.
-    env_ignored: Option<PathBuf>,
+    /// `PROCYON_ASSETS` when it names no folder: the game still uses it (and finds nothing), so the setup line is an error.
+    env_missing: Option<PathBuf>,
 }
 
 /// The engine's rule (`run` in its lib.rs): only the per-user folder the download imports into must carry this version's stamp;
@@ -35,13 +35,13 @@ fn status_of(dir: &std::path::Path, env_set: bool, user_assets: Option<&std::pat
 /// folder); the stamp rule above needs to know whether the folder found is the per-user one.
 fn find_assets() -> Assets {
     let env = std::env::var_os("PROCYON_ASSETS").map(PathBuf::from);
-    let env_ignored = env.filter(|d| !d.is_dir());
-    // a PROCYON_ASSETS that names no folder is passed over by the lookup, so the folder found is not the variable's
-    let env_set = std::env::var_os("PROCYON_ASSETS").is_some() && env_ignored.is_none();
+    let env_set = env.is_some();
+    // the game uses PROCYON_ASSETS as it is even when it names no folder (and then finds no import): so does this check
+    let env_missing = env.filter(|d| !d.is_dir());
     let user = openprocyon::campaign::user_dir().map(|d| d.join("assets"));
-    let dir = openprocyon::authoring::base_assets().or_else(|| user.clone());
+    let dir = env_missing.clone().or_else(openprocyon::authoring::base_assets).or_else(|| user.clone());
     let status = dir.as_deref().map_or(Imported::Missing, |d| status_of(d, env_set, user.as_deref(), ENGINE_VERSION));
-    Assets { dir, status, env_ignored }
+    Assets { dir, status, env_missing }
 }
 
 /// The command-line flags (`startup::parse`), kept for the systems that act on them.
@@ -244,13 +244,13 @@ fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
 
 /// The Start screen's setup checks: the imported assets and the game binary (for play-testing).
 fn setup_checks(ctx: &egui::Context, assets: &Assets, playtest: &mut playtest_panel::State) -> Vec<project_panel::SetupCheck> {
-    vec![project_panel::import_check(assets.dir.as_deref(), &assets.status, assets.env_ignored.as_deref()), playtest_panel::setup_check(ctx, playtest)]
+    vec![project_panel::import_check(assets.dir.as_deref(), &assets.status, assets.env_missing.as_deref()), playtest_panel::setup_check(ctx, playtest)]
 }
 
 /// The Mod tab's first lines: where the imported assets are and whether they can be used.
 /// The same words as the Start screen's import line ([`project_panel::import_check`]).
 fn import_status(ui: &mut egui::Ui, assets: &Assets) {
-    let c = project_panel::import_check(assets.dir.as_deref(), &assets.status, assets.env_ignored.as_deref());
+    let c = project_panel::import_check(assets.dir.as_deref(), &assets.status, assets.env_missing.as_deref());
     if c.ok {
         ui.weak(&c.detail);
     } else {

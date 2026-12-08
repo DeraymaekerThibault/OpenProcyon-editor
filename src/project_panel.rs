@@ -823,27 +823,26 @@ pub struct SetupCheck {
 }
 
 /// The setup line of the imported assets in `dir` (`None`: the system has no per-user folder), whose state is `status`. The
-/// editor never imports or writes to the import: the engine's first run does the import. `env_ignored`: a `PROCYON_ASSETS` that
-/// names no folder, which the lookup passed over (the detail says so instead of suggesting to set it).
-pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported, env_ignored: Option<&Path>) -> SetupCheck {
+/// editor never imports or writes to the import: the engine's first run does the import. `env_missing`: a `PROCYON_ASSETS` that
+/// names no folder; the game uses it all the same and finds no import, so the line is an error whatever `status` says.
+pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported, env_missing: Option<&Path>) -> SetupCheck {
     use openprocyon::authoring::ENGINE_VERSION;
     use openprocyon::setup::Imported;
+    if let Some(v) = env_missing {
+        return SetupCheck {
+            ok: false,
+            text: "PROCYON_ASSETS names a folder that does not exist: play-tests will fail until you fix or remove it.".into(),
+            detail: format!("PROCYON_ASSETS is set to {} (in .env or your environment); the game reads the import from there.", v.display()),
+            link: None,
+            action: None,
+        };
+    }
     let dir = dir.map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
     let link = Some(("Download OpenProcyon", GAME_DOWNLOAD_HELP));
-    let elsewhere = match env_ignored {
-        Some(v) => format!("PROCYON_ASSETS is set to {}, which does not exist, so it is ignored. Fix or remove it in .env or your environment.", v.display()),
-        None => "Imported somewhere else? Set PROCYON_ASSETS to that folder.".into(),
-    };
+    let elsewhere = "Imported somewhere else? Set PROCYON_ASSETS to that folder.";
     match status {
         Imported::Ready => {
-            let ignored = if env_ignored.is_some() { format!(" {elsewhere}") } else { String::new() };
-            SetupCheck {
-                ok: true,
-                text: "Your game is imported.".into(),
-                detail: format!("Imported assets: {dir}. The editor only reads them.{ignored}"),
-                link: None,
-                action: None,
-            }
+            SetupCheck { ok: true, text: "Your game is imported.".into(), detail: format!("Imported assets: {dir}. The editor only reads them."), link: None, action: None }
         }
         Imported::Outdated { version, .. } => SetupCheck {
             ok: false,
