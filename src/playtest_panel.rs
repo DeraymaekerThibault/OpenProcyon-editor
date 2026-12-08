@@ -962,7 +962,7 @@ pub fn export_section(ui: &mut egui::Ui, st: &mut State, project: &mut crate::pr
     ui.horizontal(|ui| {
         ui.label(project.last_check());
         let why = project.checking().then_some("A check is running: wait for it to finish.");
-        if crate::layout::add_unless(ui, why, egui::Button::new("Check")).on_hover_text("Check the mod again").clicked() {
+        if crate::layout::add_unless(ui, why, egui::Button::new("Check the mod")).on_hover_text("Check the mod again (as the Check button of the status bar)").clicked() {
             project.check();
         }
     });
@@ -1249,7 +1249,7 @@ mod tests {
         // a broken file in the mod: the check finds an error in it
         std::fs::create_dir_all(dir.join("m/ships")).unwrap();
         std::fs::write(dir.join("m/ships/Broken.json"), "{ not json").unwrap();
-        h.get_by_label("Check").click();
+        h.get_by_label("Check the mod").click();
         h.run();
         assert!(h.state().1.checking(), "the Check button beside the line starts a check");
         let t = std::time::Instant::now();

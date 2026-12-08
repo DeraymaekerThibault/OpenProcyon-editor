@@ -504,8 +504,8 @@ There is no multiplayer play-test: the editor starts one game on your computer.
    anyway" first.
 
 Under "Export", a line says what the last mod check found ("Last check: 2 errors, 0 warnings."), or "Not checked since the
-last change." after an edit, or "Not checked yet."; its "Check" button checks the mod again. It is there to read before you
-share: errors do not stop the export. The problems list at the bottom of the window says what each one is.
+last change." after an edit, "Checking the mod..." while a check runs, or "Not checked yet."; its "Check the mod" button checks
+the mod again. It is there to read before you share: errors do not stop the export. The problems list at the bottom of the window says what each one is.
 
 The zip unzips into the game's mods folder, which sits next to the imported game in your OpenProcyon folder (PROVISIONAL: how
 the game lists and turns on mods is the game's own; check its mod menu).
