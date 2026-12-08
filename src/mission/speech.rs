@@ -403,7 +403,16 @@ fn speech_row(ui: &mut egui::Ui, id: egui::Id, mission: &str, name: &str, entry:
         ui.horizontal(|ui| {
             ui.label("Copy in");
             ui.add(egui::TextEdit::singleline(&mut src).hint_text("path of your .ogg").desired_width(260.0));
-            if ui.button("Copy to the mod").clicked() {
+            // A chosen file goes in the box and is copied at once, by the same action as a typed path.
+            let mut copy = false;
+            if ui.button("Choose...").on_hover_text("Pick your .ogg file and copy it into the mod").clicked()
+                && let Some(f) = rfd::FileDialog::new().add_filter("Ogg Vorbis sound", &["ogg"]).pick_file()
+            {
+                src = f.display().to_string();
+                copy = true;
+            }
+            copy |= ui.button("Copy to the mod").on_hover_text("Copy the file whose path is in the box").clicked();
+            if copy {
                 actions.push(Action::Import(name.to_string(), src.clone(), suggest_file(mission, name)));
             }
         });

@@ -311,7 +311,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str, 
     ui.label(format!("Backdrop picture (star map): {}", if doc::has_backdrop(&map) { "on" } else { "off" })).on_hover_text(hint("/backdrop"));
     ui.horizontal_wrapped(|ui| {
         ui.add(egui::TextEdit::singleline(&mut st.picture).hint_text("path of a .png").desired_width(220.0));
-        if ui.button("Browse").clicked()
+        if ui.button("Choose...").on_hover_text("Pick a .png picture; then \"Copy into the mod\"").clicked()
             && let Some(f) = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).pick_file()
         {
             st.picture = f.display().to_string();

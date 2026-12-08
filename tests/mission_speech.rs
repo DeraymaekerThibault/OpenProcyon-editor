@@ -2,6 +2,8 @@
 //! hex, no `.ogg` is committed): entries, the rename that follows the rules in one step, the sound copy through the guard and the duration
 //! read from the file.
 
+mod common;
+
 use openprocyon_editor::mission::doc::{self as mdoc, MediaTable};
 use openprocyon_editor::mission::project::{media_rel, mission_rel, new_mission, open_mission};
 use openprocyon_editor::mission::rules::{Target, append_rule};
@@ -225,4 +227,32 @@ fn a_retail_media_adds_and_changes_entries_but_cannot_remove_or_rename() {
     assert_eq!(saved["speech"]["HINT"]["text"], "Hold the line");
     assert!(saved["speech"].get("NEW").is_some());
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn copy_in_has_a_choose_button_and_a_typed_path_is_copied_by_the_same_action() {
+    use bevy_egui::egui;
+    let (root, mut p) = setup("choose");
+    new_mission(&mut p, "own", None).unwrap();
+    speech::add_entry(&mut p, "own", MediaTable::Speech, "Gate Open").unwrap();
+    let src = root.join("mine.ogg");
+    std::fs::write(&src, tone()).unwrap();
+    let mut rig = common::Rig::new((900.0, 1200.0), p, |ui, p| {
+        egui::ScrollArea::vertical().show(ui, |ui| speech::show(ui, p));
+    });
+    openprocyon_editor::mission::rules_view::state(rig.ctx()).lock().unwrap().mission = Some("own".into());
+    rig.settle();
+    rig.click_text("Gate Open");
+    rig.settle();
+    let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
+    assert!(texts.contains(&"Choose...".to_string()), "{texts:?}");
+    // the box, typed into, then "Copy to the mod": the action a chosen file also takes
+    rig.click_text("path of your .ogg");
+    rig.type_text(&src.display().to_string());
+    rig.click_text("Copy to the mod");
+    rig.settle();
+    let p = rig.state();
+    assert_eq!(media(p, "own")["speech"]["Gate Open"]["file"], "own_gate_open");
+    assert_eq!(std::fs::read(root.join("mod/maps/own/speech/own_gate_open.ogg")).unwrap(), tone());
+    let _ = std::fs::remove_dir_all(&root);
 }

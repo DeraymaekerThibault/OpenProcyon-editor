@@ -349,8 +349,8 @@ ending: every required task done wins, a required task failed loses.
 ### Speech and messages
 
 On "Speech and messages", type a name and click "Add" under "Speech". Open the line and type its "Text". For a spoken line, tick
-"spoken" next to "Duration", type the path of your own `.ogg` file in "Copy in" and click "Copy to the mod", then "Read from the
-.ogg" sets the length. "Face" chooses who speaks. "Messages (end texts)" and "Ship names" work the same way. The "Dialogue"
+"spoken" next to "Duration", click "Choose..." next to "Copy in" and pick your own `.ogg` file (or type its path in the box and
+click "Copy to the mod"), then "Read from the .ogg" sets the length. "Face" chooses who speaks. "Messages (end texts)" and "Ship names" work the same way. The "Dialogue"
 template plays three speech lines one after another.
 
 ### Play-test the mission
