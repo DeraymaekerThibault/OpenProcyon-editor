@@ -745,7 +745,7 @@ impl Project {
         if doc.base.is_null() {
             return Err(format!("{rel}: nothing is below this file, so there is nothing to revert to"));
         }
-        let (base, label) = (doc.base.clone(), if doc.is_retail_layer() { format!("Revert {rel} to retail") } else { format!("Revert {rel} to its parent") });
+        let (base, label) = (doc.base.clone(), if doc.is_retail_layer() { format!("Revert {rel} to the original") } else { format!("Revert {rel} to its parent") });
         self.do_step(rel, &label, vec![Edit::set("", base)])
     }
 
@@ -1332,7 +1332,7 @@ mod tests {
         assert_eq!(p.save().written, [rel]);
         assert!(m.join(rel).is_file());
         p.revert_file(rel).unwrap();
-        assert_eq!(p.undo_label(), Some("Revert ships/Ship_X/ship.json to retail"));
+        assert_eq!(p.undo_label(), Some("Revert ships/Ship_X/ship.json to the original"));
         assert_eq!(p.doc(rel).unwrap().edited["speed"], 3);
         assert!(p.doc(rel).unwrap().dirty);
         // undo of the revert is one step and restores the edit

@@ -69,11 +69,11 @@ if you hit it, add the point again in the view instead.
 2. Type a name in the "New bullet" box, click "New bullet from scratch". The entry opens in a form.
 3. The new entry is nearly empty. The fields a new entry must set are marked `*`, come first and read "required, not set"
    until you set them (the "Visual *" section of a gun opens by itself); after a save or "Check" the problems drawer names them
-   too, and each message shows under its field. Fill those fields. Fill them from what you know of the game's data, or look at a retail bullet in
-   the same tab for the sort of values. Do not use "Duplicate selected" on a retail entry: it shows a warning
+   too, and each message shows under its field. Fill those fields. Fill them from what you know of the game's data, or look at an original bullet (tagged
+   `[original]`) in the same tab for the sort of values. Do not use "Duplicate selected" on an original entry: it shows a warning
    because the copy would carry the game's data.
 4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields marked `*`. The bullet fields have
-   a picker listing the bullet ids: pick yours. Click your bullet's name.
+   a picker ("Bullet") listing the bullet ids: pick yours. Click your bullet's name.
 5. Save.
 
 ## 4. Mount the gun on the ship

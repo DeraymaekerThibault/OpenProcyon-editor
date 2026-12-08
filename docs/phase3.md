@@ -281,14 +281,14 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   overridden and added fields (sets the base's value back, or removes the key the base lacks). A reset key leaves the saved file: the
   diff drops a key the mod wrote that now equals the base (a key that always equalled it stays as its author wrote it), also nested keys,
   entries and hand-written `set` pointers.
-- Revert per file: "Revert file to retail" (ship, weapons table, layer list) takes the whole document back to what is below it as one
-  undo step; "Revert <entry> to retail" does that for one gun or bullet. Saving then deletes the mod's file (and folders it leaves empty)
+- Revert per file: "Revert to original" (ship), "Revert all guns to original" (weapons table), "Revert file" (layer list) takes the whole document back to what is below it as one
+  undo step; "Revert <entry> to original" does that for one gun or bullet. Saving then deletes the mod's file (and folders it leaves empty)
   when it was a retail ship's `extends`-itself file with only `extends` left, or a merged table with no entry left; a clone extending
   another ship goes back to its parent but stays; a ship new in the mod has nothing to revert to and offers nothing. Deletion goes through
   the guard and shows as "deleted: back to the original".
 - A document is unsaved only when saving would change the file: undoing back, or resetting every field by hand, is clean again.
 
-Also: the weapons tab keeps its buttons in place (the file's "Revert file to retail" above the list, the entry's next to the entry form,
+Also: the weapons tab keeps its buttons in place (the file's "Revert all guns to original" above the list, the entry's next to the entry form,
 both drawn disabled instead of disappearing); the 3D header counts shown layers ("10 layers (+2 damage variants)").
 
 Not verified here: all windows, the badges' look, file dialogs, anything against a real import, typing with a real keyboard (the focus
