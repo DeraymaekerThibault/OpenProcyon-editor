@@ -89,6 +89,13 @@ Works (headless):
 - Layer view from the engine's `ModReport` (overridden, merged, extends, added, textures, skipped with the reason) plus unsaved files.
 - Problems panel fed by `authoring::check_mod` on a background thread (on open, after each save, on "Check"); errors first, the
   suggestion as "did you mean"; a click sets `Focus { file, path }`, which the ship and weapon editors (P4) open.
+  A misspelt key whose finding carries the engine's nearest known key (`suggestion`, confirmed by the engine's
+  `unknown_key_findings` over the editor's document) has a "Fix" button on its row: it renames the key as one undoable step
+  ("Rename sigth to sight") and checks again. Ships, guns, bullets and `mod.json` only (the files with a schema form).
+  The drawer is closed while the mod has no error or warning (warnings from the game's own files do not count) and opens by itself
+  when a finished check finds problems where the one before found none; one the user closed stays closed while problems remain.
+  Only a finished check changes it (checks never run while typing), so it does not jump as fields are edited. The counts in the
+  mod bar open and close it.
 
 Not verified here: the panels and dialogs in a window, overlay rebuild time on a full import, `extends` parents from a real import.
 

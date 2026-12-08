@@ -559,3 +559,141 @@ fn a_new_gun_from_scratch_carries_the_schema_defaults_of_its_required_fields_and
     assert_eq!(entry(&rig), None, "one undo takes the whole new entry back");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- the 3D ship view's side panel stops at the bottom of its space and its point list scrolls ----
+
+#[test]
+fn the_ship_view_controls_stay_inside_a_low_panel_and_the_point_list_scrolls() {
+    use openprocyon_editor::ship_view::{ShipView, panel};
+    let guns: serde_json::Map<String, Value> = (0..20).map(|i| (format!("G{i:02}"), json!({"gun": "X", "pos": [0, i, 0], "rot": [0, 0, 0]}))).collect();
+    let view = ShipView { ship: json!({ "guns": guns }), ..ShipView::default() };
+    // as in the editor: the problems drawer at the bottom first, then the side panel beside the 3D view
+    let (h, drawer) = (620.0, 100.0);
+    let mut rig = Rig::new((600.0, h), view, move |ui, view| {
+        egui::Panel::bottom("drawer").exact_size(drawer).show(ui, |ui| ui.label("drawer"));
+        egui::Panel::right("side").show(ui, |ui| panel::controls(ui, view));
+    });
+    let side = egui::containers::panel::PanelState::load(rig.ctx(), egui::Id::new("side")).expect("the side panel was drawn").outer_rect;
+    assert!(side.max.y <= h - drawer + 0.5, "the side panel ends at {}, under the drawer's top {}", side.max.y, h - drawer);
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "gun: G00") && !t.iter().any(|x| x == "gun: G19"), "the list shows its first rows: {t:?}");
+    let over = rig.texts().into_iter().find(|d| d.text == "gun: G00").unwrap().rect.center();
+    for _ in 0..10 {
+        rig.wheel_at(over, egui::vec2(0.0, -80.0));
+        rig.settle();
+    }
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "gun: G19"), "the wheel over the list brings its last row in: {t:?}");
+}
+
+// ---- a misspelt key is fixed from the problems list, as one undoable step (roadmap B3) ----
+
+/// Frames until the check under way has finished and its findings are in.
+fn wait_check<S>(rig: &mut Rig<S>, ps: impl Fn(&S) -> &project_panel::State) {
+    for _ in 0..400 {
+        rig.frame();
+        if !ps(rig.state()).checking() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    rig.settle();
+}
+
+#[test]
+fn a_misspelt_key_has_a_fix_button_that_renames_it_and_one_undo_takes_it_back() {
+    let (root, assets, m) = world("fix");
+    put(&assets, "data/weapons/guns.json", &json!({"Gun_A": {"MuzzleSpeed": 10}}));
+    // a misspelt key (the engine names the nearest key) and a misspelt gun name (the engine names the nearest gun: a value, not a key)
+    put(&m, "ships/Ship_Typo/ship.json", &json!({"extends": "Ship_Retail", "sigth": 5, "guns": {"M": {"gun": "Gun_Ax", "pos": [0, 0, 0], "rot": [0, 0, 0]}}}));
+    let mut rig = Rig::new((900.0, 400.0), (open(&m, &assets), Focus::default()), |ui, (ps, focus)| {
+        ps.tick(0.0);
+        project_panel::problems_panel(ui, ps, focus);
+    });
+    wait_check(&mut rig, |s| &s.0);
+    let found = rig.state().0.findings.clone();
+    let typo = found.iter().find(|f| f.pointer == "/sigth").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(typo.suggestion.as_deref(), Some("sight"));
+    let gun = found.iter().find(|f| f.pointer == "/guns/M/gun").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(gun.suggestion.as_deref(), Some("Gun_A"), "the other finding has a suggestion too");
+    // only the misspelt key has the button
+    assert_eq!(texts_of(&rig).iter().filter(|t| *t == "Fix").count(), 1, "{:?}", texts_of(&rig));
+    let fix_y = rig.texts().into_iter().find(|d| d.text == "Fix").unwrap().rect.center().y;
+    let row_y = rig.texts().into_iter().find(|d| d.text.contains("unknown key 'sigth'")).unwrap().rect.center().y;
+    assert!((fix_y - row_y).abs() < 4.0, "the button is on the misspelt key's row");
+    let hover = hovering(&mut rig, "Fix");
+    assert!(hover.iter().any(|t| t == "Rename sigth to sight, in ships/Ship_Typo/ship.json. One Undo takes it back."), "{hover:?}");
+    rig.click_text("Fix");
+    {
+        let ps = &rig.state().0;
+        let p = ps.project.as_ref().unwrap();
+        let doc = &p.doc("ships/Ship_Typo/ship.json").unwrap().edited;
+        assert_eq!((doc.get("sight"), doc.get("sigth")), (Some(&json!(5)), None), "renamed, value kept");
+        assert_eq!(p.undo_label(), Some("Rename sigth to sight"));
+        assert!(ps.checking(), "the mod is checked again");
+    }
+    wait_check(&mut rig, |s| &s.0);
+    assert!(!rig.state().0.findings.iter().any(|f| f.pointer == "/sigth"), "the check no longer finds it");
+    assert!(rig.state().0.findings.iter().any(|f| f.pointer == "/guns/M/gun"), "the gun is still wrong");
+    assert!(!texts_of(&rig).contains(&"Fix".to_string()), "no fix left");
+    // one undo takes it back
+    let p = rig.state_mut().0.project.as_mut().unwrap();
+    assert_eq!(p.undo().as_deref(), Some("Rename sigth to sight"));
+    let doc = &p.doc("ships/Ship_Typo/ship.json").unwrap().edited;
+    assert_eq!((doc.get("sigth"), doc.get("sight")), (Some(&json!(5)), None));
+    assert!(p.undo_label().is_none(), "the fix was one step");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---- the problems drawer stays out of the way: closed with nothing to show, opened when a check finds problems ----
+
+#[test]
+fn the_problems_drawer_is_closed_at_no_problem_opens_when_problems_appear_and_stays_closed_once_closed() {
+    use openprocyon_editor::theme::{ERROR_MARK, WARNING_MARK};
+    let (root, assets, m) = world("drawer");
+    let mut rig = Rig::new((1000.0, 200.0), open(&m, &assets), |ui, ps| {
+        ps.tick(0.0);
+        project_panel::mod_bar(ui, ps, None);
+    });
+    assert!(rig.state().problems_hidden, "closed while the first check runs");
+    wait_check(&mut rig, |s| s);
+    let (e, w) = openprocyon_editor::project::problems::counts(&rig.state().findings);
+    assert_eq!(e + w, 0, "the clean mod has no problem: {:#?}", rig.state().findings);
+    assert!(rig.state().problems_hidden, "closed: nothing to show");
+    // typing a misspelt key changes nothing until a check has run (no open and close on every edit)
+    let p = rig.state_mut().project.as_mut().unwrap();
+    p.open_new_doc("ships/Ship_T/ship.json", Some("Ship_Retail"), Value::Null).unwrap();
+    p.do_edits("ships/Ship_T/ship.json", "Set sigth", vec![openprocyon_editor::edit::Edit::set("/sigth", json!(5))]).unwrap();
+    for _ in 0..10 {
+        rig.frame();
+    }
+    assert!(rig.state().problems_hidden);
+    // a check (Check, or a save) finds it: the drawer opens by itself
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    let (e, w) = openprocyon_editor::project::problems::counts(&rig.state().findings);
+    assert!(w > 0, "{:#?}", rig.state().findings);
+    assert!(!rig.state().problems_hidden, "problems appeared: opened");
+    // the counts in the mod bar close it, and it stays closed through later checks that still find the problem
+    let badge = format!("{ERROR_MARK} {e}   {WARNING_MARK} {w}");
+    let hover = hovering(&mut rig, &badge);
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let says = format!("{e} error{}, {w} warning{}. Click to hide the problems list.", s(e), s(w));
+    assert!(hover.iter().any(|t| t.starts_with(&says)), "{says:?} in {hover:?}");
+    rig.click_text(&badge);
+    assert!(rig.state().problems_hidden, "closed by the user");
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    assert!(rig.state().problems_hidden, "the next check does not open it again");
+    // fixed: closed; broken again: opened again
+    rig.state_mut().project.as_mut().unwrap().undo();
+    rig.state_mut().problems_hidden = false;
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    assert!(rig.state().problems_hidden, "nothing left to show: closed");
+    rig.state_mut().project.as_mut().unwrap().redo();
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    assert!(!rig.state().problems_hidden, "problems again: opened");
+    let _ = std::fs::remove_dir_all(&root);
+}

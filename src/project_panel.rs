@@ -76,7 +76,8 @@ pub struct State {
     pub opened: u64,
     /// The mod bar's "New mod" window while it is open (folder, id, author, licence).
     pub new_form: Option<crate::new_mod::NewForm>,
-    /// The problems drawer is hidden (the problem counts in the mod bar show it again).
+    /// The problems drawer is closed. It closes when a check finds nothing and opens when one finds problems where there were none
+    /// ([`problems::drawer_closed_after_check`]); the problem counts in the mod bar open and close it by hand.
     pub problems_hidden: bool,
     /// "Open mod..." was pressed outside the mod bar (the read-only bar): the mod bar shows the folder picker, as it knows the import.
     pub open_asked: bool,
@@ -253,6 +254,7 @@ impl State {
         self.project = Some(project);
         self.notices.clear();
         self.findings.clear();
+        self.problems_hidden = true; // until the check finds something
         self.check();
     }
 
@@ -265,6 +267,11 @@ impl State {
                 Err(e) => self.status = format!("cannot prepare the check: {e}"),
             }
         }
+    }
+
+    /// A check of the mod is under way.
+    pub fn checking(&self) -> bool {
+        self.checker.running()
     }
 
     /// Saves every changed document and checks again.
@@ -287,6 +294,11 @@ impl State {
     pub fn tick(&mut self, dt: f32) {
         self.poll_opening();
         if let Some(found) = self.checker.poll() {
+            let total = |f: &[Finding]| {
+                let (e, w) = problems::counts(f);
+                e + w
+            };
+            self.problems_hidden = problems::drawer_closed_after_check(self.problems_hidden, total(&self.findings), total(&found));
             self.findings = found;
         }
         self.seconds += dt;
@@ -538,7 +550,13 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             } else {
                 counts
             };
-            let hover = format!("{errors} errors, {warnings} warnings. Click to {} the problems list.", if st.problems_hidden { "show" } else { "hide" });
+            let s = |n: usize| if n == 1 { "" } else { "s" };
+            let hover = format!(
+                "{errors} error{}, {warnings} warning{}. Click to {} the problems list. It opens by itself when a check finds problems, and is closed while there are none.",
+                s(errors),
+                s(warnings),
+                if st.problems_hidden { "show" } else { "hide" }
+            );
             if ui.selectable_label(!st.problems_hidden, counts).on_hover_text(hover).clicked() {
                 st.problems_hidden = !st.problems_hidden;
             }
@@ -729,7 +747,7 @@ fn layer_row(ui: &mut egui::Ui, color: egui::Color32, text: &str, hover: &str, c
 
 /// The bottom panel's mod problems: errors first, a click sets [`Focus`].
 /// The problems drawer: every finding of the last check, full width; it fills the drawer's height (the user drags its top edge).
-/// Check and the counts are in the mod bar.
+/// Check and the counts are in the mod bar. A finding the editor can fix itself ([`fix_for`]) has a Fix button.
 pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
     let (errors, warnings) = problems::counts(&st.findings);
     ui.horizontal(|ui| {
@@ -743,26 +761,44 @@ pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
         }
     });
     ui.add_space(2.0);
+    let own: Vec<Finding> = problems::own(&st.findings).into_iter().cloned().collect();
+    let fixes = st.project.as_mut().map_or_else(|| vec![None; own.len()], |p| fixes(p, &own));
+    let mut chosen: Option<Fix> = None;
     egui::ScrollArea::vertical().id_salt("mod-problems").auto_shrink([false, false]).show(ui, |ui| {
-        for f in problems::own(&st.findings) {
-            finding_row(ui, f, focus);
+        for (f, fix) in own.iter().zip(&fixes) {
+            if finding_row(ui, f, focus, fix.as_ref()) {
+                chosen = fix.clone();
+            }
         }
         let base = problems::inherited(&st.findings);
         if !base.is_empty() {
             egui::CollapsingHeader::new(problems::inherited_heading(base.len())).id_salt("mod-problems-inherited").default_open(false).show(ui, |ui| {
                 for f in base {
-                    finding_row(ui, f, focus);
+                    finding_row(ui, f, focus, None);
                 }
             });
         }
     });
+    if let Some(fix) = chosen {
+        apply_fix(st, fix);
+    }
 }
 
-fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus) {
+/// One finding: its place and message (a click goes there), and the Fix button when the editor can fix it. Returns whether Fix was
+/// clicked.
+fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus, fix: Option<&Fix>) -> bool {
     let color = if f.level == Level::Error { crate::theme::DANGER } else { crate::theme::WARNING };
     let place = finding_place(&f.file, &f.path);
     let text = egui::RichText::new(if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) }).color(color);
-    let row = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+    let mut fixed = false;
+    let row = ui
+        .horizontal_wrapped(|ui| {
+            if let Some(fix) = fix {
+                fixed = ui.small_button("Fix").on_hover_text(format!("{}, in {}. One Undo takes it back.", fix.label, fix.rel)).clicked();
+            }
+            ui.add(egui::Label::new(text).sense(egui::Sense::click()))
+        })
+        .inner;
     let row = match (f.file.is_empty(), f.path.is_empty()) {
         (true, _) => row,
         (false, true) => row.on_hover_text(format!("In {}. Click to go there.", f.file)),
@@ -774,6 +810,69 @@ fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus) {
     if let Some(s) = suggestion_line(f) {
         ui.label(s);
     }
+    fixed
+}
+
+/// A change the editor can make for a finding, as an ordinary undoable step of the document `rel`; `label` says what it does
+/// ("Rename sigth to sight") and is the step's name in Undo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fix {
+    pub rel: String,
+    pub label: String,
+    edits: Vec<crate::edit::Edit>,
+}
+
+/// The engine schema the editor's forms use for the file `rel` (ships, the weapons tables, `mod.json`); `None` for any other file.
+pub fn schema_of_file(rel: &str) -> Option<&'static str> {
+    match destination(rel)? {
+        Destination::ModJson => Some("mod.schema.json"),
+        Destination::Ships => Some("ship.schema.json"),
+        Destination::Weapons => crate::weapons_panel::Table::of_file(rel).map(crate::weapons_panel::Table::schema_name),
+        Destination::Map(_) | Destination::Mission(_) => None,
+    }
+}
+
+/// The fix for `f`, made only of what the engine gives: a misspelt key whose finding names the nearest known key
+/// ([`Finding::suggestion`]) is renamed to it. The finding counts as a misspelt key only when the engine's own
+/// `unknown_key_findings` over the editor's document gives the same pointer and suggestion (the finding has no field that says
+/// "rename this key" rather than "replace this value", and its message is never read). `None` for anything else: an inherited
+/// warning, a document that is not open, a file no form edits, or a suggestion the object already has as a key.
+pub fn fix_for(p: &Project, f: &Finding) -> Option<Fix> {
+    let s = f.suggestion.as_deref()?;
+    if f.inherited || f.pointer.is_empty() {
+        return None;
+    }
+    let schema = schema_named(schema_of_file(&f.file)?);
+    let doc = &p.doc(&f.file)?.edited;
+    let engine = openprocyon::authoring::unknown_key_findings(&schema, doc, &f.file);
+    if !engine.iter().any(|u| u.pointer == f.pointer && u.suggestion.as_deref() == Some(s)) {
+        return None;
+    }
+    let (parent, key) = crate::form::model::split_pointer(&f.pointer)?;
+    let edits = crate::form::model::rename_key(&parent, doc.pointer(&parent)?, &key, s);
+    (!edits.is_empty()).then(|| Fix { rel: f.file.clone(), label: format!("Rename {key} to {s}"), edits })
+}
+
+/// [`fix_for`] each of `found`, in order. The documents the findings name are opened first (a fix is an edit of the document);
+/// the result is kept until the project or the findings change.
+pub fn fixes(p: &mut Project, found: &[Finding]) -> Vec<Option<Fix>> {
+    for f in found.iter().filter(|f| f.suggestion.is_some() && schema_of_file(&f.file).is_some()) {
+        let _ = p.open_doc(&f.file); // a file that does not open has no fix
+    }
+    type Key = (crate::project::CacheKey, Vec<(String, String, Option<String>)>);
+    thread_local!(static MEMO: crate::memo::Memo<Key, Vec<Option<Fix>>> = Default::default());
+    let key = (p.cache_key(), found.iter().map(|f| (f.file.clone(), f.pointer.clone(), f.suggestion.clone())).collect());
+    MEMO.with(|m| m.get(key, || found.iter().map(|f| fix_for(p, f)).collect()))
+}
+
+/// Makes the fix as one undoable step and checks the mod again, as a Save does.
+pub fn apply_fix(st: &mut State, fix: Fix) {
+    let Some(p) = &mut st.project else { return };
+    st.status = match p.do_step(&fix.rel, &fix.label, fix.edits) {
+        Ok(()) => format!("{}: done.", fix.label),
+        Err(e) => e,
+    };
+    st.check();
 }
 
 /// Where a finding is, in the modder's words: the entry it is about (the ship, the gun or bullet, the map or mission), or the file
@@ -1150,13 +1249,13 @@ mod tests {
             st,
         );
         h.run();
-        assert!(!h.state().problems_hidden, "the drawer is open at first");
+        assert!(h.state().problems_hidden, "the drawer is closed while the check has found nothing");
         h.get_by_label("⊗ 0   ⚑ 0").click();
         h.run();
-        assert!(h.state().problems_hidden);
+        assert!(!h.state().problems_hidden, "the counts open it");
         h.get_by_label("⊗ 0   ⚑ 0").click();
         h.run();
-        assert!(!h.state().problems_hidden);
+        assert!(h.state().problems_hidden, "and close it");
         h.state_mut().close();
         h.run();
         assert!(h.state().project.is_none() && h.state().status.starts_with("Closed"), "{}", h.state().status);

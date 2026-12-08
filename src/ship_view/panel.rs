@@ -71,8 +71,15 @@ pub fn central(ui: &mut egui::Ui, view: &mut ShipView) {
     }
 }
 
-/// The controls: load a ship, the point list, add buttons, what the pointer is over.
+/// The controls: load a ship, the point list, add buttons, what the pointer is over. They scroll as a whole when the window is too
+/// low for them (the panel then stops at the problems drawer instead of running under it), and the point list takes the height left.
 pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
+    let full = ui.available_height();
+    egui::ScrollArea::vertical().id_salt("ship3d_controls").auto_shrink([false, false]).show(ui, |ui| controls_body(ui, view, full));
+}
+
+/// [`controls`] inside its scroll area; `full` is the panel's height.
+fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     ui.heading("3D ship");
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 60.0).max(40.0);
@@ -150,7 +157,11 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     });
     ui.separator();
     let points = view.points();
-    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+    // The list takes what the panel has left above the rows below it (about 4), never less than 3 rows.
+    let used = ui.cursor().top() - ui.max_rect().top();
+    let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    let list_h = (full - used - 4.0 * row).clamp(3.0 * row, 260.0);
+    egui::ScrollArea::vertical().id_salt("ship3d_points").max_height(list_h).show(ui, |ui| {
         for h in &points {
             let selected = view.selected.as_ref().is_some_and(|(k, l)| *k == h.kind && *l == h.label);
             if ui.selectable_label(selected, format!("{}: {}", h.kind.title(), h.label)).clicked() {

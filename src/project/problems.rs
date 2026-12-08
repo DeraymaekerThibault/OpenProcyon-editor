@@ -72,6 +72,19 @@ pub fn counts(found: &[Finding]) -> (usize, usize) {
     (errors, own - errors)
 }
 
+/// Whether the problems drawer is closed once a check has finished, from whether it was closed and the mod's problem count (errors
+/// plus warnings, [`counts`]) of the check before and of this one: closed when there is nothing to show, opened when problems appear
+/// where there were none, else as the user left it (a drawer the user closed stays closed while the problems stay). Only a finished
+/// check calls this, and checks run on open, save, Check, a fix and a file changed on disk, never while typing: the drawer does not
+/// open and close as fields are edited.
+pub fn drawer_closed_after_check(closed: bool, before: usize, after: usize) -> bool {
+    match (before, after) {
+        (_, 0) => true,
+        (0, _) => false,
+        _ => closed,
+    }
+}
+
 /// The findings that are the mod's own, in order.
 pub fn own(found: &[Finding]) -> Vec<&Finding> {
     found.iter().filter(|f| !f.inherited).collect()
@@ -137,6 +150,15 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_drawer_closes_with_nothing_to_show_opens_when_problems_appear_and_otherwise_stays_as_left() {
+        assert!(drawer_closed_after_check(false, 3, 0), "nothing to show: closed");
+        assert!(drawer_closed_after_check(true, 0, 0));
+        assert!(!drawer_closed_after_check(true, 0, 2), "problems where there were none: opened");
+        assert!(drawer_closed_after_check(true, 2, 5), "closed by the user, problems still there: stays closed");
+        assert!(!drawer_closed_after_check(false, 2, 1), "left open: stays open");
     }
 
     #[test]
