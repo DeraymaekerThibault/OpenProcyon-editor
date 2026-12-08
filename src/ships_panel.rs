@@ -218,9 +218,11 @@ fn list_dirs(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir).map(|d| d.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
 }
 
-/// The races the new-ship dialog offers for `race`. PROVISIONAL: the ship schema states no list of race names (engine ask), so the
-/// three playable sides are named here.
-pub const NEW_SHIP_RACES: [&str; 3] = ["Navy", "Pirate", "Procyon"];
+/// The races the new-ship dialog offers for `race`: the `race` the engine's ship classes of each playable fleet type carry
+/// (`scenario::Race::PLAYABLE`, `Race::class_name`), in the lobby's order.
+pub fn new_ship_races() -> Vec<&'static str> {
+    openprocyon::scenario::Race::PLAYABLE.into_iter().filter_map(openprocyon::scenario::Race::class_name).collect()
+}
 
 /// Why the new-ship dialog refuses to create a ship yet, if it does: no race picked.
 pub fn new_ship_refusal(race: &str) -> Option<&'static str> {
@@ -250,13 +252,14 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str
     if project.docs.iter().any(|d| d.rel == rel) || project.root.join(&rel).exists() || project.dir.join("ships").join(id).exists() {
         return Err(format!("{id}: a ship of that id exists already"));
     }
+    // everything that can refuse the ship runs before the model is copied: a refusal leaves nothing in the mod to block a retry
+    let schema = form_schema(project_panel::schema_named("ship.schema.json"));
+    let initial = crate::form::model::with_required_defaults(&schema, json!({"race": race.trim(), "points": 0, "skirmish": false}));
+    let initial = with_loader_core_hp(id, &bytes, initial)?;
     let dest = project.dir.join("ships").join(id).join("model.glb");
     crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
     // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
     project.rebuild()?;
-    let schema = form_schema(project_panel::schema_named("ship.schema.json"));
-    let initial = crate::form::model::with_required_defaults(&schema, json!({"race": race.trim(), "points": 0, "skirmish": false}));
-    let initial = with_loader_core_hp(id, &bytes, initial)?;
     project.open_new_doc(&rel, None, initial).map(|_| ())
 }
 
@@ -577,7 +580,7 @@ pub struct State {
     filter: String,
     new_id: String,
     new_parent: String,
-    /// The race of a ship made from your own model (one of [`NEW_SHIP_RACES`]); empty until picked.
+    /// The race of a ship made from your own model (one of [`new_ship_races`]); empty until picked.
     new_race: String,
     /// The last action's message; the editor moves it to the window's status line.
     pub status: String,
@@ -913,7 +916,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             ui.label("Race").on_hover_text("For a ship from your own model: picks its crew faces and voices, outfits, sails and trails");
             let shown = if st.new_race.is_empty() { "(pick a race)".to_string() } else { st.new_race.clone() };
             egui::ComboBox::from_id_salt("new-ship-race").selected_text(shown).show_ui(ui, |ui| {
-                for race in NEW_SHIP_RACES {
+                for race in new_ship_races() {
                     ui.selectable_value(&mut st.new_race, race.to_string(), race);
                 }
             });
@@ -1171,7 +1174,8 @@ mod tests {
     fn the_new_ship_dialog_refuses_without_a_race() {
         assert!(new_ship_refusal("").is_some_and(|w| w.contains("race")));
         assert!(new_ship_refusal("  ").is_some());
-        assert!(NEW_SHIP_RACES.iter().all(|r| new_ship_refusal(r).is_none()));
+        assert_eq!(new_ship_races(), ["Navy", "Pirate", "Procyon"], "the engine's playable fleet types");
+        assert!(new_ship_races().iter().all(|r| new_ship_refusal(r).is_none()));
         let (root, assets, m) = setup("norace");
         let own = root.join("own.glb");
         std::fs::write(&own, b"not checked: the race is asked first").unwrap();
