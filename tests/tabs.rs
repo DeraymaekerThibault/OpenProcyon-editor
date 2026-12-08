@@ -557,3 +557,29 @@ fn a_new_gun_from_scratch_carries_the_schema_defaults_of_its_required_fields_and
     assert_eq!(entry(&rig), None, "one undo takes the whole new entry back");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- the 3D ship view's side panel stops at the bottom of its space and its point list scrolls ----
+
+#[test]
+fn the_ship_view_controls_stay_inside_a_low_panel_and_the_point_list_scrolls() {
+    use openprocyon_editor::ship_view::{ShipView, panel};
+    let guns: serde_json::Map<String, Value> = (0..20).map(|i| (format!("G{i:02}"), json!({"gun": "X", "pos": [0, i, 0], "rot": [0, 0, 0]}))).collect();
+    let view = ShipView { ship: json!({ "guns": guns }), ..ShipView::default() };
+    // as in the editor: the problems drawer at the bottom first, then the side panel beside the 3D view
+    let (h, drawer) = (620.0, 100.0);
+    let mut rig = Rig::new((600.0, h), view, move |ui, view| {
+        egui::Panel::bottom("drawer").exact_size(drawer).show(ui, |ui| ui.label("drawer"));
+        egui::Panel::right("side").show(ui, |ui| panel::controls(ui, view));
+    });
+    let side = egui::containers::panel::PanelState::load(rig.ctx(), egui::Id::new("side")).expect("the side panel was drawn").outer_rect;
+    assert!(side.max.y <= h - drawer + 0.5, "the side panel ends at {}, under the drawer's top {}", side.max.y, h - drawer);
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "gun: G00") && !t.iter().any(|x| x == "gun: G19"), "the list shows its first rows: {t:?}");
+    let over = rig.texts().into_iter().find(|d| d.text == "gun: G00").unwrap().rect.center();
+    for _ in 0..10 {
+        rig.wheel_at(over, egui::vec2(0.0, -80.0));
+        rig.settle();
+    }
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "gun: G19"), "the wheel over the list brings its last row in: {t:?}");
+}
