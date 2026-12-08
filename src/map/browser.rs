@@ -95,12 +95,19 @@ pub struct Footprint {
     pub triangles: usize,
     /// Rows of filled cells joined into world rectangles `[x0, y0, x1, y1]`, for the ghost.
     pub spans: Vec<[f32; 4]>,
+    /// The convex hull of the filled cells (world x, y, counter-clockwise), for the outline the plan draws of a placed object.
+    pub hull: Vec<[f32; 2]>,
 }
 
 impl Footprint {
     /// Width and depth in world units (game x and y).
     pub fn size(&self) -> [f32; 2] {
         [self.w as f32 * self.cell, self.h as f32 * self.cell]
+    }
+
+    /// The farthest the hull reaches from the placement point, world units.
+    pub fn radius(&self) -> f32 {
+        self.hull.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f32::max)
     }
 
     pub fn filled(&self) -> usize {
@@ -182,7 +189,34 @@ pub fn footprint(model: &Model, tf: &Transform, res: usize) -> Option<Footprint>
             spans.push([lo[0] + start as f32 * cell, lo[1] + cy as f32 * cell, lo[0] + cx as f32 * cell, lo[1] + (cy + 1) as f32 * cell]);
         }
     }
-    Some(Footprint { min: [lo[0], lo[1]], cell, w, h, cells, z: [lo[2], hi[2]], triangles: model.triangle_count(), spans })
+    // the last cell of a row or column may reach past the model: the hull stops at the model's own edge
+    let (x1, y1) = (|x: f32| x.min(hi[0]), |y: f32| y.min(hi[1]));
+    let corners: Vec<[f32; 2]> = spans.iter().flat_map(|s| [[s[0], s[1]], [x1(s[2]), s[1]], [x1(s[2]), y1(s[3])], [s[0], y1(s[3])]]).collect();
+    let hull = convex_hull(corners);
+    Some(Footprint { min: [lo[0], lo[1]], cell, w, h, cells, z: [lo[2], hi[2]], triangles: model.triangle_count(), spans, hull })
+}
+
+/// The convex hull of `pts`, counter-clockwise, without repeated or collinear points (Andrew's monotone chain).
+pub fn convex_hull(mut pts: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    pts.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pts.dedup();
+    if pts.len() < 3 {
+        return pts;
+    }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<[f32; 2]> = Vec::with_capacity(pts.len() * 2);
+    for pass in 0..2 {
+        let start = out.len();
+        let iter: Box<dyn Iterator<Item = &[f32; 2]>> = if pass == 0 { Box::new(pts.iter()) } else { Box::new(pts.iter().rev()) };
+        for &p in iter {
+            while out.len() >= start + 2 && cross(out[out.len() - 2], out[out.len() - 1], p) <= 0.0 {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+    }
+    out
 }
 
 /// The placement of a new object of type `ty` at the origin, unturned: the engine's rule (`view3d::placement`).
@@ -285,13 +319,29 @@ pub enum Slot {
 
 type Inbox = Arc<Mutex<Vec<(String, Result<Footprint, String>)>>>;
 
-/// The footprints of scenery types, by type name, read on demand off the editor's thread and kept until [`Previews::reset`].
+/// Models read at the same time, at most: a map's hundred types are read a few at a time, not all at once.
+const WORKERS: usize = 2;
+
+/// A model waiting for a worker: the type, its file and the placement of a new object of the type.
+struct Job {
+    name: String,
+    scene: String,
+    path: PathBuf,
+    tf: Transform,
+}
+
+/// The footprints of scenery types, by type name, read on demand off the editor's thread (at most [`WORKERS`] at a time) and kept
+/// until [`Previews::reset`].
 #[derive(Default)]
 pub struct Previews {
     root: Option<PathBuf>,
     files: Option<HashMap<String, PathBuf>>,
     scenery: Value,
     slots: HashMap<String, Slot>,
+    queue: std::collections::VecDeque<Job>,
+    running: usize,
+    /// Counts the footprints taken in: what is derived from them is made again when it changes.
+    generation: u64,
     inbox: Inbox,
 }
 
@@ -307,15 +357,37 @@ impl Previews {
             std::fs::read_to_string(root.join("data/scenery.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     }
 
+    /// Forgets everything; a model still being read goes to a mailbox nobody reads any more.
     pub fn reset(&mut self) {
-        let inbox = self.inbox.clone();
-        inbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *self = Previews { inbox, ..Previews::default() };
+        let generation = self.generation + 1;
+        *self = Previews { generation, ..Previews::default() };
     }
 
-    /// Starts reading the footprint of `t` when nobody has.
+    /// `data/scenery.json` of the root (each type's `scene_origin`), as [`super::view3d::placement`] wants it.
+    pub fn scenery(&self) -> &Value {
+        &self.scenery
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Starts reading the footprint of `t` when nobody has, before anything else waiting (the type the user is looking at).
     pub fn want(&mut self, t: &SceneryType) {
+        self.ask(t, true);
+    }
+
+    /// [`Previews::want`] after everything already waiting (the plan's outlines).
+    pub fn want_later(&mut self, t: &SceneryType) {
+        self.ask(t, false);
+    }
+
+    fn ask(&mut self, t: &SceneryType, first: bool) {
         if self.slots.contains_key(&t.name) {
+            if first && let Some(i) = self.queue.iter().position(|j| j.name == t.name) {
+                let job = self.queue.remove(i).expect("found just now");
+                self.queue.push_front(job);
+            }
             return;
         }
         let Some(root) = self.root.clone() else { return };
@@ -333,24 +405,48 @@ impl Previews {
             return;
         };
         self.slots.insert(t.name.clone(), Slot::Loading);
-        let (inbox, name, tf) = (self.inbox.clone(), t.name.clone(), new_object_placement(&t.name, &self.scenery));
-        std::thread::spawn(move || {
-            let r = std::fs::read(&path)
-                .map_err(|e| format!("{}: {e}", path.display()))
-                .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
-                .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")));
-            inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, r));
-        });
+        let job = Job { name: t.name.clone(), scene, path, tf: new_object_placement(&t.name, &self.scenery) };
+        if first {
+            self.queue.push_front(job);
+        } else {
+            self.queue.push_back(job);
+        }
+        self.start();
     }
 
-    /// Takes in what the workers finished.
+    /// Hands waiting models to free workers.
+    fn start(&mut self) {
+        while self.running < WORKERS
+            && let Some(Job { name, scene, path, tf }) = self.queue.pop_front()
+        {
+            self.running += 1;
+            let inbox = self.inbox.clone();
+            std::thread::spawn(move || {
+                let r = std::fs::read(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))
+                    .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
+                    .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")));
+                inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, r));
+            });
+        }
+    }
+
+    /// Takes in what the workers finished and starts the next ones.
     pub fn pump(&mut self) {
         let done: Vec<_> = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(|e| e.into_inner()));
         for (name, r) in done {
+            self.running = self.running.saturating_sub(1);
             if matches!(self.slots.get(&name), Some(Slot::Loading)) {
                 self.slots.insert(name, r.map_or_else(Slot::Failed, |f| Slot::Ready(Arc::new(f))));
+                self.generation += 1;
             }
         }
+        self.start();
+    }
+
+    /// Whether models are still waiting or being read.
+    pub fn busy(&self) -> bool {
+        self.running > 0 || !self.queue.is_empty()
     }
 
     pub fn get(&self, ty: &str) -> Option<&Slot> {

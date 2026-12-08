@@ -299,7 +299,10 @@ You can also click an original map and change it; your mod then saves only what 
    point that lands where you click.
 3. Move the pointer over the plan: the type's outline follows it, at true size, where a click would put it. Click to place it.
    Hold Shift while clicking to place more than one; Esc stops. Click the name again to place another.
-4. Click a thing to select it, or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
+   Placed scenery is drawn at its true size from above, under its dot, in the colour of its kind (bases, islands, asteroids,
+   wrecks, other: see "Legend"), so you can see what overlaps. The outline is the model's outer edge, filled in; scenery too small
+   to see at the current zoom, or whose model is still being read or is missing, shows only its dot.
+4. Click a thing to select it (click its dot, not its outline), or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
 5. Drag a selected thing to move it. Drag the orange handle above it to turn it, or use "Turn" with the number of degrees next to
    it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
 6. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.

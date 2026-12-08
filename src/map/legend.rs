@@ -4,6 +4,7 @@
 
 use bevy_egui::egui::{self, Color32, Rect, Sense, vec2};
 
+use crate::map::owner::Kind;
 use crate::map::view2d;
 use crate::map_edit::canvas::{self, MarkerKind};
 
@@ -11,6 +12,8 @@ use crate::map_edit::canvas::{self, MarkerKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Symbol {
     Marker(MarkerKind),
+    /// A placed object's outline at true size, in its kind's colour.
+    Outline(crate::map::owner::Kind),
     /// A ship's place of a player's formation preview.
     Formation,
     Nebula,
@@ -20,8 +23,13 @@ pub enum Symbol {
 }
 
 /// Every symbol the plan draws, with its meaning, in the legend's order.
-pub const ENTRIES: [(Symbol, &str); 9] = [
+pub const ENTRIES: [(Symbol, &str); 14] = [
     (Symbol::Marker(MarkerKind::Scenery), "Scenery; the tick shows which way it faces"),
+    (Symbol::Outline(Kind::Base), "A base, at its true size from above"),
+    (Symbol::Outline(Kind::Island), "An island, at its true size"),
+    (Symbol::Outline(Kind::Asteroid), "An asteroid, at its true size"),
+    (Symbol::Outline(Kind::Wreck), "A wreck, at its true size"),
+    (Symbol::Outline(Kind::Other), "Other scenery, at its true size"),
     (Symbol::Marker(MarkerKind::Ship), "A ship, pointing where it faces"),
     (Symbol::Marker(MarkerKind::Mine), "A mine"),
     (Symbol::Marker(MarkerKind::Start), "A player's start, pointing where the fleet faces"),
@@ -36,6 +44,7 @@ pub const ENTRIES: [(Symbol, &str); 9] = [
 pub fn paint(p: &egui::Painter, sym: Symbol, r: Rect) {
     match sym {
         Symbol::Marker(kind) => canvas::paint_marker(p, kind, r.center()),
+        Symbol::Outline(kind) => crate::map::outline::paint_sample(p, kind, r),
         Symbol::Formation => crate::map::players::paint_slot(p, r.left_center(), r.right_center() - vec2(6.0, 0.0), 4.0, None),
         Symbol::Nebula => crate::map_edit::t8_tools::paint_nebula_sample(p, r.shrink(1.0)),
         Symbol::WorldEdge => canvas::paint_world_edge(p, r.shrink(3.0)),

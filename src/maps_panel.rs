@@ -15,7 +15,7 @@ use crate::map::project::{self as maps, MapEntry};
 use crate::map::settings;
 use crate::map::skirmish;
 use crate::map::view2d::{self, Ref, Scene, Shape};
-use crate::map_edit::canvas::plan_canvas;
+use crate::map_edit::canvas::plan_canvas_under;
 use crate::map_edit::plan_view::PlanView;
 use crate::map_edit::select::Selection;
 use crate::map_edit::snap::SnapSettings;
@@ -43,6 +43,8 @@ pub struct State {
     new_id: String,
     /// The scenery browser: the window "Scenery..." opens, its search, its preview and the footprints read for the ghost.
     pub browser: crate::map::browser::Browser,
+    /// The placed scenery's outlines on the plan, made again only when the map or the footprints read change.
+    outlines: crate::map::outline::Cache,
     /// The scenery type being placed: the next click on empty space adds one.
     place: Option<String>,
     cat: Option<(PathBuf, Catalogue)>,
@@ -95,6 +97,7 @@ impl Default for State {
             select_next: vec![],
             new_id: String::new(),
             browser: Default::default(),
+            outlines: Default::default(),
             place: None,
             cat: None,
             turn_deg: 15.0,
@@ -485,7 +488,16 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     if std::mem::take(&mut st.fit) {
         st.view.fit_world(ui.available_rect_before_wrap(), st.view.world_half, 24.0);
     }
-    let out = plan_canvas(ui, &mut st.view, &scene.markers, &mut st.sel);
+    // each placed object at its true footprint, under the dots (footprints are read a few at a time off this thread)
+    st.browser.previews.set_root(&project.root);
+    st.browser.previews.pump();
+    st.catalogue(project, false);
+    let cat = &st.cat.as_ref().expect("scanned just now").1;
+    let outlines = st.outlines.get((project.cache_key(), id.clone()), map, &scene, cat, &mut st.browser.previews);
+    if st.browser.previews.busy() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let out = plan_canvas_under(ui, &mut st.view, &scene.markers, &mut st.sel, |p, view, rect, sel, d| crate::map::outline::paint(p, &outlines, view, rect, sel, d));
     let rect = out.response.rect;
     st.rect = rect;
 
