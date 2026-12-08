@@ -245,10 +245,19 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<
     project.open_new_doc(&rel, None, initial).map(|_| ())
 }
 
-/// Starts a ship that extends `parent` (nothing is written until it is edited).
+/// Starts a ship that extends `parent` (written at the next save).
 pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Result<(), String> {
     check_new_id(id)?;
-    project.open_new_doc(&ship_rel(id), Some(parent), Value::Null).map(|_| ())
+    let i = project.open_new_doc(&ship_rel(id), Some(parent), Value::Null)?;
+    // `extends` copies the parent's keys, not its folder: a ship that names no `model` / `geometry` uses its own folder's files
+    // (docs/data-format.md, "ship.json keys"), and the new ship's folder has none. So the new ship names the parent's, unless the
+    // parent already names another ship's (then that is inherited). Part of the creation, not an undo step.
+    for key in ["model", "geometry"] {
+        if !project.docs[i].edited[key].is_string() {
+            project.docs[i].edited[key] = json!(parent);
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- the 3D link
@@ -477,7 +486,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     Ok(()) => {
                         st.selected = Some(id.clone());
                         st.focus = None;
-                        st.status = format!("{id} is based on {from}; nothing is written until you change something and save.");
+                        st.status = format!("{id} is based on {from} and uses its model; save to add it to the mod.");
                     }
                     Err(e) => st.status = e,
                 }
@@ -645,7 +654,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 match new_ship_extending(p, &id, &st.new_parent) {
                     Ok(()) => {
                         st.selected = Some(id);
-                        st.status = "Started; nothing is written until you change something and save.".into();
+                        st.status = "Started: it uses the model of the ship it is based on; save to add it to the mod.".into();
                     }
                     Err(e) => st.status = e,
                 }
@@ -797,12 +806,12 @@ mod tests {
         assert_eq!(p.doc(&rel).unwrap().edited["points"], 10);
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), "");
         assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::New && r.unsaved));
-        p.save();
-        assert!(!m.join(&rel).exists());
+        // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in
+        assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &json!("Ship_A")));
         p.do_edits(&rel, "Edit", vec![Edit::set("/physics/MaxSpeed", json!(12))]).unwrap();
         p.save();
-        let text = std::fs::read_to_string(m.join(&rel)).unwrap().replace([' ', '\n'], "");
-        assert_eq!(text, r#"{"extends":"Ship_A","physics":{"MaxSpeed":12}}"#);
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
+        assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "geometry": "Ship_A", "physics": {"MaxSpeed": 12}}));
         let _ = std::fs::remove_dir_all(&root);
     }
 
