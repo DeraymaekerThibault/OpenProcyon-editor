@@ -144,7 +144,10 @@ pub fn new_open_map(id: &str) -> Value {
 /// there is none) and takes that team's race.
 pub fn add_player(project: &mut Project, id: &str, name: Option<&str>, at: Option<[f32; 2]>) -> Result<usize, String> {
     let rel = rel_of(id)?;
-    let own_team = maps::check_add_delete(project, &rel, Array::Teams).is_ok();
+    // the player list must take an entry whichever team it goes on; on an extending map its key (`name`) must be new
+    let player_key = maps::check_add_delete(project, &rel, Array::Players)?;
+    let team_key = maps::check_add_delete(project, &rel, Array::Teams);
+    let own_team = team_key.is_ok();
     let map = map_of(project, id)?;
     let name = match name {
         Some(n) if !n.trim().is_empty() => n.trim().to_string(),
@@ -162,6 +165,11 @@ pub fn add_player(project: &mut Project, id: &str, name: Option<&str>, at: Optio
     let race = default_team_race(teams.len());
     let team = doc::new_team_of(&unique_team_id(map), race);
     let player = playable_player(&name, teams.len() as i64, start, race);
+    for (entry, which, field) in [(&team, Array::Teams, team_key.ok().flatten()), (&player, Array::Players, player_key)] {
+        if let Some(field) = field {
+            maps::check_key(entry, doc::array_entries(map, which), &field, which)?;
+        }
+    }
     let index = doc::players(map).len();
     let edits = vec![maps::append_edit(map, Array::Teams, team), maps::append_edit(map, Array::Players, player)];
     project.do_step(&rel, &format!("Add player {name} on a new team"), edits)?;
@@ -827,6 +835,20 @@ mod tests {
         rename_team(&mut p, "red", 0, "Blue").unwrap();
         assert_eq!(doc::team_ids(map(&p, "red")), vec!["Blue", "T2"]);
         assert_eq!(refusals(&p, "mine"), Refusals::default(), "a whole map takes both");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_player_on_a_new_team_of_an_extending_map_is_checked_like_any_added_entry() {
+        let (root, mut p) = setup("ownteamkey");
+        // the mod's file of `red` lets its teams grow (merged by name_id), so a new player gets a team of its own
+        let i = p.docs.iter().position(|d| d.rel == "maps/red/map.json").unwrap();
+        p.docs[i].own["merge"] = json!({"/teams": "name_id"});
+        let e = add_player(&mut p, "red", Some("A"), None).unwrap_err();
+        assert!(e.contains("players already has an entry with 'name' \"A\""), "the parent's player A would be merged into: {e}");
+        assert!(p.undo_label().is_none(), "a refusal changes nothing");
+        add_player(&mut p, "red", Some("Fresh"), None).unwrap();
+        assert_eq!(p.undo_label(), Some("Add player Fresh on a new team"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
