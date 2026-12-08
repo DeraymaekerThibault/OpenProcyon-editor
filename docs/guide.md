@@ -287,7 +287,10 @@ does now; the line under it shows the last message, or in red why something was 
 ### Make the map
 
 1. Open or make a mod, then click the "Maps" tab.
-2. Under the list, type an id in "new map id", for example `my_skirmish`, and click "New map". The plan opens on an empty map.
+2. Under the list, type an id in "new map id", for example `my_skirmish`, and click "New map". The plan opens on a map that plays at once:
+   "Skirmish map" and "Open map" are ticked, and it has two playable players ("Player 1" and "Player 2") on two teams ("Team 1",
+   Navy, and "Team 2", Pirate), their starts on either side of the centre, facing each other (PROVISIONAL: halfway to the edge, a
+   plain starting value). You can play-test it straight away, then change what you like.
 3. On the right, open "Map settings". Set the "Name" (the lobby shows it), a "Description" and a "Sky".
 
 You can also click an original map and change it; your mod then saves only what you change. To find your way on the plan, click
@@ -331,12 +334,14 @@ yet played.)
 
 ### Players and starts
 
-1. In the "Add" group, click "Player", then click the plan where that player's start goes.
-2. Do it again for a second player.
-3. On the right, open "Players and teams". Click "Add team" twice.
-4. Select each player in the list. Set its "Team" (the two players on different teams), and tick "Playable".
-5. For each team, choose a race in its "race: ..." list. The game's own check reports a team without a race as an error.
-6. "Set start on plan" moves the selected player's start; you can also drag a start on the plan.
+A new map already has two playable players on two teams. To add another:
+
+1. In the "Add" group, click "Player", then click the plan where that player's start goes. The new player is playable and on a
+   team of its own, made in the same step (one undo takes both back). On an original map you change, whose teams cannot be added
+   to, it goes on the first team instead (on a map with no team, on none, and not playable).
+2. On the right, open "Players and teams". Select a player in the list to change its "Team", "Playable" and the rest.
+3. For each team, choose a race in its "race: ..." list. The game's own check reports a team without a race as an error.
+4. "Set start on plan" moves the selected player's start; you can also drag a start on the plan.
 
 "Formation preview" draws roughly where a player's ships will stand (PROVISIONAL: which ships a slot gets is the lobby's).
 
@@ -352,8 +357,8 @@ yet played.)
 ### End rules and the lobby
 
 1. On the right, open "Skirmish".
-2. Tick "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)". The Maps tab cannot
-   place ships, so an open map is the way to give players fleets.
+2. "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)" are ticked on a new map;
+   on an original map, tick them. The Maps tab cannot place ships, so an open map is the way to give players fleets.
 3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
    be. Each says what to do.
 4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,
