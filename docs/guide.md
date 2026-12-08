@@ -109,8 +109,9 @@ window opens by itself when a check finds problems, and closes when there are no
 **Required fields.** A new ship, gun or bullet must have some fields set before the game loads it. They are marked `*`, come first
 under "Required", and read "required, not set" in yellow while they are empty.
 
-**"Show all fields".** A form normally shows the fields that have a value, the required ones and the ones with a problem. Tick
-"Show all fields" at the top of the form to see every field you could set.
+**"Show all fields".** The ship, gun and bullet forms normally show the fields that have a value, the required ones and the ones
+with a problem. Tick "Show all fields" at the top of the form to see every field you could set. Other forms, such as the Mod tab's,
+show every field.
 
 **Hover for the technical name.** Labels are written in plain words. If you want the name the game's files use, hover the label:
 where the two differ, the hover text includes "Key: ...". Hovering a problem shows the file and the field it is in.
