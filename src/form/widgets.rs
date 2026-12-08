@@ -82,6 +82,12 @@ struct St<'a> {
     /// Pointers of the fields a new document must set ([`model::required_new`]); empty when the document is laid over a parent
     /// (it inherits them) or is read-only.
     required: Vec<String>,
+    /// "Show all fields" is on: optional fields that are not set are drawn too.
+    show_all: bool,
+    /// Fields drawn in an earlier frame while "Show all fields" was off: they stay, so a Reset does not make the rows below jump up.
+    seen: std::collections::HashSet<String>,
+    /// The order of the form's sections (`x-groups` of the schema); empty: one list, no headings.
+    groups: Vec<String>,
 }
 
 /// Draws `doc` as a form for `schema` and returns the edits made this frame (JSON pointers relative to `doc`), empty when nothing changed.
@@ -107,12 +113,28 @@ pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx,
         }
     });
     let required = if ctx.base.is_none() && !ctx.read_only { model::required_new(schema) } else { vec![] };
-    let mut st = St { ctx, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id, required };
+    let (all_key, seen_key) = (id.with("show all fields"), id.with("seen fields"));
+    let mut show_all: bool = ui.data(|d| d.get_temp(all_key)).unwrap_or(false);
+    let seen = ui.data(|d| d.get_temp(seen_key)).unwrap_or_default();
+    let groups = super::groups::order(schema);
+    let mut st = St { ctx, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id, required, show_all, seen, groups };
     // An explicit id (not `push_id`): egui derives the ids of the widgets inside from the parent's widget count, so a button that appears
     // above the form (the first edit makes "Revert file" show up) would give every box a new id and the box being typed in would
     // lose focus and its text state.
     ui.scope_builder(egui::UiBuilder::new().id(id), |ui| {
         if root.is_compound() {
+            if matches!(root.kind, Kind::Object { .. }) {
+                // kept per form for the session (egui's memory); a change starts a new list of the rows that stay
+                let r = ui.checkbox(&mut show_all, SHOW_ALL).on_hover_text(SHOW_ALL_HOVER);
+                if r.changed() {
+                    ui.data_mut(|d| {
+                        d.insert_temp(all_key, show_all);
+                        d.remove_temp::<std::collections::HashSet<String>>(seen_key);
+                    });
+                    st.show_all = show_all;
+                    st.seen.clear();
+                }
+            }
             st.notes(ui, "");
             st.body(ui, &root, "");
         } else {
@@ -128,6 +150,10 @@ pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx,
             }
         }
     });
+    if !st.show_all {
+        let seen = std::mem::take(&mut st.seen);
+        ui.data_mut(|d| d.insert_temp(seen_key, seen));
+    }
     if ctx.read_only {
         st.out.clear(); // a widget the disabled rows do not cover (an entry's "new name" box) changes nothing either
     }
@@ -263,12 +289,29 @@ impl<'a> St<'a> {
         if empty { rich.color(WARNING) } else { rich }
     }
 
+    /// Whether the field at `ptr` is drawn: always with "Show all fields"; else when it has a value here or in the parent, is required,
+    /// has a finding or the focus at or below it, or was drawn before (see [`St::seen`]). An optional field that is not set is not.
+    fn visible(&self, ptr: &str) -> bool {
+        let below = |p: &str| p == ptr || p.starts_with(&format!("{ptr}/"));
+        self.show_all
+            || self.doc.pointer(ptr).is_some()
+            || self.base_at(ptr).is_some()
+            || self.is_required(ptr)
+            || self.ctx.findings.iter().any(|f| below(&f.pointer))
+            || self.ctx.focus.is_some_and(below)
+            || self.seen.contains(ptr)
+    }
+
     /// One property: a collapsible section for a value with parts, else one row.
     fn field(&mut self, ui: &mut egui::Ui, label: &str, node: &Node, ptr: &str) {
         if self.ctx.hidden.iter().any(|h| h == ptr) {
             return;
         }
-        if node.is_compound() { self.section(ui, label, node, ptr, Slot::Field) } else { self.row(ui, label, node, ptr, Slot::Field) }
+        if !self.show_all {
+            self.seen.insert(ptr.to_string());
+        }
+        // ids from the pointer: a field or section heading that comes into view above a box being typed in does not change the box's id
+        ui.push_id(ptr, |ui| if node.is_compound() { self.section(ui, label, node, ptr, Slot::Field) } else { self.row(ui, label, node, ptr, Slot::Field) });
     }
 
     /// The contents of a compound value (no heading).
@@ -277,14 +320,32 @@ impl<'a> St<'a> {
         let value = doc.pointer(ptr);
         match &node.kind {
             Kind::Object { props } => {
-                // a new document: the fields it must set first (a stable order: being required does not change as they are filled in)
-                let mut props: Vec<&(String, Node)> = props.iter().collect();
-                props.sort_by_key(|(name, _)| !self.is_required(&model::child_pointer(ptr, name)));
-                for (name, child) in props {
-                    if self.managed(ptr, name) {
-                        continue;
+                let shown: Vec<&(String, Node)> = props.iter().filter(|(name, _)| !self.managed(ptr, name) && self.visible(&model::child_pointer(ptr, name))).collect();
+                // A new document's required fields first, then the sections (at the document's top level). The order never depends on
+                // whether a field is set, so setting one does not move it from under the mouse.
+                let required = |(name, _): &&(String, Node)| self.is_required(&model::child_pointer(ptr, name));
+                let mut parts: Vec<(String, Vec<&(String, Node)>)> = vec![];
+                if ptr.is_empty() && !self.groups.is_empty() {
+                    let groups = &self.groups;
+                    let fallback = groups.last().cloned().unwrap_or_default();
+                    parts.push((REQUIRED_HEADING.to_string(), shown.iter().copied().filter(required).collect()));
+                    for g in groups {
+                        let in_group = |(_, n): &&(String, Node)| n.group.as_ref().filter(|x| groups.contains(x)).unwrap_or(&fallback) == g;
+                        parts.push((g.clone(), shown.iter().copied().filter(|p| !required(p) && in_group(p)).collect()));
                     }
-                    self.field(ui, name, child, &model::child_pointer(ptr, name));
+                } else {
+                    let mut all = shown;
+                    all.sort_by_key(|p| !required(p));
+                    parts.push((String::new(), all));
+                }
+                for (heading, items) in parts.into_iter().filter(|(_, items)| !items.is_empty()) {
+                    if !heading.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(heading).strong());
+                    }
+                    for (name, child) in items {
+                        self.field(ui, name, child, &model::child_pointer(ptr, name));
+                    }
                 }
                 for (up, known) in self.unknown.clone() {
                     if let Some((parent, key)) = model::split_pointer(&up)
@@ -384,8 +445,13 @@ impl<'a> St<'a> {
                         }
                     }
                     (None, None) => {
+                        if let Some(h) = unset_hover(node) {
+                            ui.weak(unset_text(node)).on_hover_text(h);
+                        }
                         if !matches!(node.kind, Kind::Object { .. }) {
-                            ui.weak("not set");
+                            if node.default_from.is_none() {
+                                ui.weak("not set");
+                            }
                             if ui.button("Set").clicked() {
                                 self.out.push(model::set_from(ptr, &model::default_value(node)));
                             }
@@ -485,7 +551,7 @@ impl<'a> St<'a> {
                     let shown = match (inherited, &node.default) {
                         (Some(v), _) => format!("{} (parent)", brief(v)),
                         (None, Some(d)) => format!("{} (default)", brief(d)),
-                        (None, None) => "not set".to_string(),
+                        (None, None) => unset_text(node),
                     };
                     if self.missing(ptr) {
                         let shown = match (inherited, &node.default) {
@@ -494,7 +560,12 @@ impl<'a> St<'a> {
                         };
                         ui.colored_label(WARNING, shown);
                     } else {
-                        ui.weak(shown);
+                        let r = ui.weak(shown);
+                        if inherited.is_none()
+                            && let Some(h) = unset_hover(node)
+                        {
+                            r.on_hover_text(h);
+                        }
                     }
                     let hint = if inherited.is_some() { "Copy the parent's value here to change it" } else { "Write this key" };
                     if ui.small_button("Set").on_hover_text(hint).clicked() {
@@ -698,9 +769,16 @@ mod tests {
     }
 
     /// One frame at `t` with `events`; `above` draws that many buttons before the form, the way the panel's buttons come and go.
-    fn run(egui_ctx: &egui::Context, doc: &Value, base: &Value, above: usize, events: Vec<egui::Event>) -> (Vec<Edit>, Vec<(String, egui::Pos2, egui::Vec2)>) {
+    fn run(
+        egui_ctx: &egui::Context,
+        doc: &Value,
+        base: &Value,
+        findings: &[FieldNote],
+        above: usize,
+        events: Vec<egui::Event>,
+    ) -> (Vec<Edit>, Vec<(String, egui::Pos2, egui::Vec2)>) {
         let schema = crate::ships_panel::form_schema(schema("ship.schema.json"));
-        let ctx = FormCtx { base: Some(base), findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
+        let ctx = FormCtx { base: Some(base), findings, focus: None, hidden: &[], choices: &[], read_only: false };
         let mut out = vec![];
         let mut full = egui_ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             for i in 0..above {
@@ -722,25 +800,49 @@ mod tests {
     }
 
     #[test]
+    fn a_field_coming_into_view_above_the_box_being_typed_in_does_not_take_its_focus() {
+        // "Show all fields" is off: Display name (above Points in Basics) is not set and hidden until a finding names it
+        let base = json!({"race": "Navy", "points": 10});
+        let doc = base.clone();
+        let egui_ctx = egui::Context::default();
+        run(&egui_ctx, &doc, &base, &[], 0, vec![]);
+        let (_, texts) = run(&egui_ctx, &doc, &base, &[], 0, vec![]);
+        assert!(!texts.iter().any(|(t, _, _)| t == "Display name"));
+        let (_, pos, size) = texts.iter().find(|(t, _, _)| t == "Points").cloned().expect("a points label");
+        let click = egui::pos2(pos.x + size.x + 8.0 + 10.0, pos.y + size.y / 2.0);
+        let button = |pressed| egui::Event::PointerButton { pos: click, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        run(&egui_ctx, &doc, &base, &[], 0, vec![egui::Event::PointerMoved(click), button(true)]);
+        run(&egui_ctx, &doc, &base, &[], 0, vec![button(false)]);
+        let focused = egui_ctx.memory(|m| m.focused()).expect("the click put the number box in edit mode");
+        let findings = [FieldNote { pointer: "/display_name".into(), level: Level::Warning, message: "w".into() }];
+        run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
+        let (_, texts) = run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
+        assert!(texts.iter().any(|(t, _, _)| t == "Display name"), "the finding shows the field");
+        run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
+        assert_eq!(egui_ctx.memory(|m| m.focused()), Some(focused), "the box being typed in keeps its focus");
+        assert!(egui_ctx.read_response(focused).is_some(), "and its id");
+    }
+
+    #[test]
     fn a_button_appearing_above_the_form_does_not_take_focus_from_the_box_being_typed_in() {
         let base = json!({"race": "Navy", "points": 10});
         let doc = json!({"race": "Navy", "points": 10});
         let egui_ctx = egui::Context::default();
-        let (_, texts) = run(&egui_ctx, &doc, &base, 0, vec![]);
-        let (_, texts2) = run(&egui_ctx, &doc, &base, 0, vec![]);
+        let (_, texts) = run(&egui_ctx, &doc, &base, &[], 0, vec![]);
+        let (_, texts2) = run(&egui_ctx, &doc, &base, &[], 0, vec![]);
         assert_eq!(texts.len(), texts2.len());
         let (_, pos, size) = texts2.iter().find(|(t, _, _)| t == "Points").cloned().expect("a points label");
         let click = egui::pos2(pos.x + size.x + 8.0 + 10.0, pos.y + size.y / 2.0);
         let button = |pressed| egui::Event::PointerButton { pos: click, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        run(&egui_ctx, &doc, &base, 0, vec![egui::Event::PointerMoved(click), button(true)]);
-        run(&egui_ctx, &doc, &base, 0, vec![button(false)]);
-        run(&egui_ctx, &doc, &base, 0, vec![]);
+        run(&egui_ctx, &doc, &base, &[], 0, vec![egui::Event::PointerMoved(click), button(true)]);
+        run(&egui_ctx, &doc, &base, &[], 0, vec![button(false)]);
+        run(&egui_ctx, &doc, &base, &[], 0, vec![]);
         let focused = egui_ctx.memory(|m| m.focused()).expect("the click put the number box in edit mode");
         assert!(egui_ctx.read_response(focused).is_some(), "the focused box exists");
         // the first edit makes a button appear above the form: the same box is still there, still focused
         for above in [1, 2, 0, 3] {
-            run(&egui_ctx, &doc, &base, above, vec![]);
-            run(&egui_ctx, &doc, &base, above, vec![]);
+            run(&egui_ctx, &doc, &base, &[], above, vec![]);
+            run(&egui_ctx, &doc, &base, &[], above, vec![]);
             assert_eq!(egui_ctx.memory(|m| m.focused()), Some(focused), "{above} buttons above");
             assert!(egui_ctx.read_response(focused).is_some(), "{above} buttons above: the box kept its id");
         }
@@ -910,6 +1012,9 @@ mod tests {
                 Vec::new(),
             );
             h.run();
+            h.get_by_label(SHOW_ALL).click(); // the fields that are not set are behind it
+            h.run();
+            h.run();
             h.query_all_by_label("Set").next().expect("a field that is not set has Set").click();
             h.run();
             h.run();
@@ -951,7 +1056,7 @@ mod tests {
         let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
         let t = painted(&guns, &json!({}), &alone);
         let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
-        assert!(at("MuzzleSpeed *") < at("Mount Type"), "required first: {t:?}");
+        assert!(at("MuzzleSpeed *") < at("VerticalMaxAngle *") && !has(&t, "Mount Type"), "required only, an unset optional field is hidden: {t:?}");
         assert!(has(&t, "Visual *") && has(&t, "Pivot *"), "the required section is open: {t:?}");
         assert!(t.iter().filter(|x| x.starts_with("required, not set")).count() >= 5, "{t:?}");
         // a finding at a required field is drawn next to it, not only in the bottom drawer
@@ -967,6 +1072,80 @@ mod tests {
         // read-only (the game's own entry): no marks either
         let t = painted(&guns, &base, &FormCtx { read_only: true, ..alone });
         assert!(!t.iter().any(|x| x.ends_with(" *")), "{t:?}");
+    }
+
+    /// [`painted`] of a form whose "Show all fields" is `all`, run for a few frames on one context, each frame's document from `docs`.
+    fn frames(schema: &Value, docs: &[Value], ctx: &FormCtx, all: bool) -> Vec<Vec<String>> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let egui_ctx = egui::Context::default();
+        let id = egui::Id::new("frames");
+        egui_ctx.data_mut(|d| d.insert_temp(id.with("show all fields"), all));
+        docs.iter()
+            .map(|doc| {
+                let mut texts = vec![];
+                for _ in 0..2 {
+                    texts.clear();
+                    let mut full = egui_ctx.run_ui(egui::RawInput::default(), |ui| {
+                        show(ui, schema, doc, ctx, id);
+                    });
+                    full.textures_delta.clear();
+                    full.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+                }
+                texts
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unset_optional_fields_wait_behind_show_all_and_the_ship_form_has_sections() {
+        let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
+        let base = json!({"race": "Navy", "points": 10, "core_hp": 80, "physics": {"Mass": 4000}, "sight": 300});
+        let doc = json!({"race": "Navy", "points": 12, "core_hp": 80, "physics": {"Mass": 4000}, "sight": 300});
+        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
+        let t = &frames(&ship, std::slice::from_ref(&doc), &ctx, false)[0];
+        assert!(has(t, SHOW_ALL), "{t:?}");
+        for shown in ["Race", "Points", "Core HP", "Physics", "Sight", "Basics", "Combat", "Movement"] {
+            assert!(has(t, shown), "{shown}: {t:?}");
+        }
+        for hidden in ["Geometry", "Model", "Scene", "Explosion FX", "Look and sound", "Advanced", REQUIRED_HEADING] {
+            assert!(!has(t, hidden), "{hidden} is not set and optional, or a section with nothing in it: {t:?}");
+        }
+        let at = |t: &[String], s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
+        assert!(at(t, "Basics") < at(t, "Race") && at(t, "Race") < at(t, "Combat") && at(t, "Combat") < at(t, "Core HP") && at(t, "Movement") < at(t, "Physics"), "{t:?}");
+        // all fields: every section, the engine's fill-in shown for a key it derives
+        let t = &frames(&ship, std::slice::from_ref(&doc), &ctx, true)[0];
+        for shown in ["Geometry", "Explosion FX", "Look and sound", "Advanced"] {
+            assert!(has(t, shown), "{shown}: {t:?}");
+        }
+        assert!(has(t, "not set, the engine fills it in (race and size)"), "explosion_fx: {t:?}");
+        // a finding or the focus on an unset field shows it even when the rest is hidden
+        let findings = [FieldNote { pointer: "/scene".into(), level: Level::Warning, message: "w".into() }];
+        let t = &frames(&ship, std::slice::from_ref(&doc), &FormCtx { findings: &findings, focus: Some("/icon"), ..ctx }, false)[0];
+        assert!(has(t, "Scene") && has(t, "Icon") && !has(t, "Model"), "{t:?}");
+    }
+
+    #[test]
+    fn a_field_keeps_its_place_when_it_is_set_or_reset() {
+        let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
+        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
+        // all fields shown: setting `scene` does not move anything
+        let before = json!({"race": "Navy", "points": 1, "core_hp": 5, "physics": {}});
+        let mut after = before.clone();
+        after["scene"] = json!("");
+        let order = |t: &[String]| t.iter().filter(|x| ["Scene", "Display name", "Icon", "Skirmish", "Basics", "Combat"].contains(&x.as_str())).cloned().collect::<Vec<_>>();
+        let f = frames(&ship, &[before.clone(), after.clone()], &alone, true);
+        assert_eq!(order(&f[0]), order(&f[1]), "set: same order");
+        // all fields hidden: a set field that is reset stays where it was, so the rows below it do not jump up
+        let f = frames(&ship, &[after.clone(), before.clone()], &alone, false);
+        assert!(has(&f[0], "Scene") && has(&f[1], "Scene"), "{:?}", f[1]);
+        let f = frames(&ship, &[before], &alone, false);
+        assert!(!has(&f[0], "Scene"), "a fresh look hides it again");
     }
 
     #[test]
@@ -1003,6 +1182,31 @@ fn label_hover(r: egui::Response, key: &str, shown: String, node: &Node, require
 
 /// What follows the label of a field a new document must set.
 pub const REQUIRED_MARK: &str = "*";
+
+/// The heading of a new document's required fields, above the form's sections.
+pub const REQUIRED_HEADING: &str = "Required";
+
+/// The switch at the top of a form.
+pub const SHOW_ALL: &str = "Show all fields";
+
+const SHOW_ALL_HOVER: &str = "Also list the optional fields that are not set, to set one. Off: only the fields that are set (here or in the parent), \
+     the required ones and those with a problem. Kept for this form until the editor closes.";
+
+/// What an unset field without a parent value or default says: "not set", or, for a key the engine fills in when it is left out
+/// (the schema's `x-default-from`), that the engine fills it in and from what (the engine's own word: `model`, `race and size`, ...).
+fn unset_text(node: &Node) -> String {
+    match &node.default_from {
+        Some(from) => format!("not set, the engine fills it in ({})", from.replace('_', " ")),
+        None => "not set".to_string(),
+    }
+}
+
+/// The hover text of [`unset_text`] for a key the engine fills in.
+fn unset_hover(node: &Node) -> Option<String> {
+    node.default_from
+        .as_ref()
+        .map(|from| format!("Left out, the engine derives this value when it loads the ship (x-default-from: {from}). Set writes the key, to use your own value instead."))
+}
 
 /// The hover text of a required field's label.
 const REQUIRED_HOVER: &str =

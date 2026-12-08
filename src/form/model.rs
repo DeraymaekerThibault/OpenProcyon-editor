@@ -56,6 +56,11 @@ pub struct Node {
     pub description: String,
     /// The schema's `default`, when it has one other than `null`.
     pub default: Option<Value>,
+    /// The section of the form the field belongs in (`x-group`; for now the editor's PROVISIONAL table, [`super::groups`], writes it).
+    pub group: Option<String>,
+    /// Where the engine takes the value when the file leaves the key out (`x-default-from`: `model`, `race_and_size`, ...), when it
+    /// derives one.
+    pub default_from: Option<String>,
 }
 
 impl Node {
@@ -101,10 +106,22 @@ impl Node {
 }
 
 fn any(description: String) -> Node {
-    Node { kind: Kind::Any, optional: false, description, default: None }
+    Node { kind: Kind::Any, optional: false, description, default: None, group: None, default_from: None }
 }
 
+/// [`resolve_kind`], then the node's own annotations, which win over those of a `$ref`'s target.
 fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
+    let mut node = resolve_kind(root, schema, depth);
+    if let Some(g) = schema["x-group"].as_str() {
+        node.group = Some(g.to_string());
+    }
+    if let Some(f) = schema["x-default-from"].as_str() {
+        node.default_from = Some(f.to_string());
+    }
+    node
+}
+
+fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
     let description = schema["description"].as_str().unwrap_or_default().to_string();
     if depth > MAX_DEPTH {
         return any(description);
@@ -121,7 +138,7 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
         return node;
     }
     let default = schema.get("default").filter(|d| !d.is_null()).cloned();
-    let done = |kind: Kind, optional: bool, description: String, default: Option<Value>| Node { kind, optional, description, default };
+    let done = |kind: Kind, optional: bool, description: String, default: Option<Value>| Node { kind, optional, description, default, group: None, default_from: None };
 
     // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; anything else is raw JSON.
     for key in ["anyOf", "oneOf"] {
@@ -225,10 +242,30 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
 /// (`mod.json`). The engine's schemas carry no `required` keyword (a mod file is merged over a parent, so a partial file is valid);
 /// this list is what `check_mod` asks of a new one.
 pub fn required_new(schema: &Value) -> Vec<String> {
-    // the ship's is on the root; a gun's or bullet's on the entry, which the entry schema's root may name by `$ref`
-    let target = schema.get("$ref").and_then(Value::as_str).and_then(|r| schema.pointer(r.trim_start_matches('#')));
-    let list = schema.get("x-required-new").or_else(|| target?.get("x-required-new"));
-    list.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|dotted| edit::pointer(&dotted.split('.').collect::<Vec<_>>())).collect()
+    root_annotation(schema, "x-required-new")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|dotted| edit::pointer(&dotted.split('.').collect::<Vec<_>>()))
+        .collect()
+}
+
+/// The annotation `key` of the document's root object: on the root (the ship), or on the object the root names by `$ref` (a gun's or
+/// bullet's entry schema).
+pub fn root_annotation<'a>(schema: &'a Value, key: &str) -> Option<&'a Value> {
+    schema.get(key).or_else(|| {
+        let r = schema.get("$ref")?.as_str()?;
+        schema.pointer(r.trim_start_matches('#'))?.get(key)
+    })
+}
+
+/// The root object's own schema (the target of its `$ref` when it has one), to write annotations into.
+pub fn root_object_mut(schema: &mut Value) -> &mut Value {
+    match schema.get("$ref").and_then(Value::as_str).map(|r| r.trim_start_matches('#').to_string()) {
+        Some(p) if schema.pointer(&p).is_some() => schema.pointer_mut(&p).expect("checked"),
+        _ => schema,
+    }
 }
 
 /// Whether `ptr` is one of `required` or holds one (a section such as `physics` that has required fields inside).

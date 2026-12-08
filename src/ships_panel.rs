@@ -670,6 +670,7 @@ pub fn form_schema(mut schema: Value) -> Value {
         props.shift_remove("extends");
         props.shift_remove("set");
     }
+    crate::form::groups::annotate(&mut schema, crate::form::groups::SHIP);
     schema
 }
 

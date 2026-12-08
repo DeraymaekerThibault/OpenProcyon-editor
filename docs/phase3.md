@@ -153,6 +153,12 @@ Works (headless):
   (read only). Rows say retail / extends / overrides / added / new and unsaved; filter and sort. A ship opens through the project and is
   edited with the P2 form on the engine's ship schema (the merged ship, each field badged against the retail or `extends` parent), the problems of that
   file under their fields. A retail ship changed this way is saved as `{"extends": <id>, changed keys}` (tested: only the change).
+- The ship, gun and bullet forms are split into sections (ships: Basics, Combat, Movement, Look and sound, Advanced; guns: Basics,
+  Firing, Range and accuracy, Aiming, Look and sound; bullets: Basics, Look and sound, Advanced) by a PROVISIONAL table in
+  `src/form/groups.rs`, written into the editor's copy of the schema as `x-group` / `x-groups` until the engine's schemas carry them
+  (issue #10). A field that is not set and is optional is listed only with "Show all fields" (per form, for the session); a field
+  with a value here or in the parent, a required one, one with a finding or the focus, or one already shown stays, so a field never
+  moves when it is set or reset. A key with the engine's `x-default-from` reads "not set, the engine fills it in (<source>)".
 - New ship: extending an existing one (nothing is written until something changes), or from the author's own GLB, which is copied to
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry

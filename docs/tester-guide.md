@@ -36,7 +36,10 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 2. Type the ship's Id, then click "New ship from a GLB of your own..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
    file is a minimal `ship.json` (`race`, `points`, `skirmish`).
-4. Fill in the fields. A field a new ship must set is marked `*` and comes first (the "Physics *" section holds some of them and
+4. Fill in the fields. The form lists the fields that are set, the required ones and any with a problem, under the headings
+   "Required", "Basics", "Combat", "Movement", "Look and sound" and "Advanced"; tick "Show all fields" at its top to list the optional
+   fields that are not set too (a key the engine fills in when it is left out reads "not set, the engine fills it in (model)" or
+   similar). A field a new ship must set is marked `*` and comes first, under "Required" (the "Physics *" section holds some of them and
    opens by itself); while one is empty its label is yellow and it reads "required, not set" (or "required: empty" for an empty
    race). Click "Check" at the right of the mod bar: the problems drawer at the bottom lists what the check asks for, and each
    message also shows under its field; click a problem to jump to its field. Set values and read the errors again until the ship has none.

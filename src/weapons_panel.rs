@@ -64,6 +64,13 @@ pub fn entry_schema(table_schema: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The schema the form of one entry of `table` is drawn with: [`entry_schema`] with the form's sections ([`crate::form::groups`]).
+pub fn form_schema(table: Table) -> Value {
+    let mut s = entry_schema(&project_panel::schema_named(table.schema_name()));
+    crate::form::groups::annotate(&mut s, if table == Table::Guns { crate::form::groups::GUN } else { crate::form::groups::BULLET });
+    s
+}
+
 /// Edits relative to the entry `name` turned into edits of the table: every pointer gets `/<escaped name>` in front.
 pub fn prefix_edits(name: &str, edits: Vec<Edit>) -> Vec<Edit> {
     edits.iter().map(|e| crate::ships_panel::prefixed(name, e)).collect()
@@ -231,7 +238,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     if Table::of_file(&focus.rel).is_some() && st.take_focus(focus) {
         *focus = Focus::default();
     }
-    let schemas = st.schemas.get_or_insert_with(|| [Table::Guns, Table::Bullets].map(|t| entry_schema(&project_panel::schema_named(t.schema_name())))).clone();
+    let schemas = st.schemas.get_or_insert_with(|| [Table::Guns, Table::Bullets].map(form_schema)).clone();
     if ps.project.is_none() {
         retail(ui, st, ps, import, &schemas);
         return;

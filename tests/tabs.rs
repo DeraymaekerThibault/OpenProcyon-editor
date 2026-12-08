@@ -244,7 +244,13 @@ fn a_new_ship_marks_its_required_fields_puts_them_first_and_says_what_is_missing
     }
     assert!(t.contains(&"required: empty".to_string()), "race is set but empty: {t:?}");
     assert!(t.iter().any(|x| x.starts_with("required, not set")), "core HP is missing: {t:?}");
-    assert!(y_of_any(&rig, "Core HP *") < y_of_any(&rig, "Geometry"), "required fields come first");
+    assert!(y_of_any(&rig, "Required") < y_of_any(&rig, "Core HP *"), "required fields come first");
+    assert!(!t.contains(&"Geometry".to_string()), "an optional field that is not set waits behind Show all fields");
+    // issue #10: Show all fields lists them, in their sections, below the required ones
+    rig.click_text("Show all fields");
+    rig.settle();
+    assert!(y_of_any(&rig, "Physics *") < y_of_any(&rig, "Basics") && y_of_any(&rig, "Basics") < y_of_any(&rig, "Scene"));
+    assert!(y_of_any(&rig, "Advanced") < y_of_any(&rig, "Geometry"));
     assert!(!t.contains(&"Sight *".to_string()), "an optional field has no mark");
     let _ = std::fs::remove_dir_all(&root);
 }
