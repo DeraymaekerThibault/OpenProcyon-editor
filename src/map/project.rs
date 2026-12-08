@@ -181,6 +181,12 @@ fn like(entry: &Value, key: &str, to: [f64; 3]) -> Value {
 /// Places any number of entries (several arrays) in ONE undo step labelled `label`: a group move or turn from the plan view. The
 /// numbers are written as the f32's shortest decimals (the engine reads f32). No change at all pushes no step.
 pub fn change_entries(project: &mut Project, id: &str, label: &str, changes: &[Change]) -> Result<(), String> {
+    change_entries_typed(project, id, label, changes, false)
+}
+
+/// [`change_entries`] from a number box: `typing` (a drag or typing in the box) joins the step before it when that set the same one
+/// field under the same label ([`Project::apply_form`]), so one drag of a box is one undo step.
+pub fn change_entries_typed(project: &mut Project, id: &str, label: &str, changes: &[Change], typing: bool) -> Result<(), String> {
     let rel = map_rel(id)?;
     let i = open_map(project, id)?;
     let map = &project.docs[i].edited;
@@ -207,7 +213,7 @@ pub fn change_entries(project: &mut Project, id: &str, label: &str, changes: &[C
     if edits.is_empty() {
         return Ok(());
     }
-    project.do_step(&rel, label, edits)
+    project.apply_form(&rel, label, edits, typing)
 }
 
 /// Adds `entry` to the end of `which` as one undo step and returns its index. An entry of an id-bearing array with no `id` gets
