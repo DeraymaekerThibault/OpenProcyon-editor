@@ -2,7 +2,7 @@
 //! "Selected" section, the owner's name in the plan's label, and the groups of the scenery browser. Names no map key: that is
 //! [`super::doc`]; what is written goes through the project as one undo step.
 //!
-//! What the engine does with `player` on an object (read in its source at the pinned tag, v0.3.1):
+//! What the engine does with `player` on an object (read in its source at the pinned engine):
 //!
 //! - `game/src/scenario/spawn.rs` `spawn_bases` and `base_owner` (skirmish and historical maps): an object with an `id` whose type
 //!   starts with `Base_`, `Island_`, or `Asteroid_` and ends with `_Armed`, and is a ship class with guns, gets guns, hit points
@@ -12,59 +12,30 @@
 //! - `game/src/campaign.rs` (missions): a `Base_` object no "Setup Island" rule sets up belongs to `players[player]` of the
 //!   mission's `mission.json` (a list of names), nobody without one.
 //!
-//! PROVISIONAL: the engine has no public function that says which types take an owner, so the prefixes above are restated here
-//! ([`takes_owner`]); and a map with a `mission.json` is taken to be a mission map (its owners are the mission's players).
+//! Which types take an owner is the engine's `authoring::takes_owner`. PROVISIONAL: a map with a `mission.json` is taken to be a
+//! mission map (its owners are the mission's players).
 
 use super::doc;
 use crate::edit::{Edit, pointer};
 use crate::project::Project;
 use serde_json::{Value, json};
 
-/// What a scenery type is, for the browser's groups and for [`takes_owner`]. PROVISIONAL: read from the retail naming of the type
-/// (`Base_...`, `Island...`, `Asteroid...`, `..._Wrecked`); the types carry no kind of their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Kind {
-    Base,
-    Island,
-    Asteroid,
-    Wreck,
-    Other,
-}
+/// What a scenery type is (the engine's `authoring::SceneryKind`, read from the type's name as the spawner reads it): the browser's
+/// groups and the plan's outline colours; and whether an object of a type takes an owner (`authoring::takes_owner`).
+pub use openprocyon::authoring::{SceneryKind as Kind, scenery_kind as kind_of, takes_owner};
 
-impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Base, Kind::Island, Kind::Asteroid, Kind::Wreck, Kind::Other];
+/// Every kind, in the scenery browser's order.
+pub const KINDS: [Kind; 5] = [Kind::Base, Kind::Island, Kind::Asteroid, Kind::Wreck, Kind::Other];
 
-    /// The group's heading in the scenery browser.
-    pub fn heading(self) -> &'static str {
-        match self {
-            Kind::Base => "Bases",
-            Kind::Island => "Islands",
-            Kind::Asteroid => "Asteroids",
-            Kind::Wreck => "Wrecks",
-            Kind::Other => "Other",
-        }
+/// A kind's group heading in the scenery browser.
+pub fn heading(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Base => "Bases",
+        Kind::Island => "Islands",
+        Kind::Asteroid => "Asteroids",
+        Kind::Wreck => "Wrecks",
+        Kind::Other => "Other",
     }
-}
-
-/// The kind of scenery type `ty`. A wreck is the engine's own test (`rules::refs::is_wrecked_hull`); the rest goes by prefix.
-pub fn kind_of(ty: &str) -> Kind {
-    if openprocyon::rules::refs::is_wrecked_hull(ty) {
-        Kind::Wreck
-    } else if ty.starts_with("Base_") {
-        Kind::Base
-    } else if ty.starts_with("Island") {
-        Kind::Island
-    } else if ty.starts_with("Asteroid") {
-        Kind::Asteroid
-    } else {
-        Kind::Other
-    }
-}
-
-/// Whether the game gives an object of type `ty` an owner: a base, or an armed asteroid (`Asteroid_..._Armed`, skirmish only).
-/// PROVISIONAL (the module notes).
-pub fn takes_owner(ty: &str) -> bool {
-    ty.starts_with("Base_") || (ty.starts_with("Asteroid_") && ty.ends_with("_Armed"))
 }
 
 /// Where the names an object's `player` points into come from.
@@ -191,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn kinds_go_by_the_retail_names_and_a_wreck_is_the_engines_test() {
+    fn kinds_and_owners_are_the_engines() {
         assert_eq!(kind_of("Base_Grant"), Kind::Base);
         assert_eq!(kind_of("Island_Large01"), Kind::Island);
         assert_eq!(kind_of("Island04"), Kind::Island);
