@@ -31,30 +31,17 @@ pub enum DocKind {
     Replaced,
 }
 
-/// PROVISIONAL: mirrors the engine's merged-path list (`docs/modding.md` "What a mod can change"). Engine requirement:
-/// `authoring::merge_rule(rel)` (and the merged-path list) public, so tools do not restate it.
-const MERGED_PATHS: &[&str] = &[
-    "hud/scales.json",
-    "data/collision.json",
-    "data/docks.json",
-    "data/crew_nodes.json",
-    "data/weapons/guns.json",
-    "data/weapons/bullets.json",
-    "data/ai/weapons.json",
-    "menu/strings.json",
-    "data/render/skies.json",
-    "data/render/nebulae.json",
-];
-
-/// PROVISIONAL: the engine's path rule (see [`MERGED_PATHS`]): a merged path is `Merged`; a `ships/<id>/x.json` or `maps/<id>/x.json`
-/// file, or any other `.json` that already has `extends` in `own`, is `Extends`; everything else `Replaced`.
+/// How the mod file `rel` is saved, from the engine's own rule (`authoring::merge_rule`): one of the engine's merged paths
+/// (`authoring::MERGED`) is `Merged`; a `.json` file with `extends` in `own` is `Extends`. The editor's own save policy adds one: a
+/// `ships/<id>/x.json` or `maps/<id>/x.json` file is `Extends` too (saved as a diff over the ship or map of the same id when there
+/// is one). Everything else is `Replaced`.
 pub fn merge_kind(rel: &str, own: &Value) -> DocKind {
-    if MERGED_PATHS.contains(&rel) {
-        DocKind::Merged
-    } else if rel.ends_with(".json") && (nested_id(rel).is_some() || own.get("extends").is_some()) {
-        DocKind::Extends
-    } else {
-        DocKind::Replaced
+    use openprocyon::authoring::{MergeRule, merge_rule};
+    match merge_rule(rel, Some(own)) {
+        MergeRule::Merged => DocKind::Merged,
+        MergeRule::Extends => DocKind::Extends,
+        _ if rel.ends_with(".json") && nested_id(rel).is_some() => DocKind::Extends,
+        _ => DocKind::Replaced,
     }
 }
 
@@ -69,18 +56,10 @@ fn own_id(rel: &str) -> String {
     nested_id(rel).map(str::to_string).unwrap_or_else(|| Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
-/// The file `parent` names for an `extends` in the file `rel` (the engine's rule: the same file of another ship or map, else a sibling).
+/// The file `parent` names for an `extends` in the file `rel`: the engine's `authoring::extends_parent` (the same file of another
+/// ship or map, else a sibling). A `parent` that is no name (a path) is given back as it is, which no read accepts.
 fn parent_rel(rel: &str, parent: &str) -> String {
-    match nested_id(rel) {
-        Some(_) => {
-            let parts: Vec<&str> = rel.split('/').collect();
-            format!("{}/{parent}/{}", parts[0], parts[2])
-        }
-        None => match rel.rsplit_once('/') {
-            Some((dir, _)) => format!("{dir}/{parent}.json"),
-            None => format!("{parent}.json"),
-        },
-    }
+    openprocyon::authoring::extends_parent(rel, parent).unwrap_or_else(|| parent.to_string())
 }
 
 /// One document of the mod, opened by relative path (`ships/<Id>/ship.json`, `data/weapons/guns.json`, `mod.json`).
