@@ -234,7 +234,7 @@ impl<'a> St<'a> {
         };
         let hover = match (o, self.base_at(ptr)) {
             (Origin::Inherited, Some(b)) => format!("Same as the parent: {}", long(b)),
-            (_, Some(b)) => format!("The parent (retail) has: {}", long(b)),
+            (_, Some(b)) => format!("The parent (the original, or the ship this one extends) has: {}", long(b)),
             (_, None) => "The parent has no such key: the mod adds it".to_string(),
         };
         ui.label(RichText::new(o.label()).small().color(color)).on_hover_text(hover);
@@ -716,7 +716,7 @@ impl<'a> St<'a> {
                 if let Some(v) = doc.pointer(&ptr) {
                     ui.weak(brief(v));
                 }
-                ui.weak("inherited, not in the schema").on_hover_text("The parent has this key and the schema does not list it; it is kept as it is");
+                ui.weak("unchanged, not a known field").on_hover_text("The parent has this key and the schema does not list it; it is kept as it is");
             });
             self.mark(ui, r.response.rect, &ptr);
             self.notes(ui, &ptr);
@@ -725,7 +725,8 @@ impl<'a> St<'a> {
         let obj = doc.pointer(parent);
         let taken = |k: &str| obj.and_then(Value::as_object).is_some_and(|m| m.contains_key(k));
         let r = ui.horizontal(|ui| {
-            ui.colored_label(WARNING, format!("unknown key `{key}`"));
+            ui.colored_label(WARNING, format!("Unknown field: {key}"))
+                .on_hover_text(format!("unknown key `{key}`: the schema does not list it. Rename it to a known field, or remove it"));
             if let Some(v) = doc.pointer(&ptr) {
                 ui.weak(brief(v));
             }
@@ -943,13 +944,13 @@ mod tests {
         let doc = json!({"race": "Navy", "points": 12, "sight": 300, "extends": "x"});
         let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
         let t = painted(&ship, &doc, &ctx);
-        assert!(has(&t, "inherited") && has(&t, "overridden") && has(&t, "added"), "{t:?}");
+        assert!(has(&t, "unchanged") && has(&t, "changed") && has(&t, "added"), "{t:?}");
         assert_eq!(t.iter().filter(|x| *x == "Reset to parent").count(), 2, "points and sight, not race: {t:?}");
         assert!(!t.iter().any(|x| x.contains("Remove")), "{t:?}");
         // only inherited values: no Reset anywhere
         let same = json!({"race": "Navy", "points": 10});
         let t = painted(&ship, &same, &ctx);
-        assert!(has(&t, "inherited") && !t.iter().any(|x| x.contains("Reset") || x.contains("Remove")), "{t:?}");
+        assert!(has(&t, "unchanged") && !t.iter().any(|x| x.contains("Reset") || x.contains("Remove")), "{t:?}");
         // `extends` is not a field (and not "not set")
         assert!(!t.iter().any(|x| x.contains("extends")), "{t:?}");
         let raw = schema("ship.schema.json");
@@ -958,7 +959,7 @@ mod tests {
         // without a base the old behaviour stays: Reset on a set key, no badges
         let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
         let t = painted(&ship, &same, &alone);
-        assert!(has(&t, "Reset") && !has(&t, "inherited"), "{t:?}");
+        assert!(has(&t, "Reset") && !has(&t, "unchanged"), "{t:?}");
     }
 
     #[test]
@@ -969,8 +970,8 @@ mod tests {
         let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
         let t = painted(&ship, &doc, &ctx);
         assert!(has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
-        assert!(t.iter().any(|x| x.contains("unknown key `sigth`")), "{t:?}");
-        assert!(!t.iter().any(|x| x.contains("unknown key `entity`") || x.contains("unknown key `skipped_guns`")), "{t:?}");
+        assert!(t.iter().any(|x| x.contains("Unknown field: sigth")), "{t:?}");
+        assert!(!t.iter().any(|x| x.contains("Unknown field: entity") || x.contains("Unknown field: skipped_guns")), "{t:?}");
         assert_eq!(t.iter().filter(|x| *x == "Remove").count(), 1, "Remove only for the mod's own typo: {t:?}");
     }
 
@@ -992,12 +993,12 @@ mod tests {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let doc = json!({"race": "Navy", "points": 10, "entity": 7, "skipped_guns": ["a"]});
         let t = painted(&ship, &doc, &FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], choices: &[], read_only: true });
-        assert!(has(&t, "inherited") && has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
-        assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Rename") || x.contains("unknown key")), "{t:?}");
+        assert!(has(&t, "unchanged") && has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
+        assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Rename") || x.contains("Unknown field")), "{t:?}");
         let guns = json!({"Test Gun": {"Mount Type": "Medium Mount", "MuzzleSpeed": 10, "response": 3}});
         let entry = &guns["Test Gun"];
         let t = painted(&schema("guns.schema.json"), entry, &FormCtx { base: Some(entry), findings: &[], focus: None, hidden: &[], choices: &[], read_only: true });
-        assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("unknown key")), "{t:?}");
+        assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Unknown field")), "{t:?}");
     }
 
     #[test]
@@ -1115,14 +1116,14 @@ mod tests {
         for shown in ["Race", "Points", "Core HP", "Physics", "Sight", "Basics", "Combat", "Movement"] {
             assert!(has(t, shown), "{shown}: {t:?}");
         }
-        for hidden in ["Geometry", "Model", "Scene", "Explosion FX", "Look and sound", "Advanced", REQUIRED_HEADING] {
+        for hidden in ["Geometry", "Model", "Scene", "Explosion effect", "Look and sound", "Advanced", REQUIRED_HEADING] {
             assert!(!has(t, hidden), "{hidden} is not set and optional, or a section with nothing in it: {t:?}");
         }
         let at = |t: &[String], s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
         assert!(at(t, "Basics") < at(t, "Race") && at(t, "Race") < at(t, "Combat") && at(t, "Combat") < at(t, "Core HP") && at(t, "Movement") < at(t, "Physics"), "{t:?}");
         // all fields: every section, the engine's fill-in shown for a key it derives
         let t = &frames(&ship, std::slice::from_ref(&doc), &ctx, true)[0];
-        for shown in ["Geometry", "Explosion FX", "Look and sound", "Advanced"] {
+        for shown in ["Geometry", "Explosion effect", "Look and sound", "Advanced"] {
             assert!(has(t, shown), "{shown}: {t:?}");
         }
         assert!(has(t, "not set, the engine fills it in (race and size)"), "explosion_fx: {t:?}");
@@ -1249,13 +1250,14 @@ fn unset_hover(node: &Node) -> Option<String> {
 }
 
 /// The hover text of a required field's label.
-const REQUIRED_HOVER: &str =
-    "* Required: a new ship, gun or bullet must set this (the mod check reports it while it is missing). A ship that extends another, or a change to a retail entry, inherits it.";
+const REQUIRED_HOVER: &str = "* Required: a new ship, gun or bullet must set this (the mod check reports it while it is missing). A ship that extends another, or a change to an original entry, inherits it.";
 
-/// A readable label for a JSON key: split on `_`, first word capitalised, known acronyms upper-case. Presentation only.
+/// A readable label for a JSON key: split on `_`, first word capitalised, known acronyms upper-case, known abbreviations spelled
+/// out (`fx` effect, `snd` sound). Presentation only.
 /// A key that is not a plain snake_case word list (digits-only, spaces, slashes: map keys, ids) is shown as it is.
 pub fn humanise(key: &str) -> String {
-    const ACRONYMS: [&str; 8] = ["hp", "fx", "id", "snd", "ai", "ui", "xp", "hud"];
+    const ACRONYMS: [&str; 6] = ["hp", "id", "ai", "ui", "xp", "hud"];
+    const WORDS: [(&str, &str); 2] = [("fx", "effect"), ("snd", "sound")];
     let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && key.chars().any(|c| c.is_ascii_lowercase());
     if !plain {
         return key.to_string();
@@ -1265,13 +1267,14 @@ pub fn humanise(key: &str) -> String {
         .iter()
         .enumerate()
         .map(|(i, w)| {
-            if ACRONYMS.contains(w) {
+            let w: &str = WORDS.iter().find(|(a, _)| a == w).map_or(*w, |&(_, word)| word);
+            if ACRONYMS.contains(&w) {
                 w.to_uppercase()
             } else if i == 0 {
                 let mut c = w.chars();
                 c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
             } else {
-                (*w).to_string()
+                w.to_string()
             }
         })
         .collect::<Vec<_>>()
@@ -1292,10 +1295,12 @@ mod label_tests {
     #[test]
     fn humanises_keys() {
         assert_eq!(humanise("core_hp"), "Core HP");
-        assert_eq!(humanise("explosion_fx"), "Explosion FX");
+        assert_eq!(humanise("explosion_fx"), "Explosion effect");
+        assert_eq!(humanise("engine_snd"), "Engine sound");
+        assert_eq!(humanise("fx"), "Effect");
         assert_eq!(humanise("crew_posts"), "Crew posts");
         assert_eq!(humanise("game_version"), "Game version");
-        assert_eq!(humanise("snd_id"), "SND ID");
+        assert_eq!(humanise("snd_id"), "Sound ID");
         assert_eq!(humanise("Cutter-1"), "Cutter-1");
         assert_eq!(humanise("12"), "12");
     }

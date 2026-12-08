@@ -411,8 +411,8 @@ impl Origin {
     /// The word on the badge.
     pub fn label(self) -> &'static str {
         match self {
-            Origin::Inherited => "inherited",
-            Origin::Overridden => "overridden",
+            Origin::Inherited => "unchanged",
+            Origin::Overridden => "changed",
             Origin::Added => "added",
         }
     }

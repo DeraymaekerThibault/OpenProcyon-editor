@@ -117,8 +117,8 @@ pub fn compare(this: &Value, other: &Value) -> Vec<Row> {
         rows.push(Row { label, this: a, other: b, diff });
     }
     add(&mut rows, "Points", num(this, "/points"), num(other, "/points"));
-    add(&mut rows, "MaxSpeed", num(this, "/physics/MaxSpeed"), num(other, "/physics/MaxSpeed"));
-    add(&mut rows, "MaxThrust", num(this, "/physics/MaxThrust"), num(other, "/physics/MaxThrust"));
+    add(&mut rows, "Max speed", num(this, "/physics/MaxSpeed"), num(other, "/physics/MaxSpeed"));
+    add(&mut rows, "Max thrust", num(this, "/physics/MaxThrust"), num(other, "/physics/MaxThrust"));
     add(&mut rows, "Mass", num(this, "/physics/Mass"), num(other, "/physics/Mass"));
     add(&mut rows, "Core HP", num(this, "/core_hp"), num(other, "/core_hp"));
     add(&mut rows, "Section HP (sum)", section_hp(this), section_hp(other));
@@ -187,7 +187,7 @@ mod tests {
         ship["guns"]["M2"] = json!({"gun": "G2"});
         ship["sections"]["A"]["hp"] = json!(120);
         let rows = compare(&ship, &base);
-        assert_eq!((row(&rows, "Points").diff.as_str(), row(&rows, "MaxSpeed").diff.as_str(), row(&rows, "Mass").diff.as_str()), ("-2", "+1.5", "same"));
+        assert_eq!((row(&rows, "Points").diff.as_str(), row(&rows, "Max speed").diff.as_str(), row(&rows, "Mass").diff.as_str()), ("-2", "+1.5", "same"));
         assert_eq!((row(&rows, "Section HP (sum)").this.clone(), row(&rows, "Section HP (sum)").diff.as_str()), (Cell::Num(170.0), "+20"));
         assert_eq!((row(&rows, "Gun mounts").diff.as_str(), row(&rows, "Guns (types)").this.show().as_str(), row(&rows, "Guns (types)").diff.as_str()), ("+1", "2", "1 new"));
         let lists = gun_lists(&ship, &base);

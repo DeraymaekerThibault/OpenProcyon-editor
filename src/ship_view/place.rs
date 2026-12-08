@@ -26,7 +26,9 @@ pub fn move_point(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: 
 
 /// A point only the model has: write the `ship.json` entry that wins over the node.
 fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64; 3]) -> Result<Vec<Edit>, String> {
-    let key = |k: &str| format!("the model's {k} nodes cannot be moved one by one: ship.json's {k} array replaces all of them and needs values only the engine derives");
+    let key = |k: &str| {
+        format!("the model's {k} points cannot be moved one by one: the ship's {k} list (in ship.json) would replace all of them, and it needs values only the engine works out")
+    };
     match hp.kind {
         Kind::Gun => {
             let base = format!("/guns/{}", escape(&hp.label));
@@ -56,9 +58,9 @@ fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64
         }
         Kind::Wake => Err(key("wake")),
         Kind::Boarding => {
-            Err("boarding points come only from the model; ship.json has no key for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
+            Err("boarding points come only from the model: the ship's file has no place for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
         }
-        Kind::Crew(_) => Err("crew places are ship.json entries; this one has none".into()),
+        Kind::Crew(_) => Err("this crew place comes only from the model: it has no entry in the ship's file to move".into()),
     }
 }
 
@@ -83,7 +85,7 @@ fn tow(ship: &Value, facts: Option<&Facts>, which: Kind, pos: [f64; 3]) -> Resul
     let other_key = if this == "tower" { "towee" } else { "tower" };
     let existing = hardpoints(ship, facts).into_iter().find(|h| h.kind == other).map(|h| h.pos);
     let Some(other_pos) = existing else {
-        return Err(format!("the {other_key} point is not in ship.json or the model, and ship.json's tow needs both ends (the engine's hull-end default is not known here)"));
+        return Err(format!("the tow needs both ends, and the {other_key} point is in neither the ship's file nor the model (the engine's hull-end default is not known here)"));
     };
     let mut tow = serde_json::Map::new();
     let (tower, towee) = if this == "tower" { (pos, other_pos) } else { (other_pos, pos) };
@@ -174,7 +176,7 @@ pub fn add_point(ship: &Value, facts: Option<&Facts>, kind: Kind, label: &str, p
         Kind::TowTower | Kind::TowTowee => Ok(vec![tow(ship, facts, kind, pos)?]),
         Kind::Homing => Ok(vec![Edit::set("/homing", pos_value(pos))]),
         Kind::Boarding => {
-            Err("boarding points come only from the model; ship.json has no key for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
+            Err("boarding points come only from the model: the ship's file has no place for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
         }
     }
 }

@@ -11,7 +11,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 - Build and run the editor: `cargo run` (Rust 1.97.1 or newer; on Linux the usual Bevy packages, see `AGENTS.md`).
 - The editor reads your own import of the game, only at run time. It finds it through `PROCYON_ASSETS`, else the per-user folder
   (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships and
-  Weapons tabs say "No imported assets found" and you cannot go on.
+  Weapons tabs say "Your game is not imported yet" and you cannot go on.
 - Play-test and preview run the game: press "Locate the game" on the Start screen or in the Play-test tab and pick the
   `openprocyon` binary, or set `PROCYON_GAME_BIN` to it, or have `openprocyon` next to the editor or on the path. The same binary
   gives you `--check-mod` in step 5.
@@ -33,7 +33,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 ## 2. New ship from your GLB
 
 1. Open the Ships tab. Open the collapsing section "New ship...".
-2. Type the ship's Id, then click "New ship from a GLB of your own..." and pick your `.glb`.
+2. Type the ship's Id, then click "New ship from your own model (.glb)..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
    file is a minimal `ship.json` (`race`, `points`, `skirmish`), plus every required field whose schema has a default (the five
    physics numbers), set to that default.
@@ -148,6 +148,6 @@ editor's panels are fine.
 Things to watch, from `docs/phase3.md` ("Not verified here"): every window and dialog was only drawn headless or on synthetic
 data, so report layout trouble. In particular: the 3D view against a real model (hover, pick radius and handle distance are
 untuned; a black view or a view that covers the panels); the panels on a real import (slow overlay rebuild after a save); file
-dialogs; the form's layout and focus scroll when you click a problem; "Compare with retail" showing "derived" for values the engine
+dialogs; the form's layout and focus scroll when you click a problem; "Compare" showing "derived" for values the engine
 fills in; a play-test or preview that does not start (note the message and the game's version); the preview file name; and any
 time the problems panel and the game disagree.

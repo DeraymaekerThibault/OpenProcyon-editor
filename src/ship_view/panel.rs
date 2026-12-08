@@ -161,16 +161,16 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     if let Some(h) = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)) {
         ui.separator();
         ui.label(format!("{} {}", h.kind.title(), h.label));
-        ui.label(format!("pos {:.3}, {:.3}, {:.3} (x starboard, y forward, z up)", h.pos[0], h.pos[1], h.pos[2]));
+        ui.label(format!("Position {:.3}, {:.3}, {:.3} (x starboard, y forward, z up)", h.pos[0], h.pos[1], h.pos[2]));
         ui.label(source_text(h));
         if let Some(a) = h.arc_deg {
             ui.label(format!("arc {a} degrees (PROVISIONAL: arcs are drawn flat around the facing)"));
         }
         if h.kind == Kind::Boarding {
-            ui.label("Read-only: ship.json has no key for boarding points.");
+            ui.label("Read-only: boarding points come only from the model.").on_hover_text("ship.json has no key for boarding points");
         }
         if view.is_locked(h) {
-            ui.label("Fixed gun: part of the ship. Tick \"Show and edit fixed guns\" to move it.");
+            ui.label("Fixed gun: part of the ship. Tick \"Edit fixed guns\" to move it.");
         }
     }
     fixed_guns(ui, view);
@@ -184,7 +184,7 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
                 ui.label(format!("Section {label}: {}", serde_json::to_string(s).unwrap_or_default()));
             }
             None => {
-                ui.label("No `sections` entry names this layer (the engine derives one).");
+                ui.label("No section of the ship names this layer: the game works one out.").on_hover_text("No `sections` entry names this layer (the engine derives one)");
             }
         }
     }
