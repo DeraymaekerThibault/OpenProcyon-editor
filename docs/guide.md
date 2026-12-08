@@ -128,8 +128,9 @@ This makes a mod that changes one number on an original ship, then plays it.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
 7. Change one number whose effect you can see, for example "Core HP" (the ship's hit points). The field now says "changed", the
-   ship has "⏺" before its name, and the top bar says "⏺ 1 unsaved".
-8. Click "Save". The bottom line says "Saved 1 file.", and the ship's tag becomes "[changed]". The mod is checked again; the
+   ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
+   says "⏺ 1 unsaved".
+8. Click "Save". The bottom line says "Saved 1 file.", and the "⏺" goes. The mod is checked again; the
    counts at the top right should read 0 errors.
 9. Click the "Play-test" tab.
 10. Next to "Map", click "pick" and choose a map. Next to "Ship", click "pick" and choose the ship you changed.
@@ -343,14 +344,14 @@ one to read what it does. What a template adds is ordinary rules and tasks: chan
 ### Tasks and the end
 
 On "Tasks and the end", each task has a "Name", a "Text" the player reads, "Active" (shown from the start), "Required", and the
-conditions under "Complete when" and "Fail when". Tick "The required tasks end the mission (victory: objectives)" for the usual
+conditions under "Complete when" and "Fail when". Tick "The required tasks end the mission" for the usual
 ending: every required task done wins, a required task failed loses.
 
 ### Speech and messages
 
 On "Speech and messages", type a name and click "Add" under "Speech". Open the line and type its "Text". For a spoken line, tick
-"spoken" next to "Duration", type the path of your own `.ogg` file in "Copy in" and click "Copy to the mod", then "Read from the
-.ogg" sets the length. "Face" chooses who speaks. "Messages (end texts)" and "Ship names" work the same way. The "Dialogue"
+"spoken" next to "Duration", click "Choose..." next to "Copy in" and pick your own `.ogg` file (or type its path in the box and
+click "Copy to the mod"), then "Read from the .ogg" sets the length. "Face" chooses who speaks. "Messages (end texts)" and "Ship names" work the same way. The "Dialogue"
 template plays three speech lines one after another.
 
 ### Play-test the mission
@@ -374,7 +375,7 @@ the tab says what is saved and what cannot be changed that way.
 
 ### The Play-test tab
 
-- The first line names the game it runs ("Game: OpenProcyon ...") with "Change…" to pick another and "Check again".
+- The first line names the game it runs ("Game: OpenProcyon ...") with "Change..." to pick another and "Check again".
 - "Map" and "Ship": type an id or choose one with "pick". The lists hold your game's maps and ships and your mod's own.
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
   ship on the map. The "Ship" is not used then.
@@ -418,7 +419,7 @@ The line at the bottom of the window shows the last message, cut short when long
 | --- | --- |
 | "Your game is not imported yet ..." (Start screen), "⚑ Your game is not imported" (top bar) | Install OpenProcyon and start it once; then "Check again" on the Start screen. |
 | "Your game was imported by ...; this editor needs an import by OpenProcyon ..." | Start the OpenProcyon version it names; it offers to import again. Then "Check again". |
-| "The OpenProcyon game was not found ..." or "Play-testing needs the OpenProcyon game, and it was not found." | "Locate the game..." (Start screen) or "Locate the game (...)…" (Play-test tab), and pick `openprocyon.exe` (`openprocyon` on Linux). |
+| "The OpenProcyon game was not found ..." or "Play-testing needs the OpenProcyon game, and it was not found." | "Locate the game..." (Start screen) or "Locate the game (...)..." (Play-test tab), and pick `openprocyon.exe` (`openprocyon` on Linux). |
 | "... is not the OpenProcyon game. Pick ..." | You picked another program. Pick the OpenProcyon game itself. |
 | "Your OpenProcyon game is version ...; this editor needs ..." | Locate the OpenProcyon of the version the editor needs. With another version, mod files may not mean the same. |
 | "A setting names this game, so a game picked here is not used." | A setting outside the editor chooses the game (see chapter 12). |

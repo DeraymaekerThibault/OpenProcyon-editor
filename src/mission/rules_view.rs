@@ -234,14 +234,16 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     let rows: Vec<(String, String, bool)> = missions
         .iter()
         .map(|m| {
+            let prefix = format!("maps/{}/", m.id);
+            let unsaved = dirty.iter().any(|r| r.starts_with(&prefix));
+            // an original mission with unsaved edits is changed already (undoing them all makes it original again)
             let origin = match m.origin {
                 Origin::Mod => "added",
-                Origin::Retail => "original",
-                Origin::RetailChanged => "changed",
+                Origin::Retail if !unsaved => "original",
+                Origin::Retail | Origin::RetailChanged => "changed",
             };
             let tag = if m.script { format!("{origin}, skirmish script") } else { origin.to_string() };
-            let prefix = format!("maps/{}/", m.id);
-            (m.id.clone(), tag, dirty.iter().any(|r| r.starts_with(&prefix)))
+            (m.id.clone(), tag, unsaved)
         })
         .collect();
     let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();
@@ -339,7 +341,7 @@ pub fn show_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     };
     let Ok(rel) = mproject::rules_rel(project, &id) else { return };
     if project.open_doc(&rel).is_err() || mproject::merged_mission(project, &id).is_none() {
-        ui.colored_label(RED, format!("{rel} cannot be read"));
+        ui.colored_label(RED, "This mission's file cannot be read.").on_hover_text(rel);
         return;
     }
     refresh(st, project, &id);
@@ -398,6 +400,16 @@ fn matches_filter(rule: &Value, needle: &str) -> bool {
     rule.to_string().to_lowercase().contains(&n)
 }
 
+/// The colour of a finding: the theme's error colour for an error, its warning colour for a warning (as the problems drawer).
+fn level_colour(level: Level) -> egui::Color32 {
+    if level == Level::Error { crate::theme::DANGER } else { crate::theme::WARNING }
+}
+
+/// The colour of a group of findings: an error among them makes it the error colour, warnings only the warning colour.
+fn worst<'a>(found: impl IntoIterator<Item = &'a Finding>) -> egui::Color32 {
+    level_colour(if found.into_iter().any(|f| f.level == Level::Error) { Level::Error } else { Level::Warning })
+}
+
 fn rule_findings(found: &[Finding], i: usize) -> usize {
     found.iter().filter(|f| f.rule_index == Some(i)).count()
 }
@@ -422,7 +434,7 @@ fn list(ui: &mut egui::Ui, st: &mut State, all: &[Value], refusal: &Option<Strin
     });
     // Its own line, always there: a count that wraps in the row above pushed the list down.
     if errors + warns > 0 {
-        crate::layout::status_line(ui, &format!("{errors} errors, {warns} warnings"), Some(RED));
+        crate::layout::status_line(ui, &format!("{errors} errors, {warns} warnings"), Some(worst(&found)));
     } else {
         crate::layout::status_line(ui, "no findings", Some(ui.visuals().weak_text_color()));
     }
@@ -457,7 +469,7 @@ fn list(ui: &mut egui::Ui, st: &mut State, all: &[Value], refusal: &Option<Strin
                     acts.push(Act::Select(i));
                 }
                 if n > 0 {
-                    ui.colored_label(RED, format!("! {n}"));
+                    ui.colored_label(worst(found.iter().filter(|f| f.rule_index == Some(i))), format!("! {n}"));
                 }
                 let once = flag(r, mdoc::RULE_RUN_ONCE);
                 if crate::layout::id_button(ui, wid(("once", i)), "Run once", once, None).clicked() {
@@ -508,7 +520,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &Project, rel: &str, rule: &
     });
     let found: Vec<Finding> = st.findings().to_vec();
     for f in checks::for_rule(&found, index) {
-        ui.colored_label(RED, &f.message);
+        ui.colored_label(level_colour(f.level), &f.message);
     }
     for is_condition in [true, false] {
         items(ui, st, rule, index, is_condition, &found, acts);
@@ -557,20 +569,20 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
         state
             .show_header(ui, |ui| {
                 let title = egui::RichText::new(format!("{}. {ty}", i + 1));
-                ui.label(if hits.is_empty() { title } else { title.color(RED).strong() });
+                ui.label(if hits.is_empty() { title } else { title.color(worst(hits.iter().copied())).strong() });
                 if let Some(e) = entry {
                     if e.engine {
-                        ui.weak("OP");
+                        ui.weak("OP").on_hover_text("An OpenProcyon addition: the original game does not have this type.");
                     }
                     if e.campaign_only {
-                        ui.weak("campaign");
+                        ui.weak("campaign").on_hover_text("Works in campaign missions only, not in a skirmish map's script.");
                     }
                 }
                 if let Some(note) = stored_only_note(script, ty) {
                     ui.colored_label(crate::theme::WARNING, "skirmish AI ignores it").on_hover_text(note);
                 }
                 if !hits.is_empty() {
-                    ui.colored_label(RED, format!("! {}", hits.len()));
+                    ui.colored_label(worst(hits.iter().copied()), format!("! {}", hits.len()));
                 }
                 if i > 0 && crate::layout::id_button(ui, wid(("item-up", is_condition, i)), "Up", false, None).clicked() {
                     acts.push(Act::MoveItem(is_condition, i, i - 1));

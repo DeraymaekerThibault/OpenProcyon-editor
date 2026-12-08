@@ -329,7 +329,7 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
     let Some(version) = game_version(ui.ctx(), st) else {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Checking the game…");
+            ui.label("Checking the game...");
         });
         return;
     };
@@ -342,10 +342,10 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
                 Err(_) => bin.file_name().map_or_else(|| bin.display().to_string(), |n| n.to_string_lossy().into_owned()),
             };
             ui.label(format!("Game: {name} ({})", plain_source(source))).on_hover_text(format!("{} ({})", bin.display(), source.describe()));
-            locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new("Change…").small()).on_hover_text("Pick another openprocyon program").clicked();
+            locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new("Change...").small()).on_hover_text("Pick another openprocyon program").clicked();
         } else {
             ui.colored_label(ui.visuals().warn_fg_color, "Play-testing needs the OpenProcyon game, and it was not found.");
-            locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new(format!("Locate the game ({})…", crate::game_path::exe_name()))).clicked();
+            locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new(format!("Locate the game ({})...", crate::game_path::exe_name()))).clicked();
         }
         if ui.small_button("Check again").on_hover_text("Looks for the game and asks its version again").clicked() {
             recheck(st);
@@ -354,7 +354,7 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
     if st.pick_job.is_some() {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Checking the program you picked…");
+            ui.label("Checking the program you picked...");
         });
     }
     match &version {
@@ -443,7 +443,7 @@ pub fn poll_locate(ctx: &egui::Context, st: &mut State) {
 /// The Start screen's setup line for the game ([`game_check`] on what this state knows).
 pub fn setup_check(ctx: &egui::Context, st: &mut State) -> crate::project_panel::SetupCheck {
     let Some(version) = game_version(ctx, st) else {
-        return crate::project_panel::SetupCheck { ok: false, text: "Checking the game…".into(), detail: String::new(), link: None, action: None };
+        return crate::project_panel::SetupCheck { ok: false, text: "Checking the game...".into(), detail: String::new(), link: None, action: None };
     };
     let (bin, source) = crate::game_path::current();
     let pick_error = match &st.game_pick {
@@ -472,7 +472,7 @@ pub fn game_check(
     let fix = |locate: &'static str| if env { "PROCYON_GAME_BIN chooses the game: change or remove it in .env or your environment." } else { locate };
     let action = (!env).then_some(SetupAction::LocateGame);
     let mut c = match version {
-        _ if picking => SetupCheck { ok: false, text: "Checking the program you picked…".into(), detail: String::new(), link: None, action: None },
+        _ if picking => SetupCheck { ok: false, text: "Checking the program you picked...".into(), detail: String::new(), link: None, action: None },
         Ok(v) if v == ENGINE_VERSION => SetupCheck { ok: true, text: format!("The OpenProcyon game {v} is found: play-testing works."), detail: in_use, link: None, action: None },
         Ok(v) => SetupCheck {
             ok: false,

@@ -339,3 +339,30 @@ fn the_uses_filter_never_hides_the_selected_rule_and_goes_when_a_rule_is_added()
     assert!(r.st.uses.is_none(), "the stale filter is gone");
     assert!(r.painted("4. Rule 4") && r.painted("1. Rule 1"));
 }
+
+#[test]
+fn warnings_are_drawn_in_the_warning_colour_and_errors_in_the_error_colour() {
+    use openprocyon_editor::theme::{DANGER, WARNING};
+    let mut r = Rig::new("colours");
+    r.open_mission();
+    r.click(wid("add-rule"));
+    r.settle();
+    // a new rule has no conditions and no actions: two warnings, no error
+    assert!(r.st.findings().iter().all(|f| f.level == openprocyon_editor::checks::Level::Warning), "{:?}", r.st.findings());
+    let colour = |r: &Rig, text: &str| r.0.texts().iter().rfind(|d| d.text.starts_with(text)).unwrap_or_else(|| panic!("no '{text}'")).color;
+    assert_eq!(colour(&r, "0 errors, 2 warnings"), WARNING);
+    assert_eq!(colour(&r, "! 2"), WARNING);
+    assert_eq!(colour(&r, "the rule has no actions"), WARNING);
+    // a near miss in a condition's field is an error: the counts, the rule's mark, the item and its own mark turn to the error colour
+    let (ty, field) = Rig::type_with(true, "volume");
+    r.add_condition(&ty);
+    let rel = r.rel();
+    let ptr = mdoc::rule_item_pointer(0, true, 0) + "/" + &field;
+    r.project.do_step(&rel, "typo", vec![openprocyon_editor::edit::Edit::set(ptr, json!("Gate Aera"))]).unwrap();
+    r.settle();
+    assert_eq!(colour(&r, "1 errors, 2 warnings"), DANGER);
+    assert_eq!(colour(&r, "! 3"), DANGER, "the rule's mark counts its items' findings too");
+    assert_eq!(colour(&r, "the rule has no actions"), WARNING, "each message keeps its own level");
+    assert_eq!(colour(&r, &format!("1. {ty}")), DANGER);
+    assert_eq!(colour(&r, "unknown volume 'Gate Aera'"), DANGER);
+}

@@ -70,7 +70,7 @@ pub enum Origin {
     Mod,
     /// A retail mission the mod does not touch.
     Retail,
-    /// A retail mission the mod changes ("retail, changed by the mod"); the mod's files are saved as a diff.
+    /// A retail mission the mod changes (shown "changed"); the mod's files are saved as a diff.
     RetailChanged,
 }
 

@@ -563,13 +563,15 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         .maps
         .iter()
         .map(|m| {
-            let tag = match (m.in_mod, m.in_import) {
+            let prefix = format!("maps/{}/", m.id);
+            let unsaved = dirty.iter().any(|r| r.starts_with(&prefix));
+            // an original map with unsaved edits is changed already (undoing them all makes it original again)
+            let tag = match (m.in_mod || unsaved, m.in_import) {
                 (true, true) => "changed",
                 (true, false) => "added",
                 _ => "original",
             };
-            let prefix = format!("maps/{}/", m.id);
-            (m.id.clone(), tag, dirty.iter().any(|r| r.starts_with(&prefix)))
+            (m.id.clone(), tag, unsaved)
         })
         .collect();
     let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();

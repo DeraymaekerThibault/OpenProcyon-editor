@@ -76,4 +76,26 @@ mod tests {
         }
         assert!(missing.is_empty(), "glyphs egui cannot draw:\n{}", missing.join("\n"));
     }
+
+    /// The editor writes "..." (three dots) on buttons, menus and "Checking..." lines, never the one-character ellipsis.
+    #[test]
+    fn the_editor_writes_three_dots_not_the_ellipsis_glyph() {
+        let mut found = Vec::new();
+        let mut files = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(f) = files.pop() {
+            if f.is_dir() {
+                files.extend(std::fs::read_dir(&f).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            if f.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            for (n, line) in std::fs::read_to_string(&f).unwrap().lines().enumerate() {
+                if line.split("//").next().unwrap_or("").contains('\u{2026}') {
+                    found.push(format!("{}:{}", f.display(), n + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "write \"...\" instead of the ellipsis glyph:\n{}", found.join("\n"));
+    }
 }

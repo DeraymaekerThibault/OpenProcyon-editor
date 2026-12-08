@@ -33,8 +33,8 @@ pub enum ShipStatus {
 }
 
 impl ShipStatus {
-    /// The word shown beside the ship, in the layer words every list uses (retail, changed, added); "replaced" for a file that
-    /// replaces the retail ship whole rather than changing it.
+    /// The word shown beside the ship, in the layer words every list uses (original, changed, added); "replaced" for a file that
+    /// replaces the original ship whole rather than changing it.
     pub fn label(self) -> &'static str {
         match self {
             ShipStatus::Retail => "original",
@@ -153,7 +153,8 @@ pub fn gun_names(table: &Value) -> Vec<String> {
 
 /// The rows of the ship list, sorted by id and filtered by `filter` (case-insensitive part of the id). `listing` is the ids found
 /// in the overlay root (or the import alone), `entry` what the engine says the mod does, `unsaved` the relative paths of documents
-/// with unsaved edits. A ship with only an unsaved document is `New`.
+/// with unsaved edits. A ship with only an unsaved document is `New`; an original ship with unsaved edits is `Extends` already (its
+/// document is unsaved only while it differs from the original, so undoing every edit makes it `Retail` again).
 pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String], filter: &str) -> Vec<ShipRow> {
     let mut ids: BTreeSet<String> = listing.iter().cloned().collect();
     ids.extend(unsaved.iter().filter_map(|r| ship_id_of(r)).map(str::to_string));
@@ -170,7 +171,7 @@ pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String
             } else if has(entry.map(|e| &e.overrides)) {
                 ShipStatus::Overrides
             } else if listing.contains(&id) {
-                ShipStatus::Retail
+                if unsaved.contains(&rel) { ShipStatus::Extends } else { ShipStatus::Retail }
             } else {
                 ShipStatus::New
             };
@@ -278,8 +279,8 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
     Ok(Loaded { ship_id: id.to_string(), ship: doc.edited.clone(), glb, facts })
 }
 
-/// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("from the mod project"), a retail
-/// ship the mod leaves alone ("retail"), or a retail ship the mod's file changes.
+/// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("the mod's own ship"), a retail
+/// ship the mod leaves alone ("original, from your game"), or a retail ship the mod's file changes ("original, changed by the mod").
 pub fn ship_origin(project: &Project, id: &str) -> &'static str {
     let rel = ship_rel(id);
     let retail = project.doc(&rel).is_some_and(|d| !d.base.is_null());
@@ -744,7 +745,7 @@ mod tests {
             got,
             [
                 ("Ship_A", ShipStatus::Extends, false),
-                ("Ship_B", ShipStatus::Retail, true),
+                ("Ship_B", ShipStatus::Extends, true),
                 ("Ship_C", ShipStatus::Overrides, false),
                 ("Ship_N", ShipStatus::Added, false),
                 ("Ship_Z", ShipStatus::New, true),
