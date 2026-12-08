@@ -205,7 +205,10 @@ pub fn checklist(map: &Value) -> Vec<Check> {
             unfunded.is_empty(),
             true,
             "historical map: every playable player has placed ships".to_string(),
-            &format!("players {} have no placed ships: add ships for them, or tick \"Open map\" so the players assemble fleets (PROVISIONAL)", unfunded.join(", ")),
+            &format!(
+                "players {} have no placed ships: place ships for them with \"Ship\" in the Add group, or tick \"Open map\" so the players assemble fleets (PROVISIONAL)",
+                unfunded.join(", ")
+            ),
         ));
     }
     // Not a blocker of the listing: the engine reads a missing team race as 4 (open) and the lobby then lets the players choose. Since

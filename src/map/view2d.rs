@@ -108,7 +108,9 @@ pub fn build_scene(map: &Value) -> Scene {
         for (i, e) in doc::array_entries(map, which).iter().enumerate() {
             let Some(p) = position(e, which) else { continue };
             let mut m = MarkerIn::new(scene.refs.len(), kind, [p[0] as f32, p[1] as f32]);
-            m.yaw = heading(e, which) as f32;
+            // a placed ship faces its owner's start direction (the game ignores its `rot`)
+            let facing = if which == Array::Ships { doc::ship_player(e).and_then(|p| doc::players(map).get(p as usize)).map(|p| heading(p, Array::Players)) } else { None };
+            m.yaw = facing.unwrap_or_else(|| heading(e, which)) as f32;
             m.label = label(e, which);
             scene.markers.push(m);
             scene.refs.push(Ref::new(which, i));
@@ -170,8 +172,9 @@ fn placements(map: &Value, refs: &[Ref]) -> Vec<(usize, Placement)> {
 /// How close (world units) a turned position must stay to the old one to count as not having moved.
 const TURN_SAME: f64 = 1e-3;
 
-/// What turning the selection clockwise by `yaw` radians about its centre writes: new positions, new `rot` for scenery and ships
-/// (the tilt is kept), a rotated `forward` for a start; mines only move round. Empty for a zero turn.
+/// What turning the selection clockwise by `yaw` radians about its centre writes: new positions, new `rot` for scenery (the tilt is
+/// kept), a rotated `forward` for a start; mines and placed ships only move round (the game turns a placed fleet to its player's
+/// `forward` and ignores a ship's `rot`, v0.3.1 `scenario/spawn.rs`). Empty for a zero turn.
 pub fn turn_changes(map: &Value, scene: &Scene, sel: &Selection, yaw: f64) -> Vec<Change> {
     if yaw == 0.0 || !yaw.is_finite() {
         return vec![];
@@ -198,7 +201,7 @@ fn turn_refs(map: &Value, refs: &[Ref], yaw: f64) -> Vec<Change> {
                 ch.pos = Some([orient::snap_unit(short_f64(p.pos[0])), orient::snap_unit(short_f64(p.pos[1])), orient::snap_unit(p.pos[2])]);
             }
             match which {
-                Array::Objects | Array::Ships => ch.rot = Some(orient::snap_rot(&p.rot)),
+                Array::Objects => ch.rot = Some(orient::snap_rot(&p.rot)),
                 Array::Players => {
                     // the same clockwise turn as the positions'
                     ch.forward = doc::player_forward(e).map(|f| [orient::snap_unit(f[0] * c + f[1] * s), orient::snap_unit(-f[0] * s + f[1] * c), f[2]]);
@@ -226,7 +229,13 @@ pub fn position_of(map: &Value, r: Ref) -> Option<[f64; 3]> {
 
 /// The heading of `r` in degrees clockwise from +y, as the plan's tick and turn handle show it; `None` for what has none (a mine).
 pub fn heading_deg(map: &Value, r: Ref) -> Option<f64> {
-    matches!(r.array(), Array::Objects | Array::Ships | Array::Players).then(|| entry(map, r).map(|e| heading(e, r.array()).to_degrees())).flatten()
+    matches!(r.array(), Array::Objects | Array::Players).then(|| entry(map, r).map(|e| heading(e, r.array()).to_degrees())).flatten()
+}
+
+/// Whether turning means anything for the selection: it holds scenery or a start. Mines have no heading, and a placed ship faces its
+/// player's start direction, so a selection of only those is not turned.
+pub fn turnable(scene: &Scene, sel: &Selection) -> bool {
+    selected_refs(scene, sel).iter().any(|r| matches!(r.array(), Array::Objects | Array::Players))
 }
 
 /// Whether `r`'s `rot` is a heading only (its up axis is the world's): otherwise a new heading keeps its tilt.
@@ -239,9 +248,9 @@ pub fn position_change(r: Ref, to: [f64; 3]) -> Change {
     Change { pos: Some(to.map(short_f64)), ..Change::new(r.array(), r.index) }
 }
 
-/// What setting `r`'s heading to `deg` (clockwise from +y) writes: scenery and ships turned about the vertical axis from where
+/// What setting `r`'s heading to `deg` (clockwise from +y) writes: scenery turned about the vertical axis from where
 /// they face (a tilt is kept, [`orient::rotate_yaw`]); a start's `forward` pointed that way (its height part kept). `None` for a
-/// mine, or no change.
+/// mine or a placed ship (it faces its player's start direction), or no change.
 pub fn heading_change(map: &Value, r: Ref, deg: f64) -> Option<Change> {
     let e = entry(map, r)?;
     let which = r.array();
@@ -252,7 +261,7 @@ pub fn heading_change(map: &Value, r: Ref, deg: f64) -> Option<Change> {
     }
     let mut ch = Change::new(which, r.index);
     match which {
-        Array::Objects | Array::Ships => ch.rot = Some(orient::snap_rot(&orient::rotate_yaw(&doc::rot(e).unwrap_or(orient::IDENTITY), delta))),
+        Array::Objects => ch.rot = Some(orient::snap_rot(&orient::rotate_yaw(&doc::rot(e).unwrap_or(orient::IDENTITY), delta))),
         Array::Players => {
             // the horizontal part keeps its length, so a tilted start keeps its tilt
             let (s, c) = deg.to_radians().sin_cos();
@@ -343,7 +352,11 @@ pub fn describe(map: &Value, scene: &Scene, sel: &Selection, dz: f64) -> String 
                 Array::Teams => "Team",
                 Array::Nebulae => "Nebula",
             };
-            format!("{noun} {name}: x {:.1}, y {:.1}, z {:.1}, heading {:.0} deg", p[0], p[1], p[2] + dz, heading(e, which).to_degrees())
+            let facing = match which {
+                Array::Ships => "facing its player's start direction".to_string(),
+                _ => format!("heading {:.0} deg", heading(e, which).to_degrees()),
+            };
+            format!("{noun} {name}: x {:.1}, y {:.1}, z {:.1}, {facing}", p[0], p[1], p[2] + dz)
         }
         many => format!("{} things selected", many.len()),
     }
@@ -481,9 +494,15 @@ mod tests {
         let start = turn_changes(&m, &sc, &sel(&[4]), std::f64::consts::PI);
         assert_eq!(start[0].forward.unwrap(), [0.0, -1.0, 0.0]);
         // one entry turns about itself
-        let one = turn_changes(&m, &sc, &sel(&[2]), 1.0);
+        let one = turn_changes(&m, &sc, &sel(&[1]), 1.0);
         assert_eq!(one[0].pos, None, "one entry turned about itself does not move: no position is written");
         assert!(one[0].rot.is_some());
+        // a placed ship (marker 2) is not turned: it faces its player's start direction, the game ignores its rot
+        let ship = Ref::new(Array::Ships, 0);
+        assert!(!turnable(&sc, &sel(&[2])) && turnable(&sc, &sel(&[1, 2])));
+        assert_eq!((heading_deg(&m, ship), heading_change(&m, ship, 90.0)), (None, None));
+        assert!(turn_each_changes(&m, &sc, &sel(&[2]), 1.0).iter().all(|c| c.pos.is_none() && c.rot.is_none() && c.forward.is_none()), "nothing written");
+        assert!(turn_changes(&m, &sc, &sel(&[1, 2]), 1.0).iter().all(|c| c.rot.is_none() || c.which != Array::Ships), "no rot for a ship in a group turn");
         assert_eq!(selection_centre(&m, &sc, &sel(&[0, 1])), Some([50.0, 0.0]));
         assert_eq!(selection_centre(&m, &sc, &sel(&[])), None);
     }

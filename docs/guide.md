@@ -364,11 +364,29 @@ A new map already has two playable players on two teams. To add another:
    click "Done" when finished.
 3. For mines, click "Mine..." and choose a type, then click the plan. Shift keeps placing; Esc stops.
 
+### Set fleets: ships on the map
+
+A map that is not open (the "Open map" box under "Skirmish" is off) gives each player a fixed fleet: the ships placed for that
+player on the map.
+
+1. In the "Add" group, choose whose ship it is in the "owner..." list and its type in the type list next to it (the ships of your
+   game and of your mod). The "Ship" button stays greyed until both are chosen; hover over it to see what is missing.
+2. Click "Ship", then click the plan where the ship goes. Shift keeps placing; Esc stops.
+3. The plan labels each ship with its owner, for example `Ship_A #3 (Alpha)`. Select, drag, "Duplicate" and "Delete" work as for
+   scenery.
+
+A set fleet faces its player's start direction, so a placed ship has no heading of its own: the plan draws it facing that way,
+and the turn buttons and handle are not offered for it. To turn a fleet, turn its player's start.
+
+The checklist under "Skirmish" says which playable players still have no ships. A map that has a mission does not take ships
+here: a mission's ships are in the Missions tab.
+
 ### End rules and the lobby
 
 1. On the right, open "Skirmish".
 2. "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)" are ticked on a new map;
-   on an original map, tick them. The Maps tab cannot place ships, so an open map is the way to give players fleets.
+   on an original map, tick them. Leave "Open map" ticked to let the players pick their fleets in the lobby, or untick it for set
+   fleets: then each playable player gets the ships you place for it (see "Set fleets" above).
 3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
    be. Each says what to do.
 4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,
