@@ -58,10 +58,10 @@ pub struct Node {
     pub default: Option<Value>,
     /// The field's own `title` (a property's, not the name of a type its `$ref` names), empty when none: the form's label for it.
     pub title: String,
-    /// The schema's hint that a text holds prose and wants a multi-line box (`x-multiline`, PROVISIONAL name: issue #15 asks the
-    /// engine for it); `None` when the schema says nothing.
+    /// The schema's hint that a text holds prose and wants a multi-line box (the engine's `x-multiline`); `None` when the schema
+    /// says nothing.
     pub multiline: Option<bool>,
-    /// The section of the form the field belongs in (`x-group`; for now the editor's PROVISIONAL table, [`super::groups`], writes it).
+    /// The section of the form the field belongs in (the engine schema's `x-group`).
     pub group: Option<String>,
     /// Where the engine takes the value when the file leaves the key out (`x-default-from`: `model`, `race_and_size`, ...), when it
     /// derives one.

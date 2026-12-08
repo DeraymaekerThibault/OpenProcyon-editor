@@ -1451,7 +1451,8 @@ pub fn humanise(key: &str) -> String {
 }
 
 /// Whether a string field holds prose and gets a multi-line box, judged by the last segment of its pointer: the fallback for a
-/// field whose schema has no hint ([`Node::multiline`]). PROVISIONAL until the engine schemas carry the hint (issue #15).
+/// field whose schema has no hint ([`Node::multiline`]; the engine's ship, gun, bullet and mod schemas carry it, the others do not).
+/// PROVISIONAL key list.
 pub fn is_long_text(ptr: &str) -> bool {
     const LONG: [&str; 6] = ["description", "text", "briefing", "summary", "notes", "intro"];
     ptr.rsplit('/').next().is_some_and(|k| LONG.contains(&k))

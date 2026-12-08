@@ -160,16 +160,15 @@ Works (headless):
   (read only). Rows say retail / extends / overrides / added / new and unsaved; filter and sort. A ship opens through the project and is
   edited with the P2 form on the engine's ship schema (the merged ship, each field badged against the retail or `extends` parent), the problems of that
   file under their fields. A retail ship changed this way is saved as `{"extends": <id>, changed keys}` (tested: only the change).
-- The ship, gun and bullet forms are split into sections (ships: Basics, Combat, Movement, Look and sound, Advanced; guns: Basics,
-  Firing, Range and accuracy, Aiming, Look and sound; bullets: Basics, Look and sound, Advanced) by a PROVISIONAL table in
-  `src/form/groups.rs`, written into the editor's copy of the schema as `x-group` / `x-groups` until the engine's schemas carry them
-  (issue #10). A field that is not set and is optional is listed only with "Show all fields" (per form, for the session); a field
+- The ship, gun and bullet forms are split into the sections the engine's schemas name (`x-group` on each key, `x-groups` for their
+  order; ships: Basics, Combat, Movement, Look and sound, Advanced; guns: Basics, Firing, Range and accuracy, Aiming, Look and sound;
+  bullets: Basics, Flight, Payload, Look and sound). Until the engine carried them (issue #10) a table in the editor wrote them. A field that is not set and is optional is listed only with "Show all fields" (per form, for the session); a field
   with a value here or in the parent, a required one, one with a finding or the focus, or one already shown stays, so a field never
   moves when it is set or reset. A key with the engine's `x-default-from` reads "not set, the engine fills it in (<source>)".
-- Labels and text boxes (issue #15, editor half): a field's own schema `title` is its label and a schema `x-multiline` (PROVISIONAL
-  name) picks a one-line or a multi-line box. The engine's schemas carry neither yet, so labels are still the key made readable
-  (`core_hp` as "Core HP", the key on hover) and multi-line boxes are still chosen by key name (`description`, `text`, `briefing`,
-  `summary`, `notes`, `intro`), both PROVISIONAL until the engine adds them and a new tag is pinned.
+- Labels and text boxes (issue #15, editor half): a field's own schema `title` is its label and the schema's `x-multiline`
+  picks a one-line or a multi-line box. The engine's ship, gun, bullet and mod schemas carry both; a field of another schema
+  without a title is the key made readable (`core_hp` as "Core HP", the key on hover) and without the hint gets a multi-line box by
+  key name (`description`, `text`, `briefing`, `summary`, `notes`, `intro`, PROVISIONAL list).
 - New ship: extending an existing one (it names the parent's `model` when the parent names none, and its `geometry` when the parent's folder has a geometry.json, since its own folder has neither; Revert to parent keeps them; written at the next save), or from the author's own GLB, which is copied to
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry
