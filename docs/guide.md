@@ -420,7 +420,9 @@ There is no multiplayer play-test: the editor starts one game on your computer.
 ### Export and the licence
 
 1. On the "Mod" tab, under "Export", click "Export zip...". Unsaved changes are saved first.
-2. Read what it says: how many files go into the zip, and any warning.
+2. Read what it says: the folder the zip is made from, how many files go into it and their size, what is at the top of the
+   folder (each folder with its number of files, then the files; "and N more" after twelve), and any warning. Hidden files and
+   folders (names starting with a dot, such as `.git`) and backups (ending in `~` or `.tmp`) are left out; a line says how many.
 3. Click "Choose where to save..." and pick where the zip goes. With a warning, tick "I have read the warnings and want to export
    anyway" first.
 
@@ -461,6 +463,7 @@ The line at the bottom of the window shows the last message, cut short when long
 | "...: identical to the game's own model of ...; use your own model, or extend ... instead" | That model is the game's. Use your own, or base a new ship on that one ("Based on"). |
 | "...: refused, it is inside the game import ..." | Your mod folder is inside your game's import. Make the mod in another folder. |
 | "no LICENSE file: say under which licence others may use the mod" (export) | Add a licence file to the mod folder. |
+| "folders a mod does not normally hold: ..." or "files a mod does not normally hold at its top: ..." (export) | The folder holds things that are not laid out like your game's files (photos, documents...). Check it is the right folder; move what is not the mod out of it. The export is still possible. |
 
 Some things the editor cannot do yet:
 

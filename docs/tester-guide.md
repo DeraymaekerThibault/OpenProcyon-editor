@@ -126,8 +126,11 @@ if you hit it, add the point again in the view instead.
 
 ## 7. Export
 
-1. On the Mod tab, under "Export", click "Export zip..." It says how many files go into `<id>/` in the zip, and lists warnings. A mod made only of your
-   own files should give no warning. The export only warns when `LICENSE` is missing; it does not check whether it is the notice or
+1. On the Mod tab, under "Export", click "Export zip..." It shows the folder, how many files (and how large) go into `<id>/`
+   in the zip, the top of the folder (folders with file counts, then files, "and N more" after twelve), how many hidden or backup
+   items are left out (dot names, `~`, `.tmp`), and lists warnings. A mod made only of your own files should give no warning. Put
+   a stray folder or file at the top of the mod (`Photos/`, `notes.pdf`): it is warned about ("... a mod does not normally hold"),
+   and the export is still possible. Otherwise the export only warns when `LICENSE` is missing; it does not check whether it is the notice or
    the full text (maintainer decision, may return), so replace the notice yourself.
 2. The export does not check what the files are (maintainer decision): you are responsible for what you share, so do not put
    game files in your mod.
