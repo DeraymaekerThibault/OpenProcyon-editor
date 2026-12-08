@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use crate::map::catalogue::{self, Catalogue};
 use crate::map::doc::{self, Array};
+use crate::map::owner;
 use crate::map::players;
 use crate::map::project::{self as maps, MapEntry};
 use crate::map::settings;
@@ -269,11 +270,21 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     let t7_refusals = players::refusals(project, &id); // T7
     let mut t7_action: Option<players::Action> = None;
     let skies = st.catalogue(project, false).skies.clone();
+    let owners = owner::owners(project, &id);
+    let mut give: Option<(usize, Option<usize>)> = None;
     egui::Panel::right(egui::Id::new("map-inspector")).resizable(true).default_size(360.0).size_range(260.0..=640.0).show(ui, |ui| {
         // The column keeps the width the user gave it: a row that does not wrap is cut at its edge rather than widening it (a wider
         // column would narrow the canvas and make its toolbar rows wrap, moving them).
         crate::layout::fixed_column(ui, |col| {
             egui::ScrollArea::vertical().id_salt(("map-inspector", &id)).auto_shrink([false, false]).show(col, |ui| {
+                // What is selected on the plan, and who a selected base belongs to.
+                if let Some(map) = maps::merged_view(project, &id) {
+                    let scene = view2d::build_scene(map);
+                    egui::CollapsingHeader::new("Selected")
+                        .id_salt(("map-selected", &id))
+                        .default_open(true)
+                        .show(ui, |ui| give = selected_section(ui, map, &scene, &st.sel, &owners));
+                }
                 egui::CollapsingHeader::new("Map settings").id_salt(("map-settings", &id)).show(ui, |ui| settings::show(ui, &mut st.settings, project, &id, &skies)); // T6
                 // T8: the picked nebula's form, here so that it never pushes the plan down
                 let reveal = st.t8.reveal();
@@ -288,6 +299,14 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             });
         });
     });
+    if let Some((index, to)) = give {
+        let r = owner::set_owner(project, &id, index, to, owners.names());
+        let ok = match to.and_then(|p| owners.names().get(p)) {
+            Some(n) => format!("It belongs to {n} now."),
+            None => "It belongs to nobody now.".to_string(),
+        };
+        done(st, r, &ok);
+    }
     // The toolbar: labelled groups, read left to right and top to bottom: View and Snap, Add, Selection. Drawn after the side
     // column, so that its rows wrap at the canvas's width rather than run under the column.
     crate::layout::group_row(ui, "View", "How the map is shown", |ui| {
@@ -336,8 +355,9 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         st.map = None;
         return;
     };
-    // The plan as the document is now: undo, redo and outside changes show at once.
-    let scene = view2d::build_scene(map);
+    // The plan as the document is now: undo, redo and outside changes show at once. A base's label says whom it belongs to.
+    let mut scene = view2d::build_scene(map);
+    owner::label_owners(&mut scene, map, owners.names());
     let now = view2d::shape(map);
     if now != st.shape {
         st.shape = now;
@@ -574,6 +594,65 @@ fn mode_text(st: &State, selection: &str) -> String {
     } else {
         "Click something to select it; drag to move it, or drag on empty space to select several.".into()
     }
+}
+
+/// The "Selected" section of the side column: what is selected and, for one base, "Belongs to". Returns the object (its index in
+/// `objects`) and the owner chosen this frame (`None`: nobody).
+fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, sel: &Selection, owners: &owner::Owners) -> Option<(usize, Option<usize>)> {
+    let refs = view2d::selected_refs(scene, sel);
+    if refs.is_empty() {
+        // the mode line under the toolbar already says "Nothing selected" in its way: here only where to look
+        ui.weak("Select something on the plan to see it here.");
+        return None;
+    }
+    ui.add(egui::Label::new(view2d::describe(map, scene, sel, 0.0)).wrap());
+    let [r] = refs.as_slice() else { return None };
+    if r.array() != Array::Objects {
+        return None;
+    }
+    let object = doc::objects(map).get(r.index)?;
+    let ty = doc::kind(object).unwrap_or_default();
+    if !owner::takes_owner(ty) {
+        ui.weak("Islands, rocks and other scenery belong to nobody: only a base has an owner.")
+            .on_hover_text("PROVISIONAL: the game gives an owner to Base_... types and to armed asteroids (Asteroid_..._Armed)");
+        return None;
+    }
+    let names = owners.names();
+    let now = owner::owner_of(object, names.len());
+    let mut chosen = None;
+    let why_not = names.is_empty().then_some(match owners {
+        owner::Owners::Map(_) => "The map has no players yet: add one with \"Player\" in the Add group.",
+        owner::Owners::Mission(_) => "The mission has no players yet: add them in the Missions tab.",
+    });
+    ui.horizontal(|ui| {
+        ui.label("Belongs to");
+        let text = now.and_then(|p| names.get(p)).map_or("nobody", String::as_str);
+        let combo = ui.add_enabled_ui(why_not.is_none(), |ui| {
+            egui::ComboBox::from_id_salt(("base-owner", r.index)).selected_text(text).width(160.0).show_ui(ui, |ui| {
+                if ui.selectable_label(now.is_none(), "nobody").clicked() {
+                    chosen = Some(None);
+                }
+                for (i, n) in names.iter().enumerate() {
+                    if ui.selectable_label(now == Some(i), n).clicked() {
+                        chosen = Some(Some(i));
+                    }
+                }
+            })
+        });
+        let hover = format!(
+            "Whose side the base fights for in the game, from {}. Nobody: it never fires. A map script's \"Setup Island\" rule can name another owner. Written as objects[{}].player",
+            owners.source(),
+            r.index
+        );
+        match why_not {
+            Some(w) => combo.response.on_disabled_hover_text(w),
+            None => combo.response.on_hover_text(hover),
+        };
+    });
+    if doc::id(object).is_none() {
+        ui.weak("It has no id: the game makes it a base only with one.");
+    }
+    chosen.map(|c| (r.index, c))
 }
 
 /// The result of a change: the error line, or the info line with `ok`.
@@ -1230,6 +1309,78 @@ mod tests {
         rig.st.v3.on = true;
         assert!(mode(&rig).contains("blue arrow"), "{}", mode(&rig));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_base_is_given_to_a_player_and_back_to_nobody_one_undo_step_each_and_the_plan_says_whose_it_is() {
+        let (root, mut rig) = Rig::new("owner");
+        put(
+            &root.join("assets"),
+            "maps/red/map.json",
+            &json!({"name": "Red", "world_half": 400.0,
+            "players": [{"name": "Navy", "start": [0.0, -200.0, 0.0]}, {"name": "Pirates", "start": [0.0, 200.0, 0.0]}],
+            "objects": [
+                {"type": "Base_Fort", "id": 1, "pos": [-100.0, 50.0, 0.0], "scene": "Fort", "player": -1},
+                {"type": "Rock_B", "id": 2, "pos": [100.0, 50.0, 0.0], "scene": "Rock_B"}
+            ]}),
+        );
+        rig.project().rebuild().unwrap();
+        rig.open_red();
+        let owners = owner::owners(rig.project(), "red");
+        assert_eq!(owners, owner::Owners::Map(vec!["Navy".into(), "Pirates".into()]));
+        owner::set_owner(rig.project(), "red", 0, Some(1), owners.names()).unwrap();
+        assert_eq!(rig.map()["objects"][0]["player"], json!(1));
+        assert_eq!(rig.project().undo_label(), Some("Give Base_Fort #1 to Pirates"));
+        let mut scene = view2d::build_scene(&rig.map());
+        owner::label_owners(&mut scene, &rig.map(), owners.names());
+        assert_eq!(scene.markers[0].label, "Base_Fort #1 (Pirates)");
+        assert_eq!(scene.markers[1].label, "Rock_B #2", "a rock takes no owner");
+        owner::set_owner(rig.project(), "red", 0, None, owners.names()).unwrap();
+        assert_eq!(rig.map()["objects"][0]["player"], json!(-1));
+        // the same owner again writes nothing
+        owner::set_owner(rig.project(), "red", 0, None, owners.names()).unwrap();
+        let p = rig.project();
+        p.undo();
+        assert_eq!(maps::merged_view(p, "red").unwrap()["objects"][0]["player"], json!(1), "giving back was ONE step");
+        p.undo();
+        assert!(p.undo_label().is_none());
+        // a player who owns a base is not deleted; a later one's base is renumbered with the delete
+        owner::set_owner(rig.project(), "red", 0, Some(0), owners.names()).unwrap();
+        assert!(players::delete_player(rig.project(), "red", 0).unwrap_err().contains("owns Base_Fort"));
+        owner::set_owner(rig.project(), "red", 0, Some(1), owners.names()).unwrap();
+        players::delete_player(rig.project(), "red", 0).unwrap();
+        assert_eq!(rig.map()["objects"][0]["player"], json!(0), "Pirates is player 0 now");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_selected_section_offers_belongs_to_for_a_base_only() {
+        use egui_kittest::kittest::Queryable;
+        let map = json!({"players": [{"name": "Navy"}], "objects": [
+            {"type": "Base_Fort", "id": 1, "pos": [0.0, 0.0, 0.0], "player": 0},
+            {"type": "Rock", "id": 2, "pos": [50.0, 0.0, 0.0]}
+        ]});
+        let scene = view2d::build_scene(&map);
+        let owners = owner::Owners::Map(vec!["Navy".into()]);
+        for (pick, base) in [(0, true), (1, false)] {
+            let mut sel = Selection::new();
+            sel.add(pick);
+            let (map, scene, owners) = (map.clone(), scene.clone(), owners.clone());
+            let mut h = egui_kittest::Harness::new_ui(move |ui| {
+                selected_section(ui, &map, &scene, &sel, &owners);
+            });
+            h.run();
+            assert_eq!(h.query_by_label("Belongs to").is_some(), base);
+        }
+        // a mission map with no players says where they are added
+        let mission = owner::Owners::Mission(vec![]);
+        let mut sel = Selection::new();
+        sel.add(0);
+        let mut h = egui_kittest::Harness::new_ui(move |ui| {
+            selected_section(ui, &map, &scene, &sel, &mission);
+        });
+        h.run();
+        assert!(h.query_by_label("Belongs to").is_some());
     }
 
     #[test]

@@ -175,8 +175,8 @@ pub fn set_start(project: &mut Project, id: &str, index: usize, at: [f32; 2]) ->
     maps::change_entries(project, id, &label, &[ch])
 }
 
-/// Deletes player `index` as one undo step. The pre-placed ships of the map name their owner by index, so the ones owned by a later
-/// player are renumbered in the same step, and a player that still owns ships is not deleted.
+/// Deletes player `index` as one undo step. The pre-placed ships and the bases of the map name their owner by index, so the ones
+/// owned by a later player are renumbered in the same step, and a player that still owns ships or bases is not deleted.
 pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<(), String> {
     let rel = rel_of(id)?;
     maps::check_add_delete(project, &rel, Array::Players)?;
@@ -188,6 +188,17 @@ pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<()
         match doc::ship_player(s) {
             Some(p) if p == index as u64 => return Err(format!("{name} still owns pre-placed ships (ships #{i}): delete or reassign them first")),
             Some(p) if p > index as u64 => edits.push(Edit::set(pointer(&["ships", &i.to_string(), doc::SHIP_PLAYER_KEY]), json!(p - 1))),
+            _ => {}
+        }
+    }
+    // Bases name their owner by index too (`objects[].player`, -1 for nobody): the same renumbering, and the same refusal.
+    for (i, o) in doc::objects(map).iter().enumerate() {
+        match doc::object_player(o) {
+            Some(p) if p == index as i64 => {
+                let what = doc::kind(o).unwrap_or("an object");
+                return Err(format!("{name} owns {what} (objects #{i}): give it to someone else first (select it, \"Belongs to\")"));
+            }
+            Some(p) if p > index as i64 => edits.push(Edit::set(pointer(&["objects", &i.to_string(), doc::OBJECT_PLAYER_KEY]), json!(p - 1))),
             _ => {}
         }
     }

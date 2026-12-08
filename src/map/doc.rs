@@ -421,6 +421,14 @@ pub const TEAM_NAME_KEY: &str = "name_id";
 /// The key of the owner of a pre-placed ship, as the last pointer segment of an edit.
 pub const SHIP_PLAYER_KEY: &str = "player";
 
+/// The key of the owner of a scenery object (a base): an index into the map's (or its mission's) players, -1 for nobody.
+pub const OBJECT_PLAYER_KEY: &str = "player";
+
+/// A scenery object's `player`, signed (the original maps write -1 for nobody).
+pub fn object_player(object: &Value) -> Option<i64> {
+    object.get(OBJECT_PLAYER_KEY)?.as_i64()
+}
+
 /// A new player slot. PROVISIONAL: the defaults (not playable, race 4 "open", formation 0 "none", facing +y) are guesses; the engine
 /// reads a missing key as its own default (`game/src/scenario/spawn.rs`).
 pub fn new_player(name: &str, team: i64, start: [f64; 3]) -> Value {
