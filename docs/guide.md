@@ -356,8 +356,11 @@ player on the map.
 3. The plan labels each ship with its owner, for example `Ship_A #3 (Alpha)`. Select, drag, "Duplicate" and "Delete" work as for
    scenery.
 
-The checklist under "Skirmish" says which playable players still have no ships. In the game a placed fleet faces its player's
-start direction. A map that has a mission does not take ships here: a mission's ships are in the Missions tab.
+A set fleet faces its player's start direction, so a placed ship has no heading of its own: the plan draws it facing that way,
+and the turn buttons and handle are not offered for it. To turn a fleet, turn its player's start.
+
+The checklist under "Skirmish" says which playable players still have no ships. A map that has a mission does not take ships
+here: a mission's ships are in the Missions tab.
 
 ### End rules and the lobby
 

@@ -25,6 +25,9 @@ use crate::project_panel;
 /// Why the toolbar's buttons for the selection are greyed out.
 const NOTHING_SELECTED: &str = "Select something on the plan first: click it, or drag a box around several.";
 
+/// Why the turn buttons are greyed out for a selection of only placed ships and mines.
+const NOT_TURNABLE: &str = "Ships placed on the map face their player's start direction (turn the player's start), and mines have no heading.";
+
 /// Distance of the turn handle above the selection's centre, screen pixels.
 const HANDLE_DIST: f32 = 36.0;
 
@@ -446,7 +449,9 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     }
     st.view.world_half = doc::world_half(map).unwrap_or(doc::DEFAULT_WORLD_HALF) as f32;
     let selection_text = view2d::describe(map, &scene, &st.sel, if st.v3.on { st.v3.preview_dz } else { 0.0 });
-    let centre = view2d::selection_centre(map, &scene, &st.sel);
+    let turnable = view2d::turnable(&scene, &st.sel);
+    // the turn handle sits here: none when nothing selected turns
+    let centre = view2d::selection_centre(map, &scene, &st.sel).filter(|_| turnable);
 
     // The Selection group: what acts on the things selected on the plan or in the 3D view.
     crate::layout::group_row(ui, "Selection", "Change what is selected: click a thing on the plan, or drag a box around several", |ui| {
@@ -461,23 +466,29 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         ui.add(egui::DragValue::new(&mut st.turn_deg).update_while_editing(false).speed(1.0).range(-360.0..=360.0).suffix(" deg"))
             .on_hover_text("How far the Turn buttons turn, in degrees clockwise (negative turns the other way)");
         let yaw = f64::from(st.turn_deg).to_radians();
+        // a placed ship (and a mine) has no heading of its own: the game turns a set fleet to its player's start direction
+        let turn_why = if !any {
+            Some(NOTHING_SELECTED)
+        } else if turnable {
+            None
+        } else {
+            Some(NOT_TURNABLE)
+        };
         if st.sel.len() > 1 {
             // Several: turning each where it is is what ships and objects usually want; turning together swings them round their centre.
-            if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Turn each"))
+            if crate::layout::add_unless(ui, turn_why, egui::Button::new("Turn each"))
                 .on_hover_text("Turn every selected entry clockwise where it stands (the positions stay)")
                 .clicked()
             {
                 act = Some(Act::TurnEach(yaw));
             }
-            if ui
-                .add_enabled(any, egui::Button::new("Turn together"))
-                .on_disabled_hover_text(NOTHING_SELECTED)
+            if crate::layout::add_unless(ui, turn_why, egui::Button::new("Turn together"))
                 .on_hover_text("Turn the selection clockwise about its shared centre: the entries swing round it (or drag the handle above it)")
                 .clicked()
             {
                 act = Some(Act::Turn(yaw));
             }
-        } else if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Turn"))
+        } else if crate::layout::add_unless(ui, turn_why, egui::Button::new("Turn"))
             .on_hover_text("Turn the selection clockwise about its centre (or drag the handle above it)")
             .clicked()
         {

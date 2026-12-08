@@ -5,7 +5,8 @@
 //! `classic/menu.rs`, `docs/missions.md` section 2) and are PROVISIONAL as a format: the engine has no map schema and no `format`
 //! key yet. What the engine reads, and what this file assumes beyond it:
 //!
-//! - read in engine code: `objects[]` (`type`, `scene`, `id`, `pos`, `rot`), `ships[]` (`id`, `type`, `player`, `pos`, `rot`),
+//! - read in engine code: `objects[]` (`type`, `scene`, `id`, `pos`, `rot`), `ships[]` (`id`, `type`, `player`, `pos`,
+//!   `name`, `primary`; not `rot`: a placed fleet faces its player's `forward`),
 //!   `mines[]` (`type`, `id`, `pos`), `players[]` (`name`, `team`, `start`, `forward`, `formation`, `playable`, `race`), `teams[]`
 //!   (`name_id`), `nebulae[]` (`name`, `polygon`, `cloud`, `storm`, `sound_distance`), `world_half`, `sky`, `lighting`, `backdrop`.
 //! - PROVISIONAL (not seen read by the engine here, or only documented): `name` and `skirmish` as top-level keys
