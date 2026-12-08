@@ -301,7 +301,7 @@ impl State {
         self.check();
     }
 
-    /// Starts the mod check on a thread (`authoring::check_mod`).
+    /// Starts the mod check on a thread (`authoring::check_mod_in`).
     pub fn check(&mut self) {
         if let Some(p) = &mut self.project {
             // Unsaved documents are part of the check (the engine reads a scratch copy that has them written), not only the folder.
