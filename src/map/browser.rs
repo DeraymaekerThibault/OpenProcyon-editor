@@ -311,6 +311,12 @@ pub fn collision_as_edited(cat: &mut Catalogue, project: &crate::project::Projec
     }
 }
 
+/// The window's line after an import of `name`: it speaks of the collision only while the type has one (an undo takes it back).
+pub fn added_note(name: &str, has_collision: bool) -> String {
+    let with = if has_collision { " with its collision; save to keep the collision" } else { "" };
+    format!("Added {name} to the mod ({}){with}.", model_rel(name))
+}
+
 /// What a type of the mod's own still lacks, in plain words with where to do it (shown under its preview); empty when nothing.
 pub fn own_type_todo(t: &SceneryType) -> Vec<&'static str> {
     let mut v = vec![];
@@ -608,7 +614,7 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                 .on_hover_text(
                     "Pick a binary glTF (.glb) you made: it becomes a scenery type of the mod named after the file, copied to the mod's \
                      models/scenery/<name>.glb, with its collision made from the model by the engine (data/collision.json, saved with \
-                     the next save). Undo takes back the collision only: delete the file to remove the model",
+                     the next save). Undo takes back the collision only: delete the file (and its saved data/collision.json entry) to remove the model",
                 )
                 .clicked()
                 && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
@@ -616,7 +622,7 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                 act = Some(Act::Import(file));
             }
             match &br.note {
-                Some(Ok(name)) => _ = ui.add(egui::Label::new(format!("Added {name} to the mod ({}) with its collision; save to keep the collision.", model_rel(name))).wrap()),
+                Some(Ok(name)) => _ = ui.add(egui::Label::new(added_note(name, cat.find(name).is_some_and(|t| t.has_collision))).wrap()),
                 Some(Err(e)) => _ = ui.add(egui::Label::new(egui::RichText::new(e).color(crate::theme::DANGER)).wrap()),
                 None => {}
             }
@@ -844,6 +850,7 @@ mod tests {
         p.undo();
         collision_as_edited(&mut cat, &p);
         assert!(!cat.find("My_Rock").unwrap().has_collision, "and an undo takes it back");
+        assert!(!added_note("My_Rock", cat.find("My_Rock").unwrap().has_collision).contains("collision"), "so does the window's note");
         p.redo();
         collision_as_edited(&mut cat, &p);
         let t = cat.find("My_Rock").expect("the browser lists the new type").clone();

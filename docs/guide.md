@@ -313,9 +313,10 @@ becomes a type of your mod named after the file (so name the file as you want th
 same step the editor has the engine make its collision from the model (its entry in `data/collision.json`, as "Generate collision"
 does: every mesh but damaged stand-ins, or only the meshes named `Collision...` when the model has any), so ships and shells hit
 it; the collision is written with your next Save. The window refuses, and says why, a file it cannot read as a model, a model with
-no triangles, a copy of one of your game's models, and a name your game or your mod already uses for scenery (the new type would
-take that one's collision and dock points); nothing is copied then. Undo takes back the collision only, not the copy: delete the
-file from the folder to remove the model. Under the picture, the window says what the new type still lacks: "No dock points yet",
+no triangles, a model the engine makes no collision of, a copy of one of your game's models, and a name your game or your mod
+already uses for scenery (the new type would take that one's collision and dock points); nothing is copied then. Undo takes back
+the collision only, not the copy: delete the file from the folder to remove the model, and, once saved, its entry from
+`data/collision.json` too (until then the name stays taken). Under the picture, the window says what the new type still lacks: "No dock points yet",
 with where to add them (see "The 3D view of a map"), and "No collision yet" if you undid it.
 
 "Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
