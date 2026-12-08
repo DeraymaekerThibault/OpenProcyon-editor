@@ -75,7 +75,7 @@ Works (headless):
   mod file made "Revert file" appear above the form, which gave every box a new id, so the box lost focus after the first keystroke
   (typing `70` saved `7`). Tested with a headless egui frame sequence (a click puts a number box in edit mode, buttons appear above,
   the same box keeps its id and focus; the test fails with the old `push_id`).
-- The mod folder is watched as well as the open files: a file added or removed by hand shows in Layers at the next poll (once a
+- The mod folder is watched as well as the open files: a file added or removed by hand shows in "Files of the mod" (the layers) at the next poll (once a
   second) with a notice, and the check runs again. Opening another mod folder clears the Ships, Weapons and 3D selections.
 - Save as diff (`project::diff`): an `extends` file holds only the changed keys, with `set` pointers when only some array elements
   changed and that is shorter; a merged-path file (`guns.json`, `bullets.json`, ...) holds only the changed entries and keys; any other
@@ -285,7 +285,7 @@ Works (headless, `tools/check.sh` GATE OK; no assets, no display):
   undo step; "Revert <entry> to retail" does that for one gun or bullet. Saving then deletes the mod's file (and folders it leaves empty)
   when it was a retail ship's `extends`-itself file with only `extends` left, or a merged table with no entry left; a clone extending
   another ship goes back to its parent but stays; a ship new in the mod has nothing to revert to and offers nothing. Deletion goes through
-  the guard and shows as "deleted: back to retail".
+  the guard and shows as "deleted: back to the original".
 - A document is unsaved only when saving would change the file: undoing back, or resetting every field by hand, is clean again.
 
 Also: the weapons tab keeps its buttons in place (the file's "Revert file to retail" above the list, the entry's next to the entry form,

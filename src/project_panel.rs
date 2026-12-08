@@ -57,6 +57,11 @@ pub fn unsaved_places(st: &State) -> Vec<Destination> {
     st.project.as_ref().map_or(vec![], |p| p.dirty_rels().iter().filter_map(|r| destination(r)).collect())
 }
 
+/// The status line after a mod folder `dir` was opened, or made (`created`; its details file and licence are new).
+fn opened_status(dir: &Path, created: bool) -> String {
+    if created { format!("Made a new mod in {}.", dir.display()) } else { format!("Opened the mod in {}.", dir.display()) }
+}
+
 /// The open mod, its problems and the messages to show.
 #[derive(Resource, Default)]
 pub struct State {
@@ -152,10 +157,7 @@ impl State {
         let made = if create { Project::create(dir, import) } else { Project::open(dir, import).map(|p| (p, false)) };
         match made {
             Ok((p, created)) => {
-                let status = match created {
-                    true => format!("Made {} with a new mod.json and LICENSE.", dir.display()),
-                    false => format!("Opened {}.", dir.display()),
-                };
+                let status = opened_status(dir, created);
                 self.install(p, status);
                 self.opened += 1;
             }
@@ -211,10 +213,7 @@ impl State {
         let Some(o) = self.opening.take() else { return false };
         match got {
             Ok((p, created)) => {
-                let status = match created {
-                    true => format!("Made {} with a new mod.json and LICENSE.", o.dir.display()),
-                    false => format!("Opened {}.", o.dir.display()),
-                };
+                let status = opened_status(&o.dir, created);
                 self.install(p, status);
                 self.opened += 1;
                 if o.from_form {
@@ -233,7 +232,7 @@ impl State {
         let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
         match Project::create_with(dir, import, &new) {
             Ok((p, created)) => {
-                let status = if created { format!("Made {} with a new mod.json and LICENSE.", dir.display()) } else { format!("Opened {}.", dir.display()) };
+                let status = opened_status(dir, created);
                 self.install(p, status);
                 self.opened += 1;
                 self.new_form = None;
@@ -275,7 +274,7 @@ impl State {
         self.status = match (report.written.len() + report.deleted.len(), report.errors.is_empty()) {
             (0, true) => "Nothing to save.".into(),
             (n, true) if report.deleted.is_empty() => format!("Saved {n} file{}.", if n == 1 { "" } else { "s" }),
-            (n, true) => format!("Saved {n} file{} ({} deleted: back to retail).", if n == 1 { "" } else { "s" }, report.deleted.len()),
+            (n, true) => format!("Saved {n} file{} ({} deleted: back to the original).", if n == 1 { "" } else { "s" }, report.deleted.len()),
             (_, false) => report.errors.join("; "),
         };
         for w in report.warnings {
@@ -518,8 +517,8 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             }
         }
         if import.is_none() {
-            ui.colored_label(crate::theme::WARNING, format!("{} No imported assets", crate::theme::WARNING_MARK))
-                .on_hover_text("The Mod tab says where the editor looked and how to import the game");
+            ui.colored_label(crate::theme::WARNING, format!("{} Your game is not imported", crate::theme::WARNING_MARK))
+                .on_hover_text("No imported assets were found. The Mod tab says where the editor looked and how to import the game");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let why = if st.project.is_none() {
@@ -673,7 +672,7 @@ fn files_section(ui: &mut egui::Ui, st: &mut State) {
         st.notices.remove(i);
     }
     let mut revert: Option<String> = None;
-    egui::CollapsingHeader::new(format!("Layers ({})", rows.len())).default_open(false).show(ui, |ui| {
+    let header = egui::CollapsingHeader::new(format!("Files of the mod ({})", rows.len())).default_open(false).show(ui, |ui| {
         if rows.is_empty() {
             ui.label("The mod has no files yet.");
         }
@@ -687,15 +686,17 @@ fn files_section(ui: &mut egui::Ui, st: &mut State) {
                     _ => ui.visuals().text_color(),
                 };
                 let text = if r.note.is_empty() { format!("{}: {}", r.kind.label(), r.file) } else { format!("{}: {} ({})", r.kind.label(), r.file, r.note) };
+                let hover = format!("{text}\nThe check's word for it: {}", r.kind.technical());
                 // An open document says exactly; a file not opened yet is not read here (that would load every file of the mod):
                 // an extends or merged file has something below it, and a click that finds nothing to revert says so.
                 let can = matches!(r.kind, LayerKind::Extends | LayerKind::Merged | LayerKind::Unsaved) && p.doc(&r.file).is_none_or(|d| d.can_revert());
-                if layer_row(ui, color, &text, can) {
+                if layer_row(ui, color, &text, &hover, can) {
                     revert = Some(r.file.clone());
                 }
             }
         });
     });
+    header.header_response.on_hover_text("What each file of the mod does to your game (the layers over your game's files)");
     if let Some(rel) = revert
         && let Err(e) = p.revert_file(&rel)
     {
@@ -708,19 +709,19 @@ fn files_section(ui: &mut egui::Ui, st: &mut State) {
 
 /// One Layers row: the text (wrapped inside the panel, so a long path never widens it) and, when `can_revert`, the "Revert file"
 /// button. Returns whether the button was clicked.
-fn layer_row(ui: &mut egui::Ui, color: egui::Color32, text: &str, can_revert: bool) -> bool {
+fn layer_row(ui: &mut egui::Ui, color: egui::Color32, text: &str, hover: &str, can_revert: bool) -> bool {
     let mut clicked = false;
     // one line per row (the list draws only the rows in view, which needs a fixed height): a long name is cut, the button stays
     ui.horizontal(|ui| {
         let button_w = if can_revert { 90.0 } else { 0.0 };
         let size = egui::vec2((ui.available_width() - button_w).max(40.0), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(text).color(color)).truncate()); // a cut name shows whole on hover
+            ui.add(egui::Label::new(egui::RichText::new(text).color(color)).truncate()).on_hover_text(hover); // the whole name, and the check's word
         });
         clicked = can_revert
             && ui
                 .small_button("Revert file")
-                .on_hover_text("Take every change of the mod in this file back (one undo step); saving deletes the file when nothing is left")
+                .on_hover_text("Take every change of the mod in this file back to your game's version (one undo step); saving deletes the file when nothing is left")
                 .clicked();
     });
     clicked
@@ -732,7 +733,8 @@ fn layer_row(ui: &mut egui::Ui, color: egui::Color32, text: &str, can_revert: bo
 pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
     let (errors, warnings) = problems::counts(&st.findings);
     ui.horizontal(|ui| {
-        ui.strong(format!("Problems: {errors} errors, {warnings} warnings"));
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        ui.strong(format!("Problems: {errors} error{}, {warnings} warning{}", s(errors), s(warnings)));
         if st.checker.running() {
             ui.weak("checking...");
         }
@@ -758,17 +760,40 @@ pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
 
 fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus) {
     let color = if f.level == Level::Error { crate::theme::DANGER } else { crate::theme::WARNING };
-    let place = match (f.file.is_empty(), f.path.is_empty()) {
-        (true, _) => String::new(),
-        (false, true) => format!("{}: ", f.file),
-        (false, false) => format!("{} {}: ", f.file, f.path),
+    let place = finding_place(&f.file, &f.path);
+    let text = egui::RichText::new(if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) }).color(color);
+    let row = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+    let row = match (f.file.is_empty(), f.path.is_empty()) {
+        (true, _) => row,
+        (false, true) => row.on_hover_text(format!("In {}. Click to go there.", f.file)),
+        (false, false) => row.on_hover_text(format!("In {}, at {}. Click to go there.", f.file, f.path)),
     };
-    let text = egui::RichText::new(format!("{place}{}", f.message)).color(color);
-    if ui.add(egui::Label::new(text).sense(egui::Sense::click())).clicked() && !f.file.is_empty() {
+    if row.clicked() && !f.file.is_empty() {
         *focus = Focus { rel: f.file.clone(), path: f.path.clone() };
     }
     if let Some(s) = suggestion_line(f) {
         ui.label(s);
+    }
+}
+
+/// Where a finding is, in the modder's words: the entry it is about (the ship, the gun or bullet, the map or mission), or the file
+/// when no tab edits it; empty for a finding about no file. The file and the field are the row's hover text.
+pub fn finding_place(file: &str, path: &str) -> String {
+    if file.is_empty() {
+        return String::new();
+    }
+    let entry = path.split('.').next().unwrap_or_default();
+    match destination(file) {
+        Some(Destination::ModJson) => "Mod details".into(),
+        Some(Destination::Ships) => format!("Ship {}", crate::ships_panel::ship_id_of(file).unwrap_or_default()),
+        Some(Destination::Weapons) => {
+            let word = if crate::weapons_panel::Table::of_file(file) == Some(crate::weapons_panel::Table::Bullets) { "Bullet" } else { "Gun" };
+            if entry.is_empty() { format!("{word}s") } else { format!("{word} {entry}") }
+        }
+        Some(Destination::Map(id)) => format!("Map {id}"),
+        Some(Destination::Mission(id)) if file.ends_with("/mission.json") => format!("Mission {id}"),
+        Some(Destination::Mission(id)) => format!("Map {id}, {}", file.rsplit('/').next().unwrap_or_default()),
+        None => file.to_string(),
     }
 }
 
@@ -961,7 +986,9 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
     let Some(p) = &mut st.project else { return };
     match p.open_doc("mod.json") {
         Ok(i) => {
-            ui.label(format!("{}/mod.json{}", p.dir.display(), if p.docs[i].dirty { " (unsaved)" } else { "" }));
+            let folder = p.dir.file_name().map_or_else(|| p.dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+            ui.weak(format!("The mod's details, in the folder {folder}{}", if p.docs[i].dirty { " (unsaved)" } else { "" }))
+                .on_hover_text(p.dir.join("mod.json").display().to_string());
             let schema = mod_schema();
             let notes = notes_for(&st.findings, "mod.json");
             let focus = st.mod_focus.take();
@@ -1411,6 +1438,18 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_names_its_entry_first() {
+        assert_eq!(finding_place("ships/Ship_A/ship.json", "sigth"), "Ship Ship_A");
+        assert_eq!(finding_place("data/weapons/guns.json", "Gun_A.range"), "Gun Gun_A");
+        assert_eq!(finding_place("data/weapons/bullets.json", ""), "Bullets");
+        assert_eq!(finding_place("mod.json", "version"), "Mod details");
+        assert_eq!(finding_place("maps/red/map.json", ""), "Map red");
+        assert_eq!(finding_place("maps/red/mission.json", "rules"), "Mission red");
+        assert_eq!(finding_place("data/render/look.json", ""), "data/render/look.json");
+        assert_eq!(finding_place("", ""), "");
+    }
+
+    #[test]
     fn a_long_layer_row_wraps_inside_the_panel_instead_of_widening_it() {
         let ctx = egui::Context::default();
         let mut widest = 0.0f32;
@@ -1419,8 +1458,8 @@ mod tests {
                 egui::Frame::NONE.show(ui, |ui| {
                     ui.set_max_width(280.0);
                     let r = ui.scope(|ui| {
-                        layer_row(ui, crate::theme::UNSAVED, "unsaved: ships/Ship_With_A_Rather_Long_Identifier/ship.json", true);
-                        layer_row(ui, egui::Color32::WHITE, "merged: data/weapons/bullets.json", false);
+                        layer_row(ui, crate::theme::UNSAVED, "unsaved: ships/Ship_With_A_Rather_Long_Identifier/ship.json", "", true);
+                        layer_row(ui, egui::Color32::WHITE, "merged: data/weapons/bullets.json", "", false);
                     });
                     widest = r.response.rect.width();
                 });

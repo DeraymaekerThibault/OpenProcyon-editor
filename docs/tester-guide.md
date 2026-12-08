@@ -25,8 +25,8 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 1. Click "Mod: No mod open" at the top left, then "New mod...". Pick an empty folder outside your import and outside this repository, set the
    Id, Author and Licence (CC-BY-4.0 by default; CC-BY-SA-4.0, CC0-1.0, GPL-3.0-or-later, All rights reserved), then "Create mod".
-2. The status line says "Made <folder> with a new mod.json and LICENSE." The Mod tab shows `mod.json` as a form; the problems
-   panel at the bottom starts checking.
+2. The status line says "Made a new mod in <folder>." (the folder now has `mod.json` and `LICENSE`). The Mod tab shows the mod's
+   details (`mod.json`) as a form; the problems panel at the bottom starts checking.
 3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
    button. The `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
 
@@ -87,7 +87,8 @@ if you hit it, add the point again in the view instead.
 
 ## 5. Check (this is the gate)
 
-1. The problems panel reads "Problems: 0 errors, N warnings" (the mod bar shows the same counts). Click "Check" once more after saving. Read the warnings; a
+1. The problems panel reads "Problems: 0 errors, N warnings" (each problem starts with the ship, gun or bullet it is about; hover it
+   for the file and field; the mod bar shows the same counts). Click "Check" once more after saving. Read the warnings; a
    warning is allowed, but write down any you cannot explain.
 2. In a terminal run:
 
