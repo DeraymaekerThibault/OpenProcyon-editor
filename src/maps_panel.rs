@@ -309,10 +309,15 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             };
             done(st, r, &ok);
         }
-        Some(SelAct::Place(label, change)) => {
-            // a drag of the box or a typed number: joins the step before it for the same field, as the other number boxes do
-            let r = maps::change_entries_typed(project, &id, &label, &[change], true);
-            done(st, r, "");
+        Some(SelAct::Place(change, end)) => {
+            // one drag of a box (or one typed number) is one step: it joins the step before it while the edit goes on
+            if let Some((label, change)) = change {
+                let r = maps::change_entries_typed(project, &id, &label, &[change], true);
+                done(st, r, "");
+            }
+            if end {
+                project.close_step();
+            }
         }
         None => {}
     }
@@ -629,8 +634,9 @@ fn mode_text(st: &State, selection: &str) -> String {
 enum SelAct {
     /// The object (its index in `objects`) and the owner chosen (`None`: nobody).
     Owner(usize, Option<usize>),
-    /// A number box changed the position or heading: the step's label and the change.
-    Place(String, maps::Change),
+    /// A number box: the step's label and the change when it changed the position or heading, and whether its edit ended (a drag
+    /// let go, a typed number taken), which closes the undo step.
+    Place(Option<(String, maps::Change)>, bool),
 }
 
 /// The "Selected" section of the side column: what is selected; for one entry, its position and heading in number boxes; for one
@@ -644,18 +650,17 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
     }
     ui.add(egui::Label::new(view2d::describe(map, scene, sel, 0.0)).wrap());
     let [r] = refs.as_slice() else { return None };
-    if let Some(a) = place_boxes(ui, map, *r) {
-        return Some(a);
-    }
+    // the rest of the section is drawn while a box is dragged, so that it does not flicker out
+    let placed = place_boxes(ui, map, *r);
     if r.array() != Array::Objects {
-        return None;
+        return placed;
     }
-    let object = doc::objects(map).get(r.index)?;
+    let Some(object) = doc::objects(map).get(r.index) else { return placed };
     let ty = doc::kind(object).unwrap_or_default();
     if !owner::takes_owner(ty) {
         ui.weak("Islands, rocks and other scenery belong to nobody: only a base has an owner.")
             .on_hover_text("PROVISIONAL: the game gives an owner to Base_... types and to armed asteroids (Asteroid_..._Armed)");
-        return None;
+        return placed;
     }
     let names = owners.names();
     let now = owner::owner_of(object, names.len());
@@ -693,7 +698,7 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
     if doc::id(object).is_none() {
         ui.weak("It has no id: the game makes it a base only with one.");
     }
-    chosen.map(|c| SelAct::Owner(r.index, c))
+    chosen.map(|c| SelAct::Owner(r.index, c)).or(placed)
 }
 
 /// Number boxes for the position (x, y, height) and the heading of the one entry selected; a typed value is not snapped.
@@ -701,7 +706,7 @@ fn place_boxes(ui: &mut egui::Ui, map: &serde_json::Value, r: Ref) -> Option<Sel
     let mut pos = view2d::position_of(map, r)?;
     let key = format!("{}[{}].{}", r.array().key(), r.index, doc::pos_key(r.array()));
     let name = format!("{} {}", r.array().key(), r.index);
-    let mut act = None;
+    let (mut change, mut end) = (None, false);
     egui::Grid::new(("map-selected-place", r.array().key(), r.index)).num_columns(2).show(ui, |ui| {
         let before = pos;
         for (i, (label, hover)) in [
@@ -713,11 +718,16 @@ fn place_boxes(ui: &mut egui::Ui, map: &serde_json::Value, r: Ref) -> Option<Sel
         .enumerate()
         {
             ui.label(label).on_hover_text(format!("{hover}. Written as {key}[{i}]"));
-            ui.add(egui::DragValue::new(&mut pos[i]).speed(1.0).max_decimals(2).update_while_editing(false));
+            let resp = ui.add(egui::DragValue::new(&mut pos[i]).speed(1.0).max_decimals(2).update_while_editing(false));
+            end |= resp.drag_stopped() || resp.lost_focus();
+            // leaving a box writes back the rounded number it shows: that is no edit
+            if (pos[i] - before[i]).abs() < 0.005 {
+                pos[i] = before[i];
+            }
             ui.end_row();
         }
         if pos != before {
-            act = Some(SelAct::Place(format!("Set position of {name}"), view2d::position_change(r, pos)));
+            change = Some((format!("Set position of {name}"), view2d::position_change(r, pos)));
         }
         if let Some(now) = view2d::heading_deg(map, r) {
             let mut deg = now;
@@ -732,15 +742,18 @@ fn place_boxes(ui: &mut egui::Ui, map: &serde_json::Value, r: Ref) -> Option<Sel
             }
             ui.label("Heading").on_hover_text(&hover);
             let resp = ui.add(egui::DragValue::new(&mut deg).speed(1.0).max_decimals(1).suffix(" deg").update_while_editing(false)).on_hover_text(&hover);
+            end |= resp.drag_stopped() || resp.lost_focus();
+            // as for the position: the shown number written back on leaving the box is no edit
             if resp.changed()
+                && (deg - now).abs() >= 0.05
                 && let Some(ch) = view2d::heading_change(map, r, deg)
             {
-                act = Some(SelAct::Place(format!("Set heading of {name}"), ch));
+                change = Some((format!("Set heading of {name}"), ch));
             }
             ui.end_row();
         }
     });
-    act
+    (change.is_some() || end).then_some(SelAct::Place(change, end))
 }
 
 /// The result of a change: the error line, or the info line with `ok`.
@@ -896,6 +909,8 @@ fn import_scenery(st: &mut State, project: &mut Project, file: &std::path::Path)
     if let Ok(name) = &r {
         st.cat = None;
         st.browser.previews.reset();
+        // the 3D view's index of model files was made before the copy ("Generate collision" looks the model up there)
+        st.v3.models.reset();
         st.browser.shown = Some(name.clone());
         st.browser.filter.clear();
     }

@@ -72,8 +72,10 @@ pub fn outlines(map: &Value, scene: &Scene, cat: &Catalogue, previews: &mut Prev
         let Some(object) = doc::objects(map).get(r.index) else { continue };
         let Some(ty) = doc::kind(object) else { continue };
         let Some(t) = cat.find(ty) else { continue };
-        let Some(fp) = previews.ready(ty).cloned() else {
-            previews.want_later(t);
+        // the object's own scene, as the game and the 3D view draw it (the type's first when it has none)
+        let own = doc::scene(object).filter(|s| !s.is_empty());
+        let Some(fp) = previews.ready_scene(t, own).cloned() else {
+            previews.want_scene_later(t, own);
             continue;
         };
         let pts = world_hull(&fp, object, previews.scenery());

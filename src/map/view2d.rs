@@ -254,9 +254,12 @@ pub fn heading_change(map: &Value, r: Ref, deg: f64) -> Option<Change> {
     match which {
         Array::Objects | Array::Ships => ch.rot = Some(orient::snap_rot(&orient::rotate_yaw(&doc::rot(e).unwrap_or(orient::IDENTITY), delta))),
         Array::Players => {
+            // the horizontal part keeps its length, so a tilted start keeps its tilt
             let (s, c) = deg.to_radians().sin_cos();
-            let z = doc::player_forward(e).map_or(0.0, |f| f[2]);
-            ch.forward = Some([orient::snap_unit(short_f64(s)), orient::snap_unit(short_f64(c)), z]);
+            let f = doc::player_forward(e);
+            let z = f.map_or(0.0, |f| f[2]);
+            let h = f.map(|f| f[0].hypot(f[1])).filter(|h| *h > 1e-9).unwrap_or(1.0);
+            ch.forward = Some([orient::snap_unit(short_f64(s * h)), orient::snap_unit(short_f64(c * h)), z]);
         }
         _ => return None,
     }
@@ -395,6 +398,9 @@ mod tests {
         // a start points its forward that way, with or without one before
         assert_eq!(heading_change(&m, p, 90.0).unwrap().forward, Some([1.0, 0.0, 0.0]));
         assert_eq!(heading_change(&m, q, 180.0).unwrap().forward, Some([0.0, -1.0, 0.0]));
+        // a tilted start keeps its tilt: the horizontal part keeps its length
+        let up = json!({"players": [{"name": "U", "start": [0.0, 0.0, 0.0], "forward": [0.0, 0.8, 0.6]}]});
+        assert_eq!(heading_change(&up, p, 90.0).unwrap().forward, Some([0.8, 0.0, 0.6]));
         // a typed position is written as typed (f32's shortest decimals), not on the grid
         assert_eq!(position_change(obj, [12.3, -4.56, 7.0]).pos, Some([12.3, -4.56, 7.0]));
         assert_eq!(position_of(&m, p), Some([0.0, 0.0, 0.0]));

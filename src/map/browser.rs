@@ -248,7 +248,7 @@ fn names_in(dir: &Path) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = cat.scenery.iter().flat_map(|t| std::iter::once(&t.name).chain(&t.scenes)).map(|s| s.to_lowercase()).collect();
     let mut files = HashMap::new();
     super::view3d::walk_glb(&dir.join("models"), 0, &mut files);
-    out.extend(files.keys().map(|f| f.trim_end_matches(".glb").trim_end_matches(".GLB").to_lowercase()));
+    out.extend(files.keys().map(|f| Path::new(f).file_stem().map_or(f.as_str(), |s| s.to_str().unwrap_or(f)).to_lowercase()));
     for rel in ["data/collision.json", "data/docks.json", "data/crew_nodes.json", "data/scenery.json"] {
         let v: Option<Value> = std::fs::read_to_string(dir.join(rel)).ok().and_then(|t| serde_json::from_str(&t).ok());
         out.extend(v.as_ref().and_then(Value::as_object).into_iter().flat_map(|o| o.keys()).map(|k| k.to_lowercase()));
@@ -287,9 +287,14 @@ pub fn import_model(project: &mut crate::project::Project, file: &Path) -> Resul
             return Err(format!("{name}.glb is identical to your game's own model {other}: use a model you made."));
         }
     }
-    crate::project::guard::write(&project.dir.join(model_rel(&name)), &bytes, project.import.as_deref())?;
-    // the editor's own write: take the file into the overlay now, as a new ship's model is
-    project.rebuild()?;
+    let dest = project.dir.join(model_rel(&name));
+    crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
+    // the editor's own write: take the file into the overlay now, as a new ship's model is; when that fails the copy is taken
+    // back, so the import can be tried again
+    if let Err(e) = project.rebuild() {
+        let _ = crate::project::guard::remove_file(&dest, project.import.as_deref());
+        return Err(format!("{name}.glb was not added: {e}"));
+    }
     Ok(name)
 }
 
@@ -323,6 +328,15 @@ type Inbox = Arc<Mutex<Vec<(String, Result<Footprint, String>)>>>;
 const WORKERS: usize = 2;
 
 /// A model waiting for a worker: the type, its file and the placement of a new object of the type.
+/// The slot of type `t` drawn with `scene`: the type's name for its first scene (what the browser and the ghost show), else
+/// `type/scene` (a type name holds no `/`).
+fn slot_key(t: &SceneryType, scene: Option<&str>) -> String {
+    match scene {
+        Some(s) if t.scene() != Some(s) => format!("{}/{s}", t.name),
+        _ => t.name.clone(),
+    }
+}
+
 struct Job {
     name: String,
     scene: String,
@@ -382,17 +396,35 @@ impl Previews {
         self.ask(t, false);
     }
 
+    /// [`Previews::want_later`] for an object drawn with `scene` (its own `scene`; `None`: the type's first, as the game does).
+    pub fn want_scene_later(&mut self, t: &SceneryType, scene: Option<&str>) {
+        self.ask_scene(t, scene, false);
+    }
+
+    /// The footprint of type `t` drawn with `scene` (`None`: the type's first), once read.
+    pub fn ready_scene(&self, t: &SceneryType, scene: Option<&str>) -> Option<&Arc<Footprint>> {
+        match self.slots.get(&slot_key(t, scene)) {
+            Some(Slot::Ready(f)) => Some(f),
+            _ => None,
+        }
+    }
+
     fn ask(&mut self, t: &SceneryType, first: bool) {
-        if self.slots.contains_key(&t.name) {
-            if first && let Some(i) = self.queue.iter().position(|j| j.name == t.name) {
+        self.ask_scene(t, None, first);
+    }
+
+    fn ask_scene(&mut self, t: &SceneryType, scene: Option<&str>, first: bool) {
+        let key = slot_key(t, scene);
+        if self.slots.contains_key(&key) {
+            if first && let Some(i) = self.queue.iter().position(|j| j.name == key) {
                 let job = self.queue.remove(i).expect("found just now");
                 self.queue.push_front(job);
             }
             return;
         }
         let Some(root) = self.root.clone() else { return };
-        let Some(scene) = t.scene().map(str::to_string) else {
-            self.slots.insert(t.name.clone(), Slot::Failed("no model is known for this type".into()));
+        let Some(scene) = scene.or(t.scene()).map(str::to_string) else {
+            self.slots.insert(key, Slot::Failed("no model is known for this type".into()));
             return;
         };
         let files = self.files.get_or_insert_with(|| {
@@ -401,11 +433,11 @@ impl Previews {
             m
         });
         let Some(path) = files.get(&format!("{scene}.glb")).cloned() else {
-            self.slots.insert(t.name.clone(), Slot::Failed(format!("no {scene}.glb under models/")));
+            self.slots.insert(key, Slot::Failed(format!("no {scene}.glb under models/")));
             return;
         };
-        self.slots.insert(t.name.clone(), Slot::Loading);
-        let job = Job { name: t.name.clone(), scene, path, tf: new_object_placement(&t.name, &self.scenery) };
+        self.slots.insert(key.clone(), Slot::Loading);
+        let job = Job { name: key, scene, path, tf: new_object_placement(&t.name, &self.scenery) };
         if first {
             self.queue.push_front(job);
         } else {
@@ -422,10 +454,14 @@ impl Previews {
             self.running += 1;
             let inbox = self.inbox.clone();
             std::thread::spawn(move || {
-                let r = std::fs::read(&path)
-                    .map_err(|e| format!("{}: {e}", path.display()))
-                    .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
-                    .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")));
+                // a reader that panics on a bad model still answers, or its place in the pool would be held for good
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    std::fs::read(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                        .and_then(|b| glb::read(&b).map_err(|e| format!("{scene}.glb: {e}")))
+                        .and_then(|m| footprint(&m, &tf, RES).ok_or_else(|| format!("{scene}.glb has no triangles to draw")))
+                }))
+                .unwrap_or_else(|_| Err(format!("{scene}.glb could not be read")));
                 inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, r));
             });
         }
@@ -657,6 +693,13 @@ fn preview(ui: &mut egui::Ui, br: &mut Browser, cat: &Catalogue, own: &BTreeSet<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_drawn_with_another_scene_than_its_types_first_gets_a_footprint_of_its_own() {
+        let t = SceneryType { name: "Base_Fort".into(), scenes: vec!["Fort".into(), "Fort_Big".into()], uses: 2, has_collision: false, has_docks: false };
+        assert_eq!((slot_key(&t, None), slot_key(&t, Some("Fort"))), ("Base_Fort".to_string(), "Base_Fort".to_string()));
+        assert_eq!(slot_key(&t, Some("Fort_Big")), "Base_Fort/Fort_Big");
+    }
     use crate::map::glb::fixtures::cube;
 
     fn ty(n: &str, scene: &str, uses: usize) -> SceneryType {

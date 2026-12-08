@@ -673,6 +673,13 @@ impl Project {
         Ok(())
     }
 
+    /// Ends the last undo step: the next edit of the same field is a step of its own (a number box let go).
+    pub fn close_step(&mut self) {
+        if let Some(c) = self.undo.last_mut() {
+            c.open = false;
+        }
+    }
+
     /// Writes every document with unsaved edits as a diff (see [`diff`]), then rebuilds the overlay. A document whose new file is
     /// equal in meaning to the one on disk is not written.
     pub fn save(&mut self) -> SaveReport {
