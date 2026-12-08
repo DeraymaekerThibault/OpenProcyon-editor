@@ -220,6 +220,31 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
     done(kind, optional, description, default)
 }
 
+/// The fields a NEW document must set (a ship that extends nothing, a gun or bullet the import does not have), as JSON pointers: the
+/// engine's `x-required-new` annotation at the root of `schema` (dotted paths such as `physics.Mass`). Empty when the schema has none
+/// (`mod.json`). The engine's schemas carry no `required` keyword (a mod file is merged over a parent, so a partial file is valid);
+/// this list is what `check_mod` asks of a new one.
+pub fn required_new(schema: &Value) -> Vec<String> {
+    // the ship's is on the root; a gun's or bullet's on the entry, which the entry schema's root may name by `$ref`
+    let target = schema.get("$ref").and_then(Value::as_str).and_then(|r| schema.pointer(r.trim_start_matches('#')));
+    let list = schema.get("x-required-new").or_else(|| target?.get("x-required-new"));
+    list.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|dotted| edit::pointer(&dotted.split('.').collect::<Vec<_>>())).collect()
+}
+
+/// Whether `ptr` is one of `required` or holds one (a section such as `physics` that has required fields inside).
+pub fn holds_required(required: &[String], ptr: &str) -> bool {
+    required.iter().any(|r| r == ptr || r.starts_with(&format!("{ptr}/")))
+}
+
+/// Whether a value counts as not filled in for a required field: absent, `null` or empty text.
+pub fn is_empty_value(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.trim().is_empty(),
+        Some(_) => false,
+    }
+}
+
 /// The values a constant-like schema allows (`const` or a one-value or many-value `enum`).
 fn constants(v: &Value) -> Vec<Value> {
     if let Some(c) = v.get("const") { vec![c.clone()] } else { v["enum"].as_array().cloned().unwrap_or_default() }
@@ -485,6 +510,18 @@ mod tests {
             Value::Array(a) => a.iter().for_each(|c| no_ref(c, root)),
             _ => {}
         }
+    }
+
+    #[test]
+    fn required_new_comes_from_the_schema_annotation() {
+        let ship = required_new(&schema("ship.schema.json"));
+        assert!(ship.contains(&"/race".to_string()) && ship.contains(&"/physics/Mass".to_string()), "{ship:?}");
+        assert!(holds_required(&ship, "/physics") && holds_required(&ship, "/physics/Mass") && !holds_required(&ship, "/sight"));
+        assert!(!holds_required(&ship, "/phys"), "a prefix of a key is not a parent");
+        let guns = required_new(&crate::weapons_panel::entry_schema(&schema("guns.schema.json")));
+        assert!(guns.contains(&"/MuzzleSpeed".to_string()) && guns.contains(&"/visual/pivot".to_string()), "{guns:?}");
+        assert!(required_new(&schema("mod.schema.json")).is_empty());
+        assert!(is_empty_value(None) && is_empty_value(Some(&json!(" "))) && !is_empty_value(Some(&json!(0))) && !is_empty_value(Some(&json!(false))));
     }
 
     #[test]

@@ -157,7 +157,10 @@ Works (headless):
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry
   schema; only the changed entries and keys are saved (merged-path files). New gun or bullet from scratch is the default; it needs every field the game
-  requires before the game loads it (the form does not mark required fields yet: the problems list names what is missing, PROVISIONAL).
+  requires before the game loads it. The form marks those fields `*`, puts them first and opens the sections that hold them, from the
+  schema's `x-required-new` (engine v0.3.1; the engine strips the `required` keyword because a mod file is merged over a parent); an
+  empty one reads "required, not set". The same list marks a new ship's fields (`race`, `core_hp`, `points`, the five physics
+  numbers: PROVISIONAL in the engine). A ship that extends another, or a change to a retail entry, marks nothing: it inherits them.
   Duplicating a retail entry shows a warning after the duplicate was made: the copy is a new key, saved whole, so the mod would carry
   the game's data. A gun's bullet fields get a picker of the bullet ids, drawn once (the form skips those rows). Guns and bullets keep
   separate name boxes for new entries.
@@ -284,7 +287,7 @@ Not done: files that replace a retail file whole (`Replaced` kind, e.g. a hand-m
 base is retail content and reverting would mean writing a copy of it; delete the file instead. Maps and missions are not covered (B5).
 
 Engine requirements: a reference to a retail entry (so a duplicate can be saved as a diff, not whole); required fields marked in the
-schemas (new gun and bullet need them); `authoring` telling which fields are engine extensions (B2) so badges could say retail or extension.
+schemas (done in v0.3.1 as `x-required-new`, which the form uses); `authoring` telling which fields are engine extensions (B2) so badges could say retail or extension.
 
 ## Engine requirements, all packages
 

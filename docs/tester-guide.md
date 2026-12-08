@@ -36,8 +36,10 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 2. Type the ship's Id, then click "New ship from a GLB of your own..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
    file is a minimal `ship.json` (`race`, `points`, `skirmish`).
-4. Fill in the fields. The editor does not mark required fields. Click "Check" at the right of the mod bar and read the problems drawer at the bottom for what it asks for;
-   click a problem to jump to its field. Set values and read the errors again until the ship has none.
+4. Fill in the fields. A field a new ship must set is marked `*` and comes first (the "Physics *" section holds some of them and
+   opens by itself); while one is empty its label is yellow and it reads "required, not set" (or "required: empty" for an empty
+   race). Click "Check" at the right of the mod bar: the problems drawer at the bottom lists what the check asks for, and each
+   message also shows under its field; click a problem to jump to its field. Set values and read the errors again until the ship has none.
 5. Save with "Save (Ctrl+S)". A save runs the check again.
 
 Place the points in 3D:
@@ -61,11 +63,12 @@ if you hit it, add the point again in the view instead.
 
 1. Open the Weapons tab, choose "Bullets" (the "Guns" and "Bullets" switch is at the top).
 2. Type a name in the "New bullet" box, click "New bullet from scratch". The entry opens in a form.
-3. The form does not mark required fields; the Problems list at the bottom names any that are missing. The new entry is nearly empty: read the problems panel, which
-   names what is missing, and fill those fields. Fill them from what you know of the game's data, or look at a retail bullet in
+3. The new entry is nearly empty. The fields a new entry must set are marked `*`, come first and read "required, not set"
+   until you set them (the "Visual *" section of a gun opens by itself); after a save or "Check" the problems drawer names them
+   too, and each message shows under its field. Fill those fields. Fill them from what you know of the game's data, or look at a retail bullet in
    the same tab for the sort of values. Do not use "Duplicate selected" on a retail entry: it shows a warning
    because the copy would carry the game's data.
-4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields the problems panel names. The bullet fields have
+4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields marked `*`. The bullet fields have
    a picker listing the bullet ids: pick yours. Click your bullet's name.
 5. Save.
 

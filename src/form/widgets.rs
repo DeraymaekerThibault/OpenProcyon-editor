@@ -79,6 +79,9 @@ struct St<'a> {
     /// The focus changed this frame: open its sections and scroll to it once.
     fresh: bool,
     id: egui::Id,
+    /// Pointers of the fields a new document must set ([`model::required_new`]); empty when the document is laid over a parent
+    /// (it inherits them) or is read-only.
+    required: Vec<String>,
 }
 
 /// Draws `doc` as a form for `schema` and returns the edits made this frame (JSON pointers relative to `doc`), empty when nothing changed.
@@ -103,7 +106,8 @@ pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx,
             d.remove_temp::<String>(focus_key);
         }
     });
-    let mut st = St { ctx, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id };
+    let required = if ctx.base.is_none() && !ctx.read_only { model::required_new(schema) } else { vec![] };
+    let mut st = St { ctx, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id, required };
     // An explicit id (not `push_id`): egui derives the ids of the widgets inside from the parent's widget count, so a button that appears
     // above the form (the first edit makes "Revert file" show up) would give every box a new id and the box being typed in would
     // lose focus and its text state.
@@ -231,9 +235,32 @@ impl<'a> St<'a> {
         }
     }
 
-    fn label(&self, ui: &mut egui::Ui, text: &str, node: &Node, slot: Slot) {
-        let r = ui.label(shown(text, slot));
-        label_hover(r, text, shown(text, slot), node);
+    fn label(&self, ui: &mut egui::Ui, text: &str, node: &Node, ptr: &str, slot: Slot) {
+        let req = self.is_required(ptr);
+        let r = ui.label(self.label_text(text, ptr, slot));
+        label_hover(r, text, shown(text, slot), node, req);
+    }
+
+    /// Whether `ptr` is a field a new document must set, or holds one.
+    fn is_required(&self, ptr: &str) -> bool {
+        model::holds_required(&self.required, ptr)
+    }
+
+    /// Whether `ptr` is a required field that is still empty.
+    fn missing(&self, ptr: &str) -> bool {
+        self.required.iter().any(|r| r == ptr) && model::is_empty_value(self.doc.pointer(ptr))
+    }
+
+    /// The label of a field: its readable name, with [`REQUIRED_MARK`] after a required one (tinted while it is empty, or while a
+    /// section holds an empty required field).
+    fn label_text(&self, text: &str, ptr: &str, slot: Slot) -> RichText {
+        let shown = shown(text, slot);
+        if !self.is_required(ptr) {
+            return RichText::new(shown);
+        }
+        let rich = RichText::new(format!("{shown} {REQUIRED_MARK}"));
+        let empty = self.required.iter().any(|r| (r == ptr || r.starts_with(&format!("{ptr}/"))) && model::is_empty_value(self.doc.pointer(r)));
+        if empty { rich.color(WARNING) } else { rich }
     }
 
     /// One property: a collapsible section for a value with parts, else one row.
@@ -250,6 +277,9 @@ impl<'a> St<'a> {
         let value = doc.pointer(ptr);
         match &node.kind {
             Kind::Object { props } => {
+                // a new document: the fields it must set first (a stable order: being required does not change as they are filled in)
+                let mut props: Vec<&(String, Node)> = props.iter().collect();
+                props.sort_by_key(|(name, _)| !self.is_required(&model::child_pointer(ptr, name)));
                 for (name, child) in props {
                     if self.managed(ptr, name) {
                         continue;
@@ -323,7 +353,7 @@ impl<'a> St<'a> {
 
     /// A collapsible section: the heading, its set/reset or entry buttons, findings, then the contents.
     fn section(&mut self, ui: &mut egui::Ui, label: &str, node: &Node, ptr: &str, slot: Slot) {
-        let mut header = egui::CollapsingHeader::new(shown(label, slot)).id_salt(ptr);
+        let mut header = egui::CollapsingHeader::new(self.label_text(label, ptr, slot)).id_salt(ptr).default_open(self.is_required(ptr));
         if self.fresh && self.focus_on_path(ptr) {
             header = header.open(Some(true));
         }
@@ -334,7 +364,7 @@ impl<'a> St<'a> {
             self.notes(ui, ptr);
             self.body(ui, node, ptr);
         });
-        label_hover(r.header_response.clone(), label, shown(label, slot), node);
+        label_hover(r.header_response.clone(), label, shown(label, slot), node, self.is_required(ptr));
         self.mark(ui, r.header_response.rect, ptr);
     }
 
@@ -425,10 +455,13 @@ impl<'a> St<'a> {
             if self.ctx.read_only {
                 ui.disable();
             }
-            self.label(ui, label, node, slot);
+            self.label(ui, label, node, ptr, slot);
             match value {
                 Some(v) => {
                     self.editor(ui, node, ptr, v);
+                    if self.missing(ptr) {
+                        ui.colored_label(WARNING, "required: empty");
+                    }
                     let origin = self.badge(ui, ptr);
                     match slot {
                         Slot::Field => {
@@ -454,7 +487,15 @@ impl<'a> St<'a> {
                         (None, Some(d)) => format!("{} (default)", brief(d)),
                         (None, None) => "not set".to_string(),
                     };
-                    ui.weak(shown);
+                    if self.missing(ptr) {
+                        let shown = match (inherited, &node.default) {
+                            (None, Some(d)) => format!("required, not set (default {})", brief(d)),
+                            _ => format!("required, {shown}"),
+                        };
+                        ui.colored_label(WARNING, shown);
+                    } else {
+                        ui.weak(shown);
+                    }
                     let hint = if inherited.is_some() { "Copy the parent's value here to change it" } else { "Write this key" };
                     if ui.small_button("Set").on_hover_text(hint).clicked() {
                         let v = inherited.cloned().unwrap_or_else(|| model::default_value(node));
@@ -905,12 +946,36 @@ mod tests {
     }
 
     #[test]
+    fn a_new_gun_shows_its_required_fields_first_marked_and_open() {
+        let guns = crate::weapons_panel::entry_schema(&schema("guns.schema.json"));
+        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], read_only: false };
+        let t = painted(&guns, &json!({}), &alone);
+        let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
+        assert!(at("MuzzleSpeed *") < at("Mount Type"), "required first: {t:?}");
+        assert!(has(&t, "Visual *") && has(&t, "Pivot *"), "the required section is open: {t:?}");
+        assert!(t.iter().filter(|x| x.starts_with("required, not set")).count() >= 5, "{t:?}");
+        // a finding at a required field is drawn next to it, not only in the bottom drawer
+        let findings = [FieldNote { pointer: "/MuzzleSpeed".into(), level: Level::Error, message: "the game needs `MuzzleSpeed`".into() }];
+        let t = painted(&guns, &json!({}), &FormCtx { findings: &findings, ..alone });
+        let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
+        assert_eq!(at("the game needs `MuzzleSpeed`"), at("MuzzleSpeed *") + 3, "label, state, Set, then the finding: {t:?}");
+        assert!(!has(&t, "Other findings"));
+        // a change to a retail entry needs nothing: no marks, the schema's order
+        let base = json!({"MuzzleSpeed": 3});
+        let t = painted(&guns, &base, &FormCtx { base: Some(&base), ..alone });
+        assert!(!t.iter().any(|x| x.ends_with(" *") || x.starts_with("required")), "{t:?}");
+        // read-only (the game's own entry): no marks either
+        let t = painted(&guns, &base, &FormCtx { read_only: true, ..alone });
+        assert!(!t.iter().any(|x| x.ends_with(" *")), "{t:?}");
+    }
+
+    #[test]
     fn hidden_fields_are_not_drawn() {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let doc = json!({"race": "Navy", "points": 10});
         let hidden = ["/race".to_string()];
         let t = painted(&ship, &doc, &FormCtx { base: None, findings: &[], focus: None, hidden: &hidden, choices: &[], read_only: false });
-        assert!(!has(&t, "race") && has(&t, "Points"), "{t:?}");
+        assert!(!has(&t, "race") && !has(&t, "Race *") && has(&t, "Points *"), "{t:?}");
     }
 }
 
@@ -920,20 +985,28 @@ fn shown(key: &str, slot: Slot) -> String {
 }
 
 /// Hover text of a label: the raw key (when the shown label differs) and the schema description.
-fn label_hover(r: egui::Response, key: &str, shown: String, node: &Node) {
-    match (shown != key, node.description.is_empty()) {
-        (false, true) => {}
-        (false, false) => {
-            r.on_hover_text(&node.description);
-        }
-        (true, true) => {
-            r.on_hover_text(format!("Key: {key}"));
-        }
-        (true, false) => {
-            r.on_hover_text(format!("{}\n\nKey: {key}", node.description));
-        }
+fn label_hover(r: egui::Response, key: &str, shown: String, node: &Node, required: bool) {
+    let mut parts: Vec<String> = vec![];
+    if required {
+        parts.push(REQUIRED_HOVER.to_string());
+    }
+    if !node.description.is_empty() {
+        parts.push(node.description.clone());
+    }
+    if shown != key {
+        parts.push(format!("Key: {key}"));
+    }
+    if !parts.is_empty() {
+        r.on_hover_text(parts.join("\n\n"));
     }
 }
+
+/// What follows the label of a field a new document must set.
+pub const REQUIRED_MARK: &str = "*";
+
+/// The hover text of a required field's label.
+const REQUIRED_HOVER: &str =
+    "* Required: a new ship, gun or bullet must set this (the mod check reports it while it is missing). A ship that extends another, or a change to a retail entry, inherits it.";
 
 /// A readable label for a JSON key: split on `_`, first word capitalised, known acronyms upper-case. Presentation only.
 /// A key that is not a plain snake_case word list (digits-only, spaces, slashes: map keys, ids) is shown as it is.
