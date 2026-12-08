@@ -85,9 +85,93 @@ pub fn axis_drag(axis_world: Vec3, start_screen: Vec2, now_screen: Vec2, project
     (now_screen - start_screen).dot(on_screen) / len2
 }
 
+/// How near (logical pixels) the pointer must come to an arrow or the turning ring of the selected point to take it.
+pub const HANDLE_PICK_PX: f32 = 12.0;
+
+/// A handle of the selected point: an arrow along a game axis (0 starboard, 1 forward, 2 up) or the ring that turns a gun mount.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grip {
+    Axis(usize),
+    Turn,
+}
+
+/// `n` points of a horizontal circle of `radius` around `centre` (Bevy axes), the first repeated at the end.
+pub fn ring_points(centre: Vec3, radius: f32, n: usize) -> Vec<Vec3> {
+    (0..=n).map(|i| centre + Vec3::new((i as f32 / n as f32 * std::f32::consts::TAU).cos(), 0.0, (i as f32 / n as f32 * std::f32::consts::TAU).sin()) * radius).collect()
+}
+
+/// The distance from `p` to the segment `a`-`b` (window pixels).
+pub(crate) fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let t = if ab.length_squared() < 1e-6 { 0.0 } else { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) };
+    p.distance(a + ab * t)
+}
+
+/// The handle under the pointer `at`: the nearest of the three arrows (`axes`, Bevy directions, `len` long from `anchor`) and, with
+/// `ring` (its radius), the turning ring, within [`HANDLE_PICK_PX`]. `project` maps a world point to window pixels.
+pub fn pick_handle(at: Vec2, project: impl Fn(Vec3) -> Vec2, anchor: Vec3, axes: [Vec3; 3], len: f32, ring: Option<f32>) -> Option<Grip> {
+    let a = project(anchor);
+    let mut best: Option<(Grip, f32)> = None;
+    let mut offer = |h: Grip, d: f32| {
+        if d < HANDLE_PICK_PX && best.is_none_or(|(_, b)| d < b) {
+            best = Some((h, d));
+        }
+    };
+    for (i, axis) in axes.iter().enumerate() {
+        offer(Grip::Axis(i), distance_to_segment(at, a, project(anchor + *axis * len)));
+    }
+    if let Some(r) = ring {
+        let pts: Vec<Vec2> = ring_points(anchor, r, 48).into_iter().map(&project).collect();
+        let d = pts.windows(2).map(|w| distance_to_segment(at, w[0], w[1])).fold(f32::MAX, f32::min);
+        offer(Grip::Turn, d);
+    }
+    best.map(|(h, _)| h)
+}
+
+/// The heading (`rot[0]`, radians) of a mount that faces the horizontal direction `dir` (Bevy axes): the inverse of
+/// [`super::coords::facing`] for a level mount. `None` for a direction with no horizontal part.
+pub fn heading_from_dir(dir: Vec3) -> Option<f64> {
+    let flat = Vec2::new(dir.x, dir.z);
+    (flat.length_squared() > 1e-8).then(|| (-flat.x).atan2(-flat.y) as f64)
+}
+
+/// Where a ray (Bevy axes) meets the horizontal plane at height `y`, in front of its origin.
+pub fn ray_on_level(origin: Vec3, dir: Vec3, y: f32) -> Option<Vec3> {
+    if dir.y.abs() < 1e-6 {
+        return None;
+    }
+    let t = (y - origin.y) / dir.y;
+    (t > 0.0).then(|| origin + dir * t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handle_is_picked_near_its_arrow_or_the_ring_and_the_heading_follows_the_pointer() {
+        // top view, 10 px a unit: Bevy x to the right, Bevy z down the screen
+        let project = |p: Vec3| Vec2::new(100.0 + p.x * 10.0, 100.0 + p.z * 10.0);
+        let axes = [Vec3::X, Vec3::NEG_Z, Vec3::Y];
+        let at = |x: f32, y: f32| Vec2::new(x, y);
+        assert_eq!(pick_handle(at(130.0, 103.0), project, Vec3::ZERO, axes, 5.0, None), Some(Grip::Axis(0)));
+        assert_eq!(pick_handle(at(102.0, 80.0), project, Vec3::ZERO, axes, 5.0, None), Some(Grip::Axis(1)));
+        assert_eq!(pick_handle(at(130.0, 130.0), project, Vec3::ZERO, axes, 5.0, None), None, "far from every arrow");
+        // the ring of radius 4 passes 40 px from the centre
+        assert_eq!(pick_handle(at(100.0, 141.0), project, Vec3::ZERO, axes, 5.0, Some(4.0)), Some(Grip::Turn));
+        assert_eq!(pick_handle(at(100.0, 141.0), project, Vec3::ZERO, axes, 5.0, None), None, "no ring without one");
+        // headings: forward is 0, and the inverse of the facing the view draws
+        assert!(heading_from_dir(Vec3::NEG_Z).unwrap().abs() < 1e-6);
+        for h in [0.3, 1.2, -2.5, 3.0] {
+            let f = super::super::coords::facing([h, 0.0, 0.0]);
+            assert!((heading_from_dir(f).unwrap() - h).abs() < 1e-5, "{h}");
+        }
+        assert_eq!(heading_from_dir(Vec3::Y), None);
+        // a ray from above meets the level of the point
+        let hit = ray_on_level(Vec3::new(1.0, 10.0, 2.0), Vec3::new(0.0, -1.0, 0.0), 3.0).unwrap();
+        assert!((hit - Vec3::new(1.0, 3.0, 2.0)).length() < 1e-5);
+        assert!(ray_on_level(Vec3::ZERO, Vec3::Y, -1.0).is_none(), "behind");
+    }
 
     /// A triangle in the game's x-z plane at y = 0 (a unit-ish wall facing forward).
     fn wall(y: f64) -> Layer {

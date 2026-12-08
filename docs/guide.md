@@ -190,20 +190,48 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
 1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
    on the right.
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
-3. Under "Name (gun mount, entry label, or crew suffix)", type a name for the point, for example `Mount_1`. The add buttons for
-   guns, engines, wakes and flags stay greyed out until a name is typed.
-4. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). The panel says "Click on the hull to place ...".
-5. Click on the hull where the point goes. It appears in the list of points on the right. Esc cancels instead.
-6. To move a point, click it (or its line in the list), then drag one of its arrows. One drag is one step for "Undo".
-7. "Add tow tower", "Add tow towee" and "Add homing" need no name. For crew, pick the kind in the "crew ..." list, type a name,
-   then click "Add crew place".
-8. Add at least two guns, an engine, a wake and a flag, then click "Save".
+3. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). No name is needed first. The panel says what a click does, for
+   example "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." Esc, or the same button again,
+   stops placing. While "Add gun" is on, a box "The new mount gets:" offers the "Gun" (the same list as in a mount's details) and
+   the "Firing arc (degrees)" (it starts at the arc of the ship's last mount, else 90, a PROVISIONAL starting value): the mount
+   is then placed complete. You may leave the gun unchosen ("Clear" empties it) and pick it later in the mount's details.
+4. Click on the hull where the point goes. It appears in the list of points on the right, selected, with the name the panel
+   said. The name follows the ship's own naming when its points are numbered (after `Gun_Port_2` comes `Gun_Port_3`), else
+   `Mount_1`, `Mount_2`, and so on.
+5. To move a point, click it (or its line in the list). Three arrows stand out of it, named at their tips in the view and in the
+   panel's "Arrows:" line: red "starboard", green "forward", blue "up". Drag one to move the point along that line only (the
+   pointer turns into a hand over an arrow, and a label shows how far it went). A click on the hull puts a point on its surface;
+   the blue "up" arrow then lifts it above the hull or sinks it into it, and it stays where you drop it. Seen from straight
+   above, the up arrow points at you: turn the view to the side first. A gun mount also has a yellow ring, "turn": drag around it
+   to turn the mount (its arc follows). One drag is one step for "Undo".
+6. "Add tow tower", "Add tow towee" and "Add homing" work the same way (those points have no name). For crew, pick the kind in
+   the "crew ..." list, then click "Add crew place": the place is named `Crew_<kind>_1` and so on.
+7. Add at least two guns, an engine, a wake and a flag, then click "Save".
+
+### The selected point's details
+
+Under the list of points, the selected point shows its details. Each change is one step for "Undo", and the Form view shows it
+too.
+
+- "Name": type a new name and click "Rename" (or press Enter). A name another point of the same kind has is refused, and the
+  reason shows under the box. Some names cannot change, and the panel says why under the name instead: a point only the model
+  has, a gun mount (or engine) named after one of the model's own points (renaming it would detach it from that point), and a
+  mount the original ship already has (a mod cannot take a mount away, so it cannot rename it).
+- For a gun mount: "Gun" (a list of every gun, your game's and your mod's, grouped by mount type; type in its box to filter; your
+  mod's guns read "(added)" or "(changed)"), "Firing arc (degrees)" and "Weapon bank" (not set: the game uses the nearest free
+  slot). Under the gun, its mount type ("Mount type: Medium Mount") and whether a player can swap it on the Arms screen: "Can be
+  swapped for another Medium Mount gun on the Arms screen.", or "Fixed: cannot be swapped on the Arms screen." Hover that line for
+  the game's rule. A mount has no size of its own: light, medium or heavy is the fitted gun's mount type.
+- "Starboard", "Forward" and "Up": the position, in the colours of the arrows in the view. Drag a box or click it and type.
+  "Heading" (gun mounts): degrees from facing forward, the same as dragging the ring.
+- "Delete point". It is greyed out, with the reason on hover, for a point the ship's file cannot take away (one of the model's
+  own gun mounts, or a mount the original ship has).
 
 Limits:
 
 - Boarding points cannot be placed. They come only from the model, and the view says "Read-only: boarding points come only from
   the model."
-- A new gun point has a position and a facing only. It has no gun yet: chapter 5 mounts one.
+- A gun mount placed without a gun chosen has no gun yet: its details say "Required: pick the gun this mount carries."
 - An add button that is greyed out says why when you hover it.
 
 ## 5. A new gun and bullet
@@ -232,13 +260,14 @@ would carry the game's own data. The editor warns you when you do it.
 
 ### Mount it on the ship
 
-1. Click the "Ships" tab and select your ship (on "Form").
-2. Open "Guns" in the form. Each gun point you placed in 3D is an entry with the name you typed.
-3. In each entry, choose your gun in "Gun" and set "Arc deg", the firing arc in degrees.
-4. Click "Save".
-5. Click "3D view": each gun now shows its facing and arc.
+1. Click the "Ships" tab, select your ship and click "3D view".
+2. Click a gun mount you placed (or its line in the list). In its details, choose your gun in "Gun" (type part of its name in the
+   list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "The new mount gets:"
+   once "Add gun" is on, before you click the hull.
+3. Click "Save". Each gun shows its facing and arc in the view.
 
-A mount name typed in the form ("new entry name", then "Add") has no position. Place mounts in the 3D view instead.
+The Form view has the same fields under "Guns" ("Gun", "Arc deg"). A mount name typed in the form ("new entry name", then
+"Add") has no position. Place mounts in the 3D view instead.
 
 A ship's guns whose mount type is "Non-Selectable" are part of the ship. They are listed under "Fixed guns" and left out of
 "Guns"; tick "Edit fixed guns" to change them like any other.
@@ -512,7 +541,7 @@ A screenshot of the editor's panels, your own model, or a mod made only of your 
 | Right drag | Move the view | Turn the view | Turn the view |
 | Middle drag | Move the view | Turn the view | Move the view |
 | Left click | Select | Select a point, or place one | Select |
-| Left drag | Move the selection, or draw a selection box | Drag a point's arrow | Drag the blue arrow: height |
+| Left drag | Move the selection, or draw a selection box | Drag a point's arrow (starboard, forward, up), or a gun mount's ring to turn it | Drag the blue arrow: height |
 
 ## 11. Glossary
 

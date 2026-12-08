@@ -3,12 +3,8 @@
 //! [`ShipView::commit`].
 
 use super::points::{CrewKind, Kind};
-use super::scene::source_text;
-use super::{Armed, ShipView, load};
-use super::{
-    place::{add_refusal, crew_name},
-    points::section_for_layer,
-};
+use super::{ShipView, load};
+use super::{place::add_refusal, points::section_for_layer};
 use bevy::math::Vec2;
 use bevy_egui::egui;
 use std::path::Path;
@@ -24,13 +20,14 @@ const ADDABLE: [(Kind, &str); 7] = [
     (Kind::Homing, "homing"),
 ];
 
-/// Height of the status area: room for about four wrapped lines, scrolling beyond that.
-const STATUS_HEIGHT: f32 = 76.0;
+/// Height of the status area: room for about two wrapped lines, scrolling beyond that.
+const STATUS_HEIGHT: f32 = 44.0;
 
 /// Called while another tab is shown: the 3D camera switches off.
 pub fn hidden(view: &mut ShipView) {
     view.input = Default::default();
     view.hover_label = None;
+    view.handle_labels.clear();
 }
 
 fn v2(p: egui::Pos2) -> Vec2 {
@@ -62,6 +59,19 @@ pub fn central(ui: &mut egui::Ui, view: &mut ShipView) {
     }
     if view.armed.is_some() && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    } else if view.hovered_handle.is_some() && response.hovered() {
+        ui.ctx().set_cursor_icon(if down { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+    }
+    // the names of the selected point's handles at their tips, in their colours
+    for (at, text, [r, g, b]) in &view.handle_labels {
+        if !rect.contains(egui::pos2(at.x, at.y)) {
+            continue;
+        }
+        let color = egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8);
+        let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), color);
+        let r = egui::Rect::from_min_size(egui::pos2(at.x + 4.0, at.y - 8.0), galley.size()).expand(2.0);
+        ui.painter().rect_filled(r, 3.0, egui::Color32::from_black_alpha(150));
+        ui.painter().galley(egui::pos2(at.x + 4.0, at.y - 8.0), galley, color);
     }
     if let Some((at, text)) = &view.hover_label {
         let galley = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
@@ -102,87 +112,80 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     });
     // A fixed-height area: the text may wrap to any number of lines without moving the controls below it.
     egui::ScrollArea::vertical().id_salt("ship3d_status").max_height(STATUS_HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
-        if let Some(a) = &view.armed {
-            ui.colored_label(ui.visuals().strong_text_color(), format!("Click on the hull to place {} {} (Esc cancels)", a.kind.title(), a.label));
+        if let Some(line) = view.mode_line() {
+            ui.colored_label(ui.visuals().strong_text_color(), line);
         }
         if !view.status.is_empty() {
             ui.label(&view.status);
         }
     });
-    ui.label("Orbit: right or middle drag. Zoom: wheel. Select a point, then drag one of its arrows.");
+    ui.label("Orbit: right or middle drag. Zoom: wheel. Click a point to select it.");
     ui.separator();
     ui.label(format!("Ship {}", if view.ship_id.is_empty() { "(none)" } else { &view.ship_id }));
-    // The name first: the Add buttons below take it, so it is filled in before one is pressed.
-    ui.label("Name (gun mount, entry label, or crew suffix)");
-    // The hint is in sight while the box is empty, which is when the Add buttons below are greyed out for want of it.
-    let hint = "name for the Add buttons below";
-    if ui.add(egui::TextEdit::singleline(&mut view.new_label).hint_text(hint).desired_width(f32::INFINITY)).changed()
-        && let Some(a) = &mut view.armed
-    {
-        a.label = match a.kind {
-            Kind::Crew(k) => crew_name(k, &view.new_label).unwrap_or_default(),
-            _ => view.new_label.clone(),
-        };
-    }
-    let unnamed = view.new_label.trim().is_empty();
-    const NAME_FIRST: &str = "Type a name in the box above first";
+    // An Add button arms a click on the hull; the new point gets a free name (renamed afterwards in its details below).
     ui.horizontal_wrapped(|ui| {
         for (kind, text) in ADDABLE {
             let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
-            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind).or_else(|| (unnamed && needs_name(kind) && !armed).then(|| NAME_FIRST.to_string()));
-            let clicked = ui.add_enabled(refusal.is_none(), egui::Button::selectable(armed, format!("Add {text}"))).on_disabled_hover_text(refusal.unwrap_or_default()).clicked();
-            if clicked {
-                view.armed = if armed { None } else { Some(Armed { kind, label: view.new_label.clone() }) };
+            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind);
+            let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
+            if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, format!("Add {text}"))).on_hover_text(hover).clicked() {
+                view.arm((!armed).then_some(kind));
             }
         }
     });
     ui.horizontal(|ui| {
+        let before = view.crew_kind;
         egui::ComboBox::from_id_salt("crew_kind").selected_text(format!("crew {}", view.crew_kind.word())).show_ui(ui, |ui| {
             for k in CrewKind::ALL.into_iter().filter(|k| k.on_ships()) {
                 ui.selectable_value(&mut view.crew_kind, k, k.word());
             }
         });
         let armed = view.armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_)));
-        let r = ui.add_enabled(armed || !unnamed, egui::Button::selectable(armed, "Add crew place")).on_disabled_hover_text(NAME_FIRST);
-        if r.clicked() {
-            view.armed = match (armed, crew_name(view.crew_kind, &view.new_label)) {
-                (false, Ok(name)) => Some(Armed { kind: Kind::Crew(view.crew_kind), label: name }),
-                (false, Err(e)) => {
-                    view.status = e;
-                    None
-                }
-                (true, _) => None,
-            };
+        if armed && before != view.crew_kind {
+            view.arm(Some(Kind::Crew(view.crew_kind)));
+        }
+        let hover = "Then click on the hull to place a crew place of the kind on the left there (Esc stops)";
+        if ui.add(egui::Button::selectable(armed, "Add crew place")).on_hover_text(hover).clicked() {
+            view.arm((!armed).then_some(Kind::Crew(view.crew_kind)));
         }
     });
+    if view.armed.as_ref().is_some_and(|a| a.kind == Kind::Gun) {
+        new_mount(ui, view);
+    }
     ui.separator();
     let points = view.points();
-    // The list takes what the panel has left above the rows below it (about 4), never less than 3 rows.
+    let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).cloned();
+    // The list takes what the panel has left above the rows below it (about 4, and the selected point's details as tall as they were
+    // last frame), never less than 3 rows.
+    let details_key = egui::Id::new("ship3d details height");
+    let details_h: f32 = if selected.is_some() { ui.data(|d| d.get_temp(details_key)).unwrap_or(0.0) } else { 0.0 };
     let used = ui.cursor().top() - ui.max_rect().top();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-    let list_h = (full - used - 4.0 * row).clamp(3.0 * row, 260.0);
+    let list_h = (full - used - details_h - 4.0 * row).clamp(3.0 * row, 260.0);
+    // a point selected elsewhere (a click in the view, a point just placed or renamed) is scrolled into the list's sight, again when
+    // the list's height changes under it (its details just appeared below)
+    let seen_key = egui::Id::new("ship3d list selection");
+    let shown_sel = (view.selected.as_ref().map(|(k, l)| format!("{}: {l}", k.title())), list_h.round() as i32);
+    let fresh = ui.data(|d| d.get_temp::<(Option<String>, i32)>(seen_key)) != Some(shown_sel.clone());
+    ui.data_mut(|d| d.insert_temp(seen_key, shown_sel));
     egui::ScrollArea::vertical().id_salt("ship3d_points").max_height(list_h).show(ui, |ui| {
         for h in &points {
             let selected = view.selected.as_ref().is_some_and(|(k, l)| *k == h.kind && *l == h.label);
-            if ui.selectable_label(selected, format!("{}: {}", h.kind.title(), h.label)).clicked() {
+            let r = ui.selectable_label(selected, format!("{}: {}", h.kind.title(), h.label));
+            if selected && fresh {
+                r.scroll_to_me(None);
+            }
+            if r.clicked() {
                 view.selected = Some((h.kind, h.label.clone()));
             }
         }
     });
-    if let Some(h) = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)) {
+    if let Some(h) = selected {
         ui.separator();
-        ui.label(format!("{} {}", h.kind.title(), h.label));
-        ui.label(format!("Position {:.3}, {:.3}, {:.3} (x starboard, y forward, z up)", h.pos[0], h.pos[1], h.pos[2]));
-        ui.label(source_text(h));
-        if let Some(a) = h.arc_deg {
-            ui.label(format!("arc {a} degrees (PROVISIONAL: arcs are drawn flat around the facing)"));
-        }
-        if h.kind == Kind::Boarding {
-            ui.label("Read-only: boarding points come only from the model.").on_hover_text("ship.json has no key for boarding points");
-        }
-        if view.is_locked(h) {
-            ui.label("Fixed gun: part of the ship. Tick \"Edit fixed guns\" to move it.");
-        }
+        let top = ui.cursor().top();
+        super::details::show(ui, view, &h);
+        let height = ui.cursor().top() - top;
+        ui.data_mut(|d| d.insert_temp(details_key, height));
     }
     fixed_guns(ui, view);
     ui.checkbox(&mut view.show_damage, "Show damage variants")
@@ -201,6 +204,31 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     }
 }
 
+/// While "Add gun" is armed: the gun and the firing arc the new mount gets, so it is placed complete. The gun may stay unchosen
+/// (the mount's details then ask for it).
+fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.label("The new mount gets:");
+        ui.horizontal(|ui| {
+            ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Leave it unchosen to pick it later in the mount's details.");
+            if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &view.new_gun, &view.guns, &view.guns_base) {
+                view.new_gun = g;
+            }
+            if !view.new_gun.is_empty() && ui.small_button("Clear").on_hover_text("Place the mount without a gun").clicked() {
+                view.new_gun.clear();
+            }
+        });
+        if !view.new_gun.is_empty() {
+            super::details::gun_lines(ui, &view.guns, &view.new_gun);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Firing arc (degrees)")
+                .on_hover_text("The width of the firing arc, centred on the mount's heading (key: arc_deg). It starts at the arc of the ship's last mount.");
+            ui.add(egui::DragValue::new(&mut view.new_arc).speed(1.0).range(0.0..=360.0).max_decimals(1));
+        });
+    });
+}
+
 /// The mounts whose gun is part of the ship (a `Non-Selectable` mount type): listed apart; their points are picked but not dragged
 /// unless asked for. Their models are drawn either way.
 fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
@@ -215,9 +243,4 @@ fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
         }
     });
     ui.checkbox(&mut view.show_fixed, "Edit fixed guns").on_hover_text("Drag the mounts of the fixed guns too, like any other point");
-}
-
-/// Whether a point of `kind` takes its name from the Name box (tow ends and homing do not: `place::add_point`).
-fn needs_name(kind: Kind) -> bool {
-    matches!(kind, Kind::Gun | Kind::Engine | Kind::Wake | Kind::Flag | Kind::Crew(_))
 }

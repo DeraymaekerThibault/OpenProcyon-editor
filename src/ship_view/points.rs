@@ -85,6 +85,21 @@ impl Kind {
             Kind::Crew(k) => format!("crew {}", k.word().to_lowercase()),
         }
     }
+
+    /// What a point of this kind is, in a sentence ("Click the hull to place a gun mount"), with its article.
+    pub fn noun(self) -> String {
+        match self {
+            Kind::Gun => "a gun mount".into(),
+            Kind::Engine => "an engine".into(),
+            Kind::Wake => "a wake".into(),
+            Kind::Flag => "a flag".into(),
+            Kind::TowTower => "the tow point this ship pulls from".into(),
+            Kind::TowTowee => "the tow point another ship pulls this one by".into(),
+            Kind::Homing => "the point homing torpedoes aim at".into(),
+            Kind::Boarding => "a boarding point".into(),
+            Kind::Crew(k) => format!("a crew place ({})", k.word().to_lowercase()),
+        }
+    }
 }
 
 /// Where a point is stored.

@@ -6,6 +6,7 @@
 //! (P3/P4) feeds [`ShipView`] and drains [`ShipView::pending`] into the undo stack; until then the panel has a path field.
 
 pub mod coords;
+pub mod details;
 pub mod guns;
 pub mod panel;
 pub mod pick;
@@ -47,12 +48,77 @@ pub fn layers_summary(facts: Option<&Facts>) -> String {
     if damage == 0 { plural(shown, "layer") } else { format!("{} (+{})", plural(shown, "layer"), plural(damage, "damage variant")) }
 }
 
-/// What a click on the hull will add (set by the "Add" buttons).
+/// One user action of the view, for the project's undo stack.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The undo step's name ("Move Mount_1", "Rename Mount_1 to Bow").
+    pub label: String,
+    pub edits: Vec<Edit>,
+    /// Typing or dragging a box: may join the step before ([`crate::project::Project::apply_form`]).
+    pub typing: bool,
+}
+
+/// What a click on the hull will add (set by the "Add" buttons). The new point's name is chosen when it is placed
+/// ([`place::free_name`]); the user renames it afterwards if they like.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Armed {
     pub kind: Kind,
-    /// The new entry's name (a crew place: the whole node name).
-    pub label: String,
+}
+
+impl ShipView {
+    /// The name the armed point will get if it is placed now (empty for tow ends and homing).
+    pub fn armed_name(&self) -> Option<String> {
+        self.armed.as_ref().map(|a| place::free_name(&self.ship, self.facts.as_ref(), a.kind))
+    }
+
+    /// Places a point of `kind` at `pos` (game axes, on the hull where the click hit) under a free name, as one undo step, selects it
+    /// and stops placing. A gun mount gets the gun and the firing arc chosen in the panel while "Add gun" was armed
+    /// ([`ShipView::new_gun`], [`ShipView::new_arc`]). A refusal goes to the status line.
+    pub fn place_at(&mut self, kind: Kind, pos: [f64; 3]) {
+        let label = place::free_name(&self.ship, self.facts.as_ref(), kind);
+        let undo = format!("Add {} {label}", kind.title());
+        let edits = match kind {
+            Kind::Gun => Ok(place::add_gun(&label, pos, Some(self.new_gun.as_str()).filter(|g| !g.is_empty()), Some(self.new_arc))),
+            _ => place::add_point(&self.ship, self.facts.as_ref(), kind, &label, pos),
+        };
+        match edits.and_then(|e| self.commit(undo, e)) {
+            Ok(()) => {
+                let label = match kind {
+                    Kind::TowTower => "tower".into(),
+                    Kind::TowTowee => "towee".into(),
+                    Kind::Homing => "homing".into(),
+                    _ => label,
+                };
+                self.status = format!("Added {} {label}", kind.title());
+                self.placed_mount |= kind == Kind::Gun;
+                self.selected = Some((kind, label));
+                self.armed = None;
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    /// Arms a click on the hull for `kind` (`None` stops placing). Arming "Add gun" starts its firing arc at the arc of the last
+    /// mount placed in the view, else of the ship's last mount ([`place::default_arc`]); the gun chosen last stays chosen.
+    pub fn arm(&mut self, kind: Option<Kind>) {
+        // once a mount was placed in this session, its arc (in the box) is the last one placed
+        if kind == Some(Kind::Gun) && !self.placed_mount {
+            self.new_arc = place::default_arc(&self.ship);
+        }
+        self.armed = kind.map(|kind| Armed { kind });
+    }
+
+    /// The panel's line while an Add button is armed: what a click does, and how to stop.
+    pub fn mode_line(&self) -> Option<String> {
+        let a = self.armed.as_ref()?;
+        let name = self.armed_name().unwrap_or_default();
+        let with = if a.kind == Kind::Gun && !self.new_gun.is_empty() { format!(" with {}", self.new_gun) } else { String::new() };
+        Some(if name.is_empty() {
+            format!("Click the hull to place {}. Esc stops.", a.kind.noun())
+        } else {
+            format!("Click the hull to place {}{with} (named {name}, rename it after). Esc stops.", a.kind.noun())
+        })
+    }
 }
 
 /// The ship being edited and what the view shows of it.
@@ -68,25 +134,41 @@ pub struct ShipView {
     pub hovered_layer: Option<usize>,
     pub hovered_point: Option<usize>,
     /// Edits made since the project last drained them, one entry per user action (one drag is one entry), as applied (`old` filled).
-    pub pending: Vec<Vec<Edit>>,
+    pub pending: Vec<Step>,
+    /// What the ship's document is laid over (the original, or the ship it extends; `Null` for a ship of the mod's own or with no
+    /// project): the details block's badges and Reset compare with it, and what it has cannot be renamed or deleted (a mod cannot
+    /// take a key away).
+    pub base: Value,
     /// The text field of the path to a ship folder, `ship.json` or `model.glb`.
     pub path: String,
     /// A ship id typed in the load box ([`looks_like_id`]); the caller that has the project looks it up and fills the view.
     pub load_id: Option<String>,
     pub status: String,
     pub armed: Option<Armed>,
-    pub new_label: String,
+    /// The gun the next mount placed with "Add gun" carries (empty: none yet, the mount's details then ask for it).
+    pub new_gun: String,
+    /// The firing arc, in degrees, of the next mount placed with "Add gun".
+    pub new_arc: f64,
+    /// A mount was placed with "Add gun" since the ship was loaded: [`ShipView::new_arc`] is then the last one placed.
+    pub placed_mount: bool,
     pub crew_kind: CrewKind,
     /// Bumped when a model is loaded; the scene rebuilds its meshes.
     pub generation: u64,
     pub input: ViewInput,
     /// A label to paint at a window position (hovered point), set by the scene and painted by the panel.
     pub hover_label: Option<(Vec2, String)>,
+    /// The names of the selected point's handles at their tips ("starboard", "forward", "up", "turn") with their colours (sRGB),
+    /// set by the scene and painted by the panel.
+    pub handle_labels: Vec<(Vec2, String, [f32; 3])>,
+    /// The handle of the selected point under the pointer: it is drawn lighter, and the panel shows a grab cursor.
+    pub hovered_handle: Option<pick::Grip>,
     /// Draw the damaged variants of sections too (faint, never pickable). Off by default: the engine drops them from the hull.
     pub show_damage: bool,
     /// The guns table the mounts name (`data/weapons/guns.json` as the project sees it; `Null` when unknown): which models a mount
     /// draws and which guns are fixed ([`guns`]).
     pub guns: Value,
+    /// Your game's guns table (the guns table's base), to mark the mod's own and changed guns in the gun picker; `Null` when unknown.
+    pub guns_base: Value,
     /// The gun models, read off-thread from `models/` of the root [`ShipView::set_guns`] gave.
     pub gun_models: crate::map::view3d::Models,
     /// The project state the guns table was read at ([`crate::project::Project::cache_key`]): a new one reads it again.
@@ -106,17 +188,23 @@ impl Default for ShipView {
             hovered_layer: None,
             hovered_point: None,
             pending: vec![],
+            base: Value::Null,
             path: String::new(),
             load_id: None,
             status: String::new(),
             armed: None,
-            new_label: String::new(),
+            new_gun: String::new(),
+            new_arc: place::DEFAULT_ARC_DEG,
+            placed_mount: false,
             crew_kind: CrewKind::Walk,
             generation: 0,
             input: ViewInput::default(),
             hover_label: None,
+            handle_labels: vec![],
+            hovered_handle: None,
             show_damage: false,
             guns: Value::Null,
+            guns_base: Value::Null,
             gun_models: Default::default(),
             guns_from: None,
             show_fixed: false,
@@ -145,13 +233,20 @@ impl ShipView {
         }
     }
 
-    /// Applies `edits` to the local ship and records them as one undo step. On an error nothing stays applied and nothing is recorded.
-    pub fn commit(&mut self, edits: Vec<Edit>) -> Result<(), String> {
+    /// Applies `edits` to the local ship and records them as one undo step named `label`. On an error nothing stays applied and
+    /// nothing is recorded.
+    pub fn commit(&mut self, label: impl Into<String>, edits: Vec<Edit>) -> Result<(), String> {
+        self.commit_typed(label, edits, false)
+    }
+
+    /// [`ShipView::commit`] for typing or dragging one box (`typing`): such a step joins the one before when it sets the same value
+    /// under the same label, as a number box of the Form view does.
+    pub fn commit_typed(&mut self, label: impl Into<String>, edits: Vec<Edit>, typing: bool) -> Result<(), String> {
         let mut doc = self.ship.clone();
         let applied = edits.iter().map(|e| apply(&mut doc, e)).collect::<Result<Vec<_>, _>>()?;
         self.ship = doc;
         if !applied.is_empty() {
-            self.pending.push(applied);
+            self.pending.push(Step { label: label.into(), edits: applied, typing });
         }
         Ok(())
     }
@@ -166,12 +261,14 @@ impl ShipView {
     pub fn set(&mut self, loaded: Loaded) {
         self.ship_id = loaded.ship_id;
         self.ship = loaded.ship;
+        self.base = Value::Null;
         self.glb = loaded.glb;
         self.facts = loaded.facts;
         self.selected = None;
         self.hovered_layer = None;
         self.hovered_point = None;
         self.armed = None;
+        self.placed_mount = false;
         self.pending.clear();
         self.generation += 1;
     }
@@ -351,17 +448,18 @@ mod tests {
     #[test]
     fn commit_applies_edits_records_one_undo_step_and_is_all_or_nothing() {
         let mut v = ShipView { ship: json!({"homing": [0, 0, 0]}), ..Default::default() };
-        v.commit(vec![Edit::set("/homing", json!([1, 2, 3])), Edit::set("/tow", json!({}))]).unwrap();
+        v.commit("Move homing", vec![Edit::set("/homing", json!([1, 2, 3])), Edit::set("/tow", json!({}))]).unwrap();
         assert_eq!(v.pending.len(), 1);
-        assert_eq!(v.pending[0][0].old, Some(json!([0, 0, 0])));
+        assert_eq!((v.pending[0].edits[0].old.clone(), v.pending[0].label.as_str(), v.pending[0].typing), (Some(json!([0, 0, 0])), "Move homing", false));
         let before = v.ship.clone();
-        assert!(v.commit(vec![Edit::set("/homing", json!(1)), Edit::set("/homing/x/y", json!(1))]).is_err());
+        assert!(v.commit("x", vec![Edit::set("/homing", json!(1)), Edit::set("/homing/x/y", json!(1))]).is_err());
         assert_eq!((v.ship, v.pending.len()), (before, 1));
     }
 
     #[test]
     fn set_replaces_the_ship_and_clears_the_selection() {
-        let mut v = ShipView { selected: Some((Kind::Homing, "homing".into())), pending: vec![vec![]], ..Default::default() };
+        let step = Step { label: "x".into(), edits: vec![], typing: false };
+        let mut v = ShipView { selected: Some((Kind::Homing, "homing".into())), pending: vec![step], ..Default::default() };
         v.set(Loaded { ship_id: "S".into(), ship: json!({"a": 1}), glb: None, facts: None });
         assert_eq!((v.ship_id.as_str(), v.selected.is_none(), v.pending.len(), v.generation), ("S", true, 0, 1));
     }
