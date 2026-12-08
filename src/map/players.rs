@@ -363,6 +363,9 @@ fn text_box(ui: &mut egui::Ui, typing: &mut Option<(egui::Id, String)>, id: egui
     None
 }
 
+/// Why the buttons about one player are greyed out.
+const SELECT_PLAYER: &str = "Select a player in the list first.";
+
 /// The "Players and teams" section: list and form of the players, the teams, and the formation preview's settings. Reads `map` and
 /// returns what was asked; [`apply`] does it.
 pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals) -> Option<Action> {
@@ -373,22 +376,26 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
         st.selected = None;
     }
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(refusals.players.is_none(), egui::Button::new("Add player")).on_hover_text("A new slot at the middle of the map").clicked() {
+        if crate::layout::add_unless(ui, refusals.players.as_deref(), egui::Button::new("Add player")).on_hover_text("A new slot at the middle of the map").clicked() {
             action = Some(Action::AddPlayerAtCentre);
         }
         let armed = st.armed == Some(Arm::NewPlayer);
-        if ui.add_enabled(refusals.players.is_none(), egui::Button::new("Add player on plan").selected(armed)).on_hover_text("Then click on the plan: Esc stops").clicked() {
+        if crate::layout::add_unless(ui, refusals.players.as_deref(), egui::Button::new("Add player on plan").selected(armed))
+            .on_hover_text("Then click on the plan: Esc stops")
+            .clicked()
+        {
             action = Some(Action::Arm(Arm::NewPlayer));
         }
         if ui
             .add_enabled(st.selected.is_some(), egui::Button::new("Set start on plan").selected(matches!(st.armed, Some(Arm::StartOf(_)))))
             .on_hover_text("Then click on the plan: moves the selected player's start")
+            .on_disabled_hover_text(SELECT_PLAYER)
             .clicked()
             && let Some(i) = st.selected
         {
             action = Some(Action::Arm(Arm::StartOf(i)));
         }
-        if ui.add_enabled(st.selected.is_some() && refusals.players.is_none(), egui::Button::new("Delete player")).clicked()
+        if crate::layout::add_unless(ui, if st.selected.is_none() { Some(SELECT_PLAYER) } else { refusals.players.as_deref() }, egui::Button::new("Delete player")).clicked()
             && let Some(i) = st.selected
         {
             action = Some(Action::DeletePlayer(i));
@@ -495,12 +502,12 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
             if ui.checkbox(&mut lock, "Lock").on_hover_text("The game file's \"Race Lock\" (PROVISIONAL: the engine does not read it)").changed() {
                 action = Some(Action::SetTeamLock(t, lock));
             }
-            if ui.add_enabled(refusals.teams.is_none(), egui::Button::new("Delete")).on_hover_text("Delete this team; its players go to no team").clicked() {
+            if crate::layout::add_unless(ui, refusals.teams.as_deref(), egui::Button::new("Delete")).on_hover_text("Delete this team; its players go to no team").clicked() {
                 action = Some(Action::DeleteTeam(t));
             }
         });
     }
-    if ui.add_enabled(refusals.teams.is_none(), egui::Button::new("Add team")).clicked() {
+    if crate::layout::add_unless(ui, refusals.teams.as_deref(), egui::Button::new("Add team")).clicked() {
         action = Some(Action::AddTeam);
     }
     if let Some(why) = &refusals.teams {

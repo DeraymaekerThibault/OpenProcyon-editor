@@ -136,7 +136,10 @@ pub fn show(ui: &mut egui::Ui, form: &mut Form, names: &Names) -> Outcome {
     let missing = form.missing(t);
     ui.horizontal(|ui| {
         let ready = missing.is_empty();
-        if ui.add_enabled(ready, egui::Button::new("Expand")).on_hover_text("Adds the rules and tasks to the mission as one undo step").clicked() {
+        if crate::layout::add_if(ui, ready, "Fill in the fields marked * first (listed below).", egui::Button::new("Expand"))
+            .on_hover_text("Adds the rules and tasks to the mission as one undo step")
+            .clicked()
+        {
             outcome = Outcome::Expand(form.template, form.params());
         }
         if ui.button("Cancel").clicked() {

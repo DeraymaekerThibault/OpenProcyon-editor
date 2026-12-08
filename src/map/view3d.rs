@@ -633,7 +633,7 @@ pub fn toolbar(ui: &mut egui::Ui, v3: &mut View3d) {
     if ui.button("Fit").on_hover_text("Show the whole world square").clicked() {
         v3.fit();
     }
-    if ui.add_enabled(!v3.selected.is_empty(), egui::Button::new("Frame selection")).clicked() {
+    if crate::layout::add_if(ui, !v3.selected.is_empty(), "Select something in the view first.", egui::Button::new("Frame selection")).clicked() {
         v3.frame_selection();
     }
     if ui.button("Reload models").on_hover_text("Read the GLBs and data/scenery.json again (a mod added or changed one)").clicked() {

@@ -21,6 +21,17 @@ impl NewForm {
     pub fn ready(&self) -> bool {
         self.dir.is_some() && !self.id.trim().is_empty()
     }
+
+    /// What is still to do before the mod can be made (the reason "Create mod" is greyed out), `None` when [`NewForm::ready`].
+    pub fn missing(&self) -> Option<&'static str> {
+        if self.dir.is_none() {
+            Some("Pick a folder first: the \"Pick...\" button next to Folder.")
+        } else if self.id.trim().is_empty() {
+            Some("Type an id for the mod first.")
+        } else {
+            None
+        }
+    }
 }
 
 /// The fields of the new-mod form: folder (with a picker), id, author and licence. `salt` keeps licence combo boxes apart.

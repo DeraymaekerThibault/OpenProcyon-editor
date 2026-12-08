@@ -58,6 +58,21 @@ pub fn reserved(ui: &mut egui::Ui, height: &mut f32, show: bool, add: impl FnOnc
     *height = height.max(r.response.rect.height());
 }
 
+/// `widget`, greyed out while `why_not` is given: then hovering it shows that text, which says in plain words what to do to enable
+/// it. No control is disabled without a reason.
+pub fn add_unless(ui: &mut egui::Ui, why_not: Option<&str>, widget: impl egui::Widget) -> egui::Response {
+    let r = ui.add_enabled(why_not.is_none(), widget);
+    match why_not {
+        Some(why) => r.on_disabled_hover_text(why),
+        None => r,
+    }
+}
+
+/// [`add_unless`] for the usual case: disabled unless `ok`, with `why_not` as the reason.
+pub fn add_if(ui: &mut egui::Ui, ok: bool, why_not: &str, widget: impl egui::Widget) -> egui::Response {
+    add_unless(ui, (!ok).then_some(why_not), widget)
+}
+
 /// A button with a fixed id, so tests and focus code can find it again across frames. It is drawn like egui's own button (padding,
 /// height, fill, hover outline, corner radius from the style); `selected` draws it like a selected `Button::selectable`, and
 /// `text_color` overrides the text (a refused action is drawn in the weak text colour, with its reason as hover text).

@@ -367,12 +367,17 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
     use project_panel::SetupAction;
 
     let dir = std::env::temp_dir().join("ope-start-nothing-here");
-    let import = project_panel::import_check(Some(&dir), &Imported::Missing);
+    let import = project_panel::import_check(Some(&dir), &Imported::Missing, None);
     assert!(import.text.contains(&format!("Install OpenProcyon {ENGINE_VERSION} and start it once")), "{}", import.text);
     // the headline says what to do; the path and the variable are the detail
     assert!(!import.text.contains(&dir.display().to_string()) && !import.text.contains("PROCYON_ASSETS"), "{}", import.text);
     assert!(import.detail.contains(&dir.display().to_string()) && import.detail.contains("PROCYON_ASSETS"), "{}", import.detail);
     assert_eq!(import.link, Some(("Download OpenProcyon", project_panel::GAME_DOWNLOAD_HELP)));
+    // PROCYON_ASSETS set to a folder that does not exist: the game still uses it, so it is an error even with a ready import elsewhere
+    let typo = std::env::temp_dir().join("ope-start-no-such-folder");
+    let bad = project_panel::import_check(Some(&dir), &Imported::Ready, Some(&typo));
+    assert!(!bad.ok && bad.text.contains("play-tests will fail"), "{}", bad.text);
+    assert!(bad.detail.contains(&typo.display().to_string()) && !bad.detail.contains("Set PROCYON_ASSETS"), "{}", bad.detail);
 
     let missing: Result<String, String> = Err(launch::GAME_NOT_FOUND.into());
     let game = playtest_panel::game_check(&missing, Path::new("openprocyon"), Source::Path, false, None, None);
@@ -402,11 +407,93 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
 
     // all ready: no button, and the detail only in the hover text
     let ok_game = playtest_panel::game_check(&Ok(ENGINE_VERSION.into()), Path::new("openprocyon"), Source::Path, false, None, None);
-    rig.state_mut().1 = vec![project_panel::import_check(Some(&dir), &Imported::Ready), ok_game];
+    rig.state_mut().1 = vec![project_panel::import_check(Some(&dir), &Imported::Ready, None), ok_game];
     rig.settle();
     let texts: Vec<String> = rig.texts().into_iter().map(|d| d.text).collect();
     for gone in ["Locate the game...", "Check again", "Download OpenProcyon"] {
         assert!(!texts.iter().any(|t| t == gone), "{gone:?} is not shown when all is ready");
     }
     assert!(!texts.iter().any(|t| t.contains("Imported assets:")), "the path is in the hover text: {texts:?}");
+}
+
+// ---- a greyed-out control says why: in sight next to it, and on hover ----
+
+/// The texts drawn while the pointer rests on the last text `text` drawn (long enough for its hover text to show).
+fn hovering<S>(rig: &mut Rig<S>, text: &str) -> Vec<String> {
+    let at = rig.texts().into_iter().rev().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.center();
+    rig.event(egui::Event::PointerMoved(at));
+    rig.h.run_steps(60);
+    let texts = texts_of(rig);
+    rig.event(egui::Event::PointerGone);
+    rig.settle();
+    texts
+}
+
+#[test]
+fn a_greyed_out_play_test_says_why_in_sight_and_the_reason_goes_once_it_can_start() {
+    use openprocyon::authoring::ENGINE_VERSION;
+    use openprocyon_editor::{launch, playtest_panel};
+    let (root, _assets, m) = world("playtest-why");
+    let mut st = playtest_panel::State::default();
+    playtest_panel::set_game_version(&mut st, Err(launch::GAME_NOT_FOUND.into()));
+    let maps = vec!["red".to_string()];
+    let mut rig = Rig::new((1000.0, 700.0), st, move |ui, st| playtest_panel::show(ui, st, Some(&m), 0, &maps, &[]));
+    let has = |t: &[String], needle: &str| t.iter().filter(|x| x.contains(needle)).count();
+    const NO_GAME: &str = "Locate the game first";
+    const NO_MAP: &str = "Pick a map first";
+    // no game: said under the buttons, and on the greyed-out button
+    assert_eq!(has(&texts_of(&rig), NO_GAME), 1, "{:?}", texts_of(&rig));
+    assert_eq!(has(&hovering(&mut rig, "Preview screenshot"), NO_GAME), 2, "and on hover");
+    // a game, no map: the next thing to do
+    playtest_panel::set_game_version(rig.state_mut(), Ok(ENGINE_VERSION.into()));
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(has(&t, NO_GAME) == 0 && has(&t, NO_MAP) == 1, "{t:?}");
+    assert_eq!(has(&hovering(&mut rig, "Play-test"), NO_MAP), 2, "on hover too");
+    // a map: nothing greyed out, no reason left
+    rig.state_mut().map = "red".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(has(&t, NO_GAME) == 0 && has(&t, NO_MAP) == 0, "{t:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_ship_view_add_buttons_ask_for_the_name_in_its_box_and_the_load_box_says_what_it_loads() {
+    use openprocyon_editor::ship_view::{ShipView, panel};
+    let view = ShipView { ship: json!({}), ..ShipView::default() };
+    let mut rig = Rig::new((360.0, 700.0), view, panel::controls);
+    const HINT: &str = "name for the Add buttons below";
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == HINT) && t.iter().any(|x| x == "ship id or file to load"), "{t:?}");
+    assert!(hovering(&mut rig, "Add gun").iter().any(|x| x == "Type a name in the box above first"), "the greyed-out button says why");
+    rig.click_text(HINT);
+    rig.type_text("Front");
+    assert!(!texts_of(&rig).iter().any(|x| x == HINT), "the hint goes once a name is typed");
+    rig.click_text("Add gun");
+    assert!(rig.state().armed.as_ref().is_some_and(|a| a.label == "Front"), "the button works once named");
+}
+
+// ---- a new entry from scratch starts with the schema's defaults for its required fields ----
+
+#[test]
+fn a_new_gun_from_scratch_carries_the_schema_defaults_of_its_required_fields_and_one_undo_removes_it() {
+    use openprocyon_editor::form::model::with_required_defaults;
+    use openprocyon_editor::weapons_panel::{self, Table};
+    let (root, assets, m) = world("new-gun");
+    put(&assets, "data/weapons/guns.json", &json!({"Gun_A": {"MuzzleSpeed": 10}}));
+    put(&assets, "data/weapons/bullets.json", &json!({"B1": {"lifetime": 3}}));
+    let mut st = weapons_panel::State::default();
+    *st.new_name() = "Gun_N".into();
+    let import = assets.clone();
+    let mut rig = Rig::new((1200.0, 900.0), (open(&m, &assets), st, Focus::default()), move |ui, (ps, st, focus)| {
+        weapons_panel::tab(ui, st, ps, focus, Some(&import));
+    });
+    rig.click_text("New gun from scratch");
+    let entry =
+        |rig: &Rig<(project_panel::State, weapons_panel::State, Focus)>| rig.state().0.project.as_ref().unwrap().doc(Table::Guns.rel()).unwrap().edited.get("Gun_N").cloned();
+    assert_eq!(entry(&rig), Some(with_required_defaults(&weapons_panel::form_schema(Table::Guns), json!({}))), "the schema's defaults, nothing invented");
+    rig.state_mut().0.project.as_mut().unwrap().undo();
+    assert_eq!(entry(&rig), None, "one undo takes the whole new entry back");
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -316,14 +316,14 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str, 
         {
             st.picture = f.display().to_string();
         }
-        if ui.add_enabled(!st.picture.trim().is_empty(), egui::Button::new("Copy into the mod")).clicked() {
+        if crate::layout::add_if(ui, !st.picture.trim().is_empty(), "Type or paste the path of a .png in the box first.", egui::Button::new("Copy into the mod")).clicked() {
             let r = set_backdrop(project, id, Path::new(st.picture.trim()));
             if r.is_ok() {
                 st.info = format!("Copied to {}.", doc::backdrop_rel(id));
             }
             st.run(r);
         }
-        if ui.add_enabled(doc::has_backdrop(&map), egui::Button::new("Remove")).clicked() {
+        if crate::layout::add_if(ui, doc::has_backdrop(&map), "This map has no backdrop picture to remove.", egui::Button::new("Remove")).clicked() {
             let r = clear_backdrop(project, id);
             st.run(r);
         }

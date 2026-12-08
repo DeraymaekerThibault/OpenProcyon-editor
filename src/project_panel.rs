@@ -490,13 +490,21 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             ui.colored_label(crate::theme::UNSAVED, format!("{} {unsaved} unsaved", crate::theme::UNSAVED_MARK));
         }
         if let Some(p) = &mut st.project {
-            do_save = ui.add_enabled(unsaved > 0, egui::Button::new("Save")).on_hover_text("Ctrl+S: saves every changed file of the mod").clicked();
+            do_save = crate::layout::add_if(ui, unsaved > 0, "Nothing to save: every file is as on disk.", egui::Button::new("Save"))
+                .on_hover_text("Ctrl+S: saves every changed file of the mod")
+                .clicked();
             let undo = p.undo_label().map(str::to_string);
-            if ui.add_enabled(undo.is_some(), egui::Button::new("Undo")).on_hover_text(undo.map_or("Ctrl+Z".into(), |u| format!("{u} (Ctrl+Z)"))).clicked() {
+            if crate::layout::add_if(ui, undo.is_some(), "Nothing to undo yet: change something first.", egui::Button::new("Undo"))
+                .on_hover_text(undo.map_or("Ctrl+Z".into(), |u| format!("{u} (Ctrl+Z)")))
+                .clicked()
+            {
                 p.undo();
             }
             let redo = p.redo_label().map(str::to_string);
-            if ui.add_enabled(redo.is_some(), egui::Button::new("Redo")).on_hover_text(redo.map_or("Ctrl+Shift+Z".into(), |r| format!("{r} (Ctrl+Shift+Z)"))).clicked() {
+            if crate::layout::add_if(ui, redo.is_some(), "Nothing to redo: Redo takes back an Undo.", egui::Button::new("Redo"))
+                .on_hover_text(redo.map_or("Ctrl+Shift+Z".into(), |r| format!("{r} (Ctrl+Shift+Z)")))
+                .clicked()
+            {
                 p.redo();
             }
             let conflicts = p.docs.iter().filter(|d| d.conflict.is_some()).count();
@@ -514,7 +522,12 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
                 .on_hover_text("The Mod tab says where the editor looked and how to import the game");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(st.project.is_some() && !st.checker.running(), egui::Button::new("Check")).on_hover_text("Check the mod again").clicked() {
+            let why = if st.project.is_none() {
+                Some("Open a mod first: the \"Mod:\" menu at the top left.")
+            } else {
+                st.checker.running().then_some("A check is running: wait for it to finish.")
+            };
+            if crate::layout::add_unless(ui, why, egui::Button::new("Check")).on_hover_text("Check the mod again").clicked() {
                 st.check();
             }
             let (errors, warnings) = problems::counts(&st.findings);
@@ -561,7 +574,7 @@ pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>
     egui::Window::new("New mod").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
         crate::new_mod::new_form_fields(ui, &mut form, "bar-new-mod-licence");
         ui.horizontal(|ui| {
-            make = ui.add_enabled(form.ready(), egui::Button::new("Create mod")).clicked();
+            make = crate::layout::add_unless(ui, form.missing(), egui::Button::new("Create mod")).clicked();
             cancel = ui.button("Cancel").clicked();
         });
     });
@@ -810,10 +823,20 @@ pub struct SetupCheck {
 }
 
 /// The setup line of the imported assets in `dir` (`None`: the system has no per-user folder), whose state is `status`. The
-/// editor never imports or writes to the import: the engine's first run does the import.
-pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported) -> SetupCheck {
+/// editor never imports or writes to the import: the engine's first run does the import. `env_missing`: a `PROCYON_ASSETS` that
+/// names no folder; the game uses it all the same and finds no import, so the line is an error whatever `status` says.
+pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported, env_missing: Option<&Path>) -> SetupCheck {
     use openprocyon::authoring::ENGINE_VERSION;
     use openprocyon::setup::Imported;
+    if let Some(v) = env_missing {
+        return SetupCheck {
+            ok: false,
+            text: "PROCYON_ASSETS names a folder that does not exist: play-tests will fail until you fix or remove it.".into(),
+            detail: format!("PROCYON_ASSETS is set to {} (in .env or your environment); the game reads the import from there.", v.display()),
+            link: None,
+            action: None,
+        };
+    }
     let dir = dir.map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
     let link = Some(("Download OpenProcyon", GAME_DOWNLOAD_HELP));
     let elsewhere = "Imported somewhere else? Set PROCYON_ASSETS to that folder.";

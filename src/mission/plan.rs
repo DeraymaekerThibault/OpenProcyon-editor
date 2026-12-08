@@ -497,7 +497,10 @@ fn selection_row(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &
                 let r = geo::turn_items(project, id, selected, yaw);
                 note(st, r);
             }
-        } else if ui.add_enabled(!selected.is_empty(), egui::Button::new("Turn")).on_hover_text("Turn the selection clockwise about its centre").clicked() {
+        } else if crate::layout::add_if(ui, !selected.is_empty(), "Select something on the plan first.", egui::Button::new("Turn"))
+            .on_hover_text("Turn the selection clockwise about its centre")
+            .clicked()
+        {
             let r = geo::turn_items(project, id, selected, yaw);
             note(st, r);
         }
@@ -620,7 +623,10 @@ fn details(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str) {
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut st.rename_buf).desired_width(160.0));
             let changed = st.rename_buf != name;
-            if ui.add_enabled(changed, egui::Button::new("Rename")).on_hover_text("Every rule field that names it follows, in one undo step").clicked() {
+            if crate::layout::add_if(ui, changed, "Type the new name in the box first.", egui::Button::new("Rename"))
+                .on_hover_text("Every rule field that names it follows, in one undo step")
+                .clicked()
+            {
                 let r = geo::rename(project, id, kind, &name, &st.rename_buf.clone());
                 if r.is_ok() {
                     st.active = Some((kind, st.rename_buf.clone()));

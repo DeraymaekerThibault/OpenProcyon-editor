@@ -749,7 +749,7 @@ fn victory_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id:
         {
             st.vrule = at;
         }
-        if ui.add_enabled(!names.is_empty(), egui::Button::new("Delete end rule")).clicked() {
+        if crate::layout::add_if(ui, !names.is_empty(), "No end rule to delete yet.", egui::Button::new("Delete end rule")).clicked() {
             let r = delete_victory_rule(project, id, st.vrule);
             st.run(r);
         }

@@ -213,7 +213,8 @@ fn list_dirs(dir: &Path) -> Vec<String> {
 }
 
 /// Starts a ship from a GLB of the player's own: copies it to `<mod>/ships/<id>/model.glb` and opens a minimal `ship.json` document
-/// (`race`, `points`, `skirmish`) saved with the next save. Refused for a model identical to one of the import's, and for a file
+/// (`race`, `points`, `skirmish`, and every required field the schema gives a default: [`crate::form::model::with_required_defaults`])
+/// saved with the next save. Refused for a model identical to one of the import's, and for a file
 /// that is no readable binary glTF.
 pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<(), String> {
     check_new_id(id)?;
@@ -234,7 +235,9 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<
     crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
     // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
     project.rebuild()?;
-    project.open_new_doc(&rel, None, json!({"race": "", "points": 0, "skirmish": false})).map(|_| ())
+    let schema = form_schema(project_panel::schema_named("ship.schema.json"));
+    let initial = crate::form::model::with_required_defaults(&schema, json!({"race": "", "points": 0, "skirmish": false}));
+    project.open_new_doc(&rel, None, initial).map(|_| ())
 }
 
 /// Starts a ship that extends `parent` (nothing is written until it is edited).
@@ -629,7 +632,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });
-            if ui.add_enabled(!st.new_parent.is_empty(), egui::Button::new("Create")).clicked()
+            if crate::layout::add_if(ui, !st.new_parent.is_empty(), "Pick the ship to extend first.", egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
             {
                 let id = st.new_id.trim().to_string();
@@ -813,10 +816,20 @@ mod tests {
         new_ship_from_glb(&mut p, "Mine", &own).unwrap();
         assert_eq!(std::fs::read(m.join("ships/Mine/model.glb")).unwrap(), other);
         assert!(p.poll().iter().all(|n| !n.text.contains("mod folder changed")), "the editor's own copy is not announced");
-        assert_eq!(p.doc(&ship_rel("Mine")).unwrap().edited, json!({"race": "", "points": 0, "skirmish": false}));
+        // the minimal ship, and every required field that has a default in the schema: those defaults, none other
+        let schema = form_schema(project_panel::schema_named("ship.schema.json"));
+        let want = crate::form::model::with_required_defaults(&schema, json!({"race": "", "points": 0, "skirmish": false}));
+        assert_eq!(p.doc(&ship_rel("Mine")).unwrap().edited, want);
+        let node = crate::form::model::Node::from_schema(&schema);
+        for ptr in crate::form::model::required_new(&schema) {
+            let default = node.at(&ptr).and_then(|n| n.default.clone()).filter(|d| d != "");
+            if let Some(d) = default {
+                assert_eq!(want.pointer(&ptr), Some(&d), "{ptr} starts at its schema default");
+            }
+        }
         p.save();
-        let text = std::fs::read_to_string(m.join("ships/Mine/ship.json")).unwrap().replace([' ', '\n'], "");
-        assert_eq!(text, r#"{"race":"","points":0,"skirmish":false}"#);
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join("ships/Mine/ship.json")).unwrap()).unwrap();
+        assert_eq!(saved, want);
         let bad = root.join("bad.glb");
         std::fs::write(&bad, b"nope").unwrap();
         assert!(new_ship_from_glb(&mut p, "Bad", &bad).is_err());

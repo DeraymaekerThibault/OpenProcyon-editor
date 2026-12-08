@@ -76,7 +76,7 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     ui.heading("3D ship");
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 60.0).max(40.0);
-        ui.add(egui::TextEdit::singleline(&mut view.path).desired_width(width))
+        ui.add(egui::TextEdit::singleline(&mut view.path).hint_text("ship id or file to load").desired_width(width))
             .on_hover_text("A ship id (from the open mod or the import), a ship folder (ship.json and model.glb), a ship.json or a .glb");
         if ui.button("Load").clicked() {
             if super::looks_like_id(&view.path) {
@@ -107,7 +107,9 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
     ui.label(format!("Ship {}", if view.ship_id.is_empty() { "(none)" } else { &view.ship_id }));
     // The name first: the Add buttons below take it, so it is filled in before one is pressed.
     ui.label("Name (gun mount, entry label, or crew suffix)");
-    if ui.add(egui::TextEdit::singleline(&mut view.new_label).desired_width(f32::INFINITY)).changed()
+    // The hint is in sight while the box is empty, which is when the Add buttons below are greyed out for want of it.
+    let hint = "name for the Add buttons below";
+    if ui.add(egui::TextEdit::singleline(&mut view.new_label).hint_text(hint).desired_width(f32::INFINITY)).changed()
         && let Some(a) = &mut view.armed
     {
         a.label = match a.kind {
