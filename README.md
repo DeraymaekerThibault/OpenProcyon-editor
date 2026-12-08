@@ -27,6 +27,8 @@ nothing. A build from source (`cargo run`) never asks: it has no `editor-release
 
 ## What it does
 
+New to the editor? The [user guide](docs/guide.md) walks you through your first mod, then ships, weapons, maps and missions.
+
 Open a mod folder, or make a new one, then use the tabs:
 
 - **Mod:** new mod, open mod, the problems panel (the game's own `--check-mod`, shown by file), undo and redo, revert a file.

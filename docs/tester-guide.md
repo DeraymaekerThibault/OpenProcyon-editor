@@ -1,5 +1,7 @@
 # Tester guide: a new ship and a new gun, without opening a JSON file
 
+Not testing a release? Read the user guide, `docs/guide.md`, instead.
+
 This is the script for the Phase 3 gate (`docs/roadmap.md`): a community tester builds a new ship and a new gun from scratch
 without opening a JSON file, and the result passes `--check-mod`. Follow the steps in order and fill in the table at the end.
 What each part of the editor does, and what is unverified, is in `docs/phase3.md`.

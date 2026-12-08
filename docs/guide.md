@@ -1,0 +1,508 @@
+# OpenProcyon Editor: user guide
+
+This guide is for players of *Treasure Planet: Battle at Procyon* who want to make a ship, a map or a mission for
+[OpenProcyon](https://github.com/DeraymaekerThibault/OpenProcyon). You do not need to be a programmer, and you never have to open a
+data file by hand: the editor shows everything as forms, lists and plans.
+
+Button and field names are written in quotes, exactly as the editor shows them. Each chapter can be read on its own. Anything
+marked PROVISIONAL is not verified yet; if you find it wrong, please say so (chapter 9).
+
+The guide has no pictures. The project's automatic build makes pictures of the Ships tab, the 3D ship view, the Play-test tab and
+the Maps tab (plan and 3D) from a made-up test ship and map, and attaches them to each build on GitHub.
+
+## Contents
+
+1. [Before you start](#1-before-you-start)
+2. [How the editor thinks](#2-how-the-editor-thinks)
+3. [Your first mod in ten minutes](#3-your-first-mod-in-ten-minutes)
+4. [A new ship from your own model](#4-a-new-ship-from-your-own-model)
+5. [A new gun and bullet](#5-a-new-gun-and-bullet)
+6. [A skirmish map](#6-a-skirmish-map)
+7. [A mission](#7-a-mission)
+8. [Play-test and share](#8-play-test-and-share)
+9. [When something goes wrong](#9-when-something-goes-wrong)
+10. [Keyboard and mouse](#10-keyboard-and-mouse)
+11. [Glossary](#11-glossary)
+12. [For the curious](#12-for-the-curious)
+
+## 1. Before you start
+
+You need three things:
+
+- **Your own copy of the game, imported by OpenProcyon.** Download OpenProcyon of the same release line as the editor (the
+  editor's download page says which), unpack it and start it once. Its first run finds your copy of the game and converts it.
+  The editor reads that converted copy; it calls it "your game".
+- **The OpenProcyon game**, to play-test what you make. It is the same OpenProcyon you just started.
+- **The editor.** Unpack it anywhere and start `procyon-editor`.
+
+What the editor never does:
+
+- It never changes your game. Everything you make is saved in a folder of its own, your mod. If something would write into your
+  game's files, the editor refuses.
+- It contains no game content. It shows your own copy of the game while it runs, and nothing else.
+
+### The Start screen
+
+When the editor opens, the "Mod" tab shows the Start screen. Under "Setup" are two lines. A tick means the line is ready; a flag
+means there is something to do.
+
+**The first line is about your game.**
+
+- "Your game is imported." Ready.
+- "Your game is not imported yet. Install OpenProcyon ... and start it once: its first run imports your own copy of the game."
+  Do what it says, then click "Check again". The "Download OpenProcyon" link opens the page that explains the download.
+- "Your game was imported by ...; this editor needs an import by OpenProcyon .... Start OpenProcyon ... once: it offers to import
+  your game again." Your import was made by another version. Start the version the line names; it offers to import again. Then
+  click "Check again".
+
+**The second line is about the OpenProcyon game, for play-testing.**
+
+- "The OpenProcyon game ... is found: play-testing works." Ready.
+- "The OpenProcyon game was not found, so you cannot play-test yet. Show the editor where it is." Click "Locate the game..." and
+  pick `openprocyon.exe` (on Linux, `openprocyon`) in the folder you unpacked OpenProcyon into. The editor remembers it.
+- "Your OpenProcyon game is version ...; this editor needs .... Locate the matching game." Click "Locate the game..." and pick the
+  OpenProcyon of the version it names.
+
+You can make and edit a mod while a line still has a flag. Without an imported game, though, the Ships and Weapons tabs have
+nothing to show, and without the game you cannot play-test.
+
+The Start screen also has "Check GitHub for a newer editor at start". A downloaded editor then asks GitHub once at start whether
+a newer release exists, and the bottom line of the window links to it. Untick it and the editor asks nothing.
+
+## 2. How the editor thinks
+
+**A mod is a folder.** "New mod..." makes one, "Open mod..." opens one. The name of the open mod is at the top left
+("Mod: ..."); click it for "Open mod...", "New mod..." and "Close mod". Everything you change is saved in that folder.
+
+**Original, changed, added.** Lists of ships, guns, bullets, maps and missions tag each entry:
+
+- "original": as in your game; your mod does not touch it.
+- "changed": an original that your mod changes.
+- "added": made by your mod.
+- "replaced": your mod has a whole new file in place of the original (you only see this in mods made by hand).
+
+**A change to an original saves only the change.** If you change one number on an original ship, your mod holds that one
+number, not a copy of the ship. In a form, each field of a changed original says "unchanged", "changed" or "added". A changed
+field has "Reset to parent" to put the original value back. "Revert to original" takes every change of the ship back at once.
+On the Weapons tab the same buttons are "Revert ... to original" for one gun or bullet and "Revert all guns to original" (or
+bullets) for the whole table. On the Mod tab, "Files of the mod" lists every file of your mod and what it does to your game,
+with "Revert file" to take one file's changes back.
+
+**Save, Undo, Redo.** These buttons are at the top left, next to the mod's name. Nothing is written to your mod until you click
+"Save" (or press Ctrl+S). While something is unsaved, the top bar says "⏺ N unsaved", the tab that has it shows "⏺", and the
+window's title ends with `*`. Hover "Undo" or "Redo" to see which step they take back. When a step deleted something, the line at
+the bottom of the window says so and offers its own "Undo". If you close the window with unsaved changes, the editor asks:
+"Save and quit", "Quit without saving" or "Cancel".
+
+**The Problems list.** The editor checks your mod the way the game does: after you open it, after every save, and when you click
+"Check" (top right). The two counts next to "Check" are errors (⊗) and warnings (⚑). The Problems drawer at the bottom of the
+window opens by itself when a check finds problems, and closes when there are none; click the counts to open or close it by hand.
+
+- An error means the game will not load that part of your mod. A warning means it loads, but something is probably not what
+  you meant.
+- Each problem starts with what it is about ("Ship Ship_Test: ...", "Gun Gun_Test: ...", "Map ...", "Mission ..."). Click it to go
+  to that field: the editor opens the right tab and outlines the field.
+- A problem the editor can fix itself has a "Fix" button, for example a misspelt field name. Its hover says what it will do
+  ("Rename sigth to sight"). One "Undo" takes it back.
+- "N warnings from your game's own files (not this mod)" is folded away at the end: those come from your game, not from you.
+
+**Required fields.** A new ship, gun or bullet must have some fields set before the game loads it. They are marked `*`, come first
+under "Required", and read "required, not set" in yellow while they are empty.
+
+**"Show all fields".** The ship, gun and bullet forms normally show the fields that have a value, the required ones and the ones
+with a problem. Tick "Show all fields" at the top of the form to see every field you could set. Other forms, such as the Mod tab's,
+show every field.
+
+**Hover for the technical name.** Labels are written in plain words. If you want the name the game's files use, hover the label:
+where the two differ, the hover text includes "Key: ...". Hovering a problem shows the file and the field it is in.
+
+## 3. Your first mod in ten minutes
+
+This makes a mod that changes one number on an original ship, then plays it.
+
+1. On the Start screen, click "New mod...". A "New mod" window opens.
+2. Next to "Folder", click "Pick..." and choose an empty folder (not inside your game or the OpenProcyon folder). The "Id" box
+   fills in with the folder's name; change it if you like (letters, digits, `_` and `-`).
+3. Type your name in "Author" and choose a "Licence" (CC-BY-4.0 is the default).
+4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
+5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
+6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
+7. Change one number whose effect you can see, for example "Core HP" (the ship's hit points). The field now says "changed", the
+   ship has "⏺" before its name, and the top bar says "⏺ 1 unsaved".
+8. Click "Save". The bottom line says "Saved 1 file.", and the ship's tag becomes "[changed]". The mod is checked again; the
+   counts at the top right should read 0 errors.
+9. Click the "Play-test" tab.
+10. Next to "Map", click "pick" and choose a map. Next to "Ship", click "pick" and choose the ship you changed.
+11. Click "Play-test". The editor checks the mod, then the game opens on that map with your ship. Close the game when you are done.
+12. To take your change back: on the Ships tab, select the ship and click "Revert to original", then "Save". Or press Ctrl+Z
+    ("Undo") before you save.
+
+You have made a mod. Chapter 8 explains how to share it.
+
+## 4. A new ship from your own model
+
+You need a 3D model you made yourself, saved as a binary glTF (`.glb`), for example exported from Blender. Never use a model
+taken from the game: the editor refuses a file identical to one of your game's models, and sharing a game model is not allowed
+even if you changed it.
+
+### Make the ship
+
+1. Open or make a mod (chapter 3, steps 1 to 4).
+2. Click the "Ships" tab, then open "New ship..." under the list.
+3. Type the new ship's id in "Id", for example `Ship_Test`.
+4. Click "New ship from your own model (.glb)..." and pick your model. The bottom line says "Copied the model into the mod; set
+   the ship's values and save." The new ship is selected and tagged "[added]".
+5. Fill in the fields marked `*` under "Required". Hover a label to read what it is. Some sections, such as "Physics *", hold
+   required fields of their own and open by themselves.
+6. Click "Check" at the top right. The Problems drawer lists what is still missing; each message also shows under its field.
+7. Set values until the ship has no errors, then click "Save".
+
+To make a ship from an existing one instead, open "New ship...", type the "Id", choose the ship under "Based on" and click
+"Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
+also right-click a ship in the list and click "Duplicate".
+
+### Place its points in 3D
+
+Guns, engines, wakes, flags and the other points sit on the hull. You place them in the 3D view.
+
+1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
+   on the right.
+2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
+3. Under "Name (gun mount, entry label, or crew suffix)", type a name for the point, for example `Mount_1`. The add buttons for
+   guns, engines, wakes and flags stay greyed out until a name is typed.
+4. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). The panel says "Click on the hull to place ...".
+5. Click on the hull where the point goes. It appears in the list of points on the right. Esc cancels instead.
+6. To move a point, click it (or its line in the list), then drag one of its arrows. One drag is one step for "Undo".
+7. "Add tow tower", "Add tow towee" and "Add homing" need no name. For crew, pick the kind in the "crew ..." list, type a name,
+   then click "Add crew place".
+8. Add at least two guns, an engine, a wake and a flag, then click "Save".
+
+Limits:
+
+- Boarding points cannot be placed. They come only from the model, and the view says "Read-only: boarding points come only from
+  the model."
+- A new gun point has a position and a facing only. It has no gun yet: chapter 5 mounts one.
+- An add button that is greyed out says why when you hover it.
+
+## 5. A new gun and bullet
+
+A gun fires a bullet, so make the bullet first.
+
+### The bullet
+
+1. Click the "Weapons" tab, then "Bullets" at the top ("Guns" switches back).
+2. Under the list, type a name in the "New bullet" box, for example `Bullet_Test`.
+3. Click "New bullet from scratch". The bullet opens in a form on the right, nearly empty.
+4. Fill in every field marked `*`. For the sort of values to use, click an original bullet in the list and read its form.
+5. Click "Save". The Problems drawer names any required field still empty.
+
+Do not use "Duplicate selected" (or right-click, "Duplicate") on an original bullet or gun: the copy is saved whole, so your mod
+would carry the game's own data. The editor warns you when you do it.
+
+### The gun
+
+1. Click "Guns" at the top of the Weapons tab.
+2. Type a name in the "New gun" box, for example `Gun_Test`, and click "New gun from scratch".
+3. At the top of the gun's form, "Bullet" is a list of the bullets: choose yours.
+4. Fill in every field marked `*`. Gun fields use the game's own names (for example "MuzzleSpeed"); hover them for what they mean
+   where the game's description has it.
+5. Click "Save".
+
+### Mount it on the ship
+
+1. Click the "Ships" tab and select your ship (on "Form").
+2. Open "Guns" in the form. Each gun point you placed in 3D is an entry with the name you typed.
+3. In each entry, choose your gun in "Gun" and set "Arc deg", the firing arc in degrees.
+4. Click "Save".
+5. Click "3D view": each gun now shows its facing and arc.
+
+A mount name typed in the form ("new entry name", then "Add") has no position. Place mounts in the 3D view instead.
+
+A ship's guns whose mount type is "Non-Selectable" are part of the ship. They are listed under "Fixed guns" and left out of
+"Guns"; tick "Edit fixed guns" to change them like any other.
+
+## 6. A skirmish map
+
+The "Maps" tab has the list of maps on the left, the plan in the middle and the map's settings on the right. The toolbar above the
+plan has labelled groups: "View", "Snap", "Add" and "Selection". The line under the toolbar always says what a click on the plan
+does now.
+
+### Make the map
+
+1. Open or make a mod, then click the "Maps" tab.
+2. Under the list, type an id in "new map id", for example `my_skirmish`, and click "New map". The plan opens on an empty map.
+3. On the right, open "Map settings". Set the "Name" (the lobby shows it), a "Description" and a "Sky".
+
+You can also click an original map and change it; your mod then saves only what you change. To find your way on the plan, click
+"Legend" at its top right.
+
+### Place scenery
+
+1. In the "Add" group, click "Scenery..." and choose a type (type in its filter box to find one). The button now reads
+   "Placing ...".
+2. Click the plan where it goes. Hold Shift while clicking to place more than one; Esc stops.
+3. Click a thing to select it, or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
+4. Drag a selected thing to move it. Drag the orange handle above it to turn it, or use "Turn" with the number of degrees next to
+   it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
+5. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
+
+### Players and starts
+
+1. In the "Add" group, click "Player", then click the plan where that player's start goes.
+2. Do it again for a second player.
+3. On the right, open "Players and teams". Click "Add team" twice.
+4. Select each player in the list. Set its "Team" (the two players on different teams), and tick "Playable".
+5. For each team, choose a race in its "race: ..." list. The game's own check reports a team without a race as an error.
+6. "Set start on plan" moves the selected player's start; you can also drag a start on the plan.
+
+"Formation preview" draws roughly where a player's ships will stand (PROVISIONAL: which ships a slot gets is the lobby's).
+
+### A nebula and mines
+
+1. In the "Add" group, click "New nebula". Click its corners on the plan, then the first corner again to close it (or click "Close
+   nebula").
+2. On the right, under "Nebulae", choose it in "Pick a nebula...". Tick what it does ("Cloud", "Drains", "Hides ships", "Storm",
+   "Lightning", "Winds", "Meteors"), rename it, or "Delete nebula". Drag its corners on the plan; click an edge to add a corner;
+   click "Done" when finished.
+3. For mines, click "Mine..." and choose a type, then click the plan. Shift keeps placing; Esc stops.
+
+### End rules and the lobby
+
+1. On the right, open "Skirmish".
+2. Tick "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)". The Maps tab cannot
+   place ships, so an open map is the way to give players fleets.
+3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
+   be. Each says what to do.
+4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,
+   click "Add end rule", give it a "Name", choose the "Winner", and add conditions with "Add condition".
+5. Under "Play", set "Computers", "Points" and "Fleet limit", then click "Save" at the top left.
+6. Click "Play in lobby". The editor switches to the Play-test tab and plays the map through the lobby with those settings (the
+   lobby screen itself is skipped).
+
+"Script rules" makes a skirmish script for the map ("Make a script and edit it in the Missions tab"); chapter 7 explains the rule
+editor. "Words" holds the texts and speech a script uses.
+
+### The 3D view of a map
+
+"3D view" in the "View" group shows the map with its models. There you can select things and drag the blue arrow to change a
+selected thing's height; "Duplicate", "Delete" and the turn buttons work as on the plan. To move things sideways or place new ones,
+switch back to "2D plan": in the 3D view the "Add" group is greyed out. The one thing the 3D view adds is "Scenery points": with one scenery object of your own mod selected, it places dock points and crew places on its
+model, and "Generate collision" makes collision for it.
+
+## 7. A mission
+
+The "Missions" tab has the list of missions at the top, then five pages: "Rules and plan", "Ships and players", "Tasks and the
+end", "Speech and messages" and "Campaign", with "Play-test this mission" at the end of the row.
+
+A mission happens on a map of the same id. If your mod already has a map with that id (made on the Maps tab), the mission uses it;
+otherwise the editor makes a bare one. To give a mission scenery, make the map first.
+
+### Start a mission
+
+1. Open or make a mod, then click the "Missions" tab.
+2. Type an id next to "New mission", for example `my_mission`, and click "Create". The mission opens on "Rules and plan".
+
+### Ships, players and groups
+
+1. Click "Ships and players".
+2. Under "Players", click "Add player" twice. Rename them in their boxes if you like. Under "Alliances", a pair that is not ticked
+   are enemies.
+3. Under "The human's start", choose the player you will fly as in "Player".
+4. Under "Ships", click "Add ship". Choose its "Type" (a ship of your game or your mod) and its "Owner" (a player), and give it a
+   "Name". Add a ship for the other player too.
+5. Under "Groups", click "Add group". Open it, rename it, and add your ship with "Add member...". Rules and templates talk about
+   groups, not single ships.
+6. The line under the ships says which ship the human flies.
+
+### The plan: areas and points
+
+1. Click "Rules and plan". The plan is on the right of the rule list.
+2. Drag the ships to where they start.
+3. Click "Add volume", then click the plan: a three-cornered area appears. Drag its corners to shape it; "Add vertex" adds one.
+   Type a name in "New name" before you click the plan, or one is chosen for you.
+4. "Add point" places a single point the same way. Paths, point sets and map text work alike.
+
+### Rules from a template
+
+1. On "Rules and plan", click "New rule from template".
+2. Choose a template, for example "Reach a point". Its fields appear; those marked `*` must be filled in.
+3. For "Reach a point", choose your group in "Group that must arrive", your volume in "Area to reach" and your point in "Objective
+   point shown". Keep or change "Task name" and "Task text".
+4. Click "Expand". The rules and the task are added to the mission as one step: one "Undo" takes them all back.
+
+The other templates are "Ambush on arrival", "Cutscene", "Dialogue", "Escort to a gate", "Failsafe" and "Sink a group to win". Hover
+one to read what it does. What a template adds is ordinary rules and tasks: change them freely afterwards.
+
+### Rules by hand
+
+1. Click "New rule". Name it in the box next to "Rule ...".
+2. Click "Add condition" and choose when it fires; "Add action" and choose what it does. Type in the search box to find one.
+3. "Run once" and "Active" are switches on each rule in the list. "Has problems" shows only the rules with problems.
+4. A click on a thing on the plan shows only the rules that use it; the chip "Uses ... ⊗" shows them all again.
+
+### Tasks and the end
+
+On "Tasks and the end", each task has a "Name", a "Text" the player reads, "Active" (shown from the start), "Required", and the
+conditions under "Complete when" and "Fail when". Tick "The required tasks end the mission (victory: objectives)" for the usual
+ending: every required task done wins, a required task failed loses.
+
+### Speech and messages
+
+On "Speech and messages", type a name and click "Add" under "Speech". Open the line and type its "Text". For a spoken line, tick
+"spoken" next to "Duration", type the path of your own `.ogg` file in "Copy in" and click "Copy to the mod", then "Read from the
+.ogg" sets the length. "Face" chooses who speaks. "Messages (end texts)" and "Ship names" work the same way. The "Dialogue"
+template plays three speech lines one after another.
+
+### Play-test the mission
+
+1. Click "Save".
+2. Click "Play-test this mission". The editor switches to the Play-test tab and starts the mission.
+3. When the game ends, the tab shows how it ended ("Victory", "Defeat" or "Left before the rules ended it") and a table of the
+   rules: whether each "Fired", how many "Runs", the "First" and "Last" time it ran, and whether it is still "Active". A rule that
+   never fired is marked "never" in yellow.
+
+### Campaign order
+
+The "Campaign" page (also shown when no mission is open) lists the order your mod's missions are played in. A new mission is
+added to the end. Use "Up", "Down" and "Remove"; missions under "Not listed" follow the listed ones by id, and "Add to the
+campaign" lists one.
+
+An original mission can be opened and changed like an original ship: your mod saves only the changes. A folded note at the top of
+the tab says what is saved and what cannot be changed that way.
+
+## 8. Play-test and share
+
+### The Play-test tab
+
+- The first line names the game it runs ("Game: OpenProcyon ...") with "Change…" to pick another and "Check again".
+- "Map" and "Ship": type an id or choose one with "pick". The lists hold your game's maps and ships and your mod's own.
+- "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
+  ship on the map. The "Ship" is not used then.
+- "Leave out your other mods" (ticked by default): the game loads this mod alone, without the other mods you have enabled in it.
+  Untick it to test this mod together with them; the tab then lists which.
+- "Save unsaved changes first" (ticked by default): the game reads your saved files, so this saves before starting.
+- "Play-test" checks the mod with the game, then starts it. If the check finds errors, the game does not start: the tab lists
+  them, with "Launch anyway" and "Cancel". "Stop" ends a game started from the editor.
+- "Preview screenshot" starts the game on the map, takes one picture after the number of frames in "Preview at frame" (300 by
+  default), closes it, and shows the picture in the tab. The picture is not put into your mod.
+
+There is no multiplayer play-test: the editor starts one game on your computer.
+
+### Export and the licence
+
+1. On the "Mod" tab, under "Export", click "Export zip...". Unsaved changes are saved first.
+2. Read what it says: how many files go into the zip, and any warning.
+3. Click "Choose where to save..." and pick where the zip goes. With a warning, tick "I have read the warnings and want to export
+   anyway" first.
+
+The zip unzips into the game's mods folder, which sits next to the imported game in your OpenProcyon folder (PROVISIONAL: how
+the game lists and turns on mods is the game's own; check its mod menu).
+
+The `LICENSE` file that "New mod..." writes is a short notice, not the full licence text (PROVISIONAL). Replace it with the full
+text of the licence you chose before you share the mod. The export warns only when there is no licence file at all.
+
+### What you may share
+
+- Share only what you made: your values, your models, your sounds, your maps and missions.
+- Never share game files, files converted from the game, or copies of original entries ("Duplicate" on an original gun or bullet
+  copies the game's data).
+- Never share screenshots or videos that show the game's art (its models and textures), including the preview picture when it
+  shows them.
+- The export does not check what is in your mod folder. You are responsible for what you share.
+
+## 9. When something goes wrong
+
+The line at the bottom of the window shows the last message, cut short when long: hover it to read all of it.
+
+| What you see | What to do |
+| --- | --- |
+| "Your game is not imported yet ..." (Start screen), "⚑ Your game is not imported" (top bar) | Install OpenProcyon and start it once; then "Check again" on the Start screen. |
+| "Your game was imported by ...; this editor needs an import by OpenProcyon ..." | Start the OpenProcyon version it names; it offers to import again. Then "Check again". |
+| "The OpenProcyon game was not found ..." or "Play-testing needs the OpenProcyon game, and it was not found." | "Locate the game..." (Start screen) or "Locate the game (...)…" (Play-test tab), and pick `openprocyon.exe` (`openprocyon` on Linux). |
+| "... is not the OpenProcyon game. Pick ..." | You picked another program. Pick the OpenProcyon game itself. |
+| "Your OpenProcyon game is version ...; this editor needs ..." | Locate the OpenProcyon of the version the editor needs. With another version, mod files may not mean the same. |
+| "A setting names this game, so a game picked here is not used." | A setting outside the editor chooses the game (see chapter 12). |
+| A label in yellow with `*`, "required, not set" | Set that field. It is one a new ship, gun or bullet must have. |
+| "Unknown field: ..." | The field name is not one the game knows, often a typing mistake. Use "Fix" in the Problems drawer, or "Rename to" or "Remove" next to the field. |
+| "⚑ N changed on disk" (top bar) | A file of your mod was changed by another program while you had unsaved edits to it. Click it: the Mod tab offers "Reload from disk" (take the other program's version) or "Keep my edits". |
+| "... changed on disk: reloaded" (Mod tab) | Another program changed a file you had not edited; the editor took in the new version. Nothing to do. |
+| "Save the unsaved files first (or undo them): opening another mod closes this one" | Save or undo, then open the other mod. |
+| "The game was not started because the check found errors." | Fix the errors it lists, or "Launch anyway". |
+| "Not started: the save did not write everything, and the game reads the files on disk." | Read the save's error before it on the bottom line, fix it, and try again. |
+| "...: identical to the game's own model of ...; use your own model, or extend ... instead" | That model is the game's. Use your own, or base a new ship on that one ("Based on"). |
+| "...: refused, it is inside the game import ..." | Your mod folder is inside your game's import. Make the mod in another folder. |
+| "no LICENSE file: say under which licence others may use the mod" (export) | Add a licence file to the mod folder. |
+
+Some things the editor cannot do yet:
+
+- It has no button to delete a whole ship, map or mission of your mod. Close the editor and remove its folder from your mod folder
+  by hand.
+- Boarding points cannot be placed; they come from the model.
+- The Maps tab cannot place ships on a map; missions place ships on "Ships and players".
+- A sound for a speech line is copied in by typing its path; there is no file picker for it.
+
+### Where the editor keeps its settings
+
+The editor remembers the game you located, the list of recent mods (under "Recent mods" on the Start screen, with "Forget" for a
+folder that has gone) and the GitHub update option. These are small files in an `editor` folder inside your OpenProcyon folder,
+next to the imported game. Deleting that folder resets them; your mods and your game are not touched.
+
+### Reporting a bug
+
+Open an issue on the editor's [issue page](https://github.com/DeraymaekerThibault/OpenProcyon-editor/issues). Say:
+
+- what you did, step by step, and what you expected;
+- the exact message (hover the bottom line to read it whole);
+- your system, the editor's version and the game's version (the "Game: OpenProcyon ..." line of the Play-test tab).
+
+Never attach game files, files converted from the game, or screenshots that show the game's art: the project cannot take them.
+A screenshot of the editor's panels, your own model, or a mod made only of your own work is fine.
+
+## 10. Keyboard and mouse
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+S | Save. Works while you are typing in a box. |
+| Ctrl+Z | Undo. While a text box has the keyboard, it undoes your typing in that box instead. |
+| Ctrl+Shift+Z or Ctrl+Y | Redo (not while typing in a box). |
+| Ctrl+1 to Ctrl+6 | Show the Mod, Ships, Weapons, Maps, Missions or Play-test tab (not while typing in a box). |
+| Delete | Maps tab, with the mouse over the plan or the 3D view: delete the selection. While editing a nebula: delete the picked corner. |
+| Esc | Stop placing (Maps plan, 3D ship view, mission plan), stop drawing a nebula, or cancel a drag in progress. |
+| Shift + click | Add to the selection. While placing scenery or mines: keep placing. |
+| Ctrl + click | Add a thing to the selection, or take it out. |
+| Enter | In a box with a button next to it ("new map id", "New mission", a new task or entry name): the same as the button. |
+
+| Mouse | Plan (Maps, Missions) | 3D ship view | 3D map view |
+| --- | --- | --- | --- |
+| Wheel | Zoom | Zoom | Zoom |
+| Right drag | Move the view | Turn the view | Turn the view |
+| Middle drag | Move the view | Turn the view | Move the view |
+| Left click | Select | Select a point, or place one | Select |
+| Left drag | Move the selection, or draw a selection box | Drag a point's arrow | Drag the blue arrow: height |
+
+## 11. Glossary
+
+- **Your game**: your own copy of *Treasure Planet: Battle at Procyon*, as OpenProcyon imported it. The editor only reads it.
+- **Mod**: a folder of your own that changes or adds to the game. OpenProcyon loads it over your game.
+- **Original**: a ship, weapon, map or mission as it is in your game.
+- **Changed**: an original that your mod changes; the mod keeps only the changes.
+- **Added**: something only your mod has.
+- **Parent**: what a changed or derived entry is built on: the original, or the ship it is "Based on".
+- **Required field** (`*`): a field a new entry must set before the game loads it.
+- **Error / warning**: the game will not load that part / it loads, but something looks wrong.
+- **Mount** (gun point): a named place on a ship's hull where a gun sits.
+- **Volume**: an area drawn on a mission plan; rules ask whether ships are inside it.
+- **Group**: a named set of ships and objects that rules talk about.
+- **Rule**: "when these conditions hold, do these actions", in a mission or skirmish script.
+- **Task**: an objective the player sees; "Required" tasks decide victory when the mission ends that way.
+- **Template**: a ready-made set of rules and tasks you fill in ("Reach a point" and others).
+
+## 12. For the curious
+
+A mod is a folder of plain text files (JSON) and your own models and sounds. You never need to open them, but you can: the editor
+notices when another program changes them. Each field's hover text gives its key in those files, and each problem's hover gives
+the file and the field.
+
+Two settings, read from the environment or from a `.env` file in the folder the editor starts from, override where the editor
+looks: `PROCYON_ASSETS` names the imported game's folder, and `PROCYON_GAME_BIN` names the OpenProcyon game for play-testing (it
+wins over "Locate the game"). The README has the details.
