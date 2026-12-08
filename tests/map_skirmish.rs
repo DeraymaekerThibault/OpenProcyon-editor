@@ -115,24 +115,27 @@ fn the_checklist_says_why_a_map_does_not_list() {
     assert!(list.iter().any(|c| !c.ok && c.text.contains("skirmish")));
     assert!(!sk::lists_and_starts(&map));
     map["skirmish"] = json!(true);
-    assert!(failing(&map).iter().any(|t| t.contains("playable player")), "{:?}", failing(&map));
+    assert!(failing(&map).iter().any(|t| t.contains("no players")), "{:?}", failing(&map));
     map["players"] = json!([doc::new_player("A", 0, [0.0, 0.0, 0.0])]);
     map["players"][0]["playable"] = json!(true);
     map["teams"] = json!([doc::new_team("T1"), doc::new_team("T2")]);
     assert!(failing(&map).iter().any(|t| t.contains("opponent")), "one playable player has no opponent");
     map["players"] = json!([map["players"][0].clone(), doc::new_player("B", 1, [50.0, 0.0, 0.0])]);
     map["players"][1]["playable"] = json!(true);
-    // a historical map needs ships for its players; an open one does not
-    assert!(failing(&map).iter().any(|t| t.contains("placed ships")), "{:?}", failing(&map));
+    // a historical map needs ships for its players (the engine's lobby_check); an open one does not
+    assert_eq!(authoring::lobby_check(&map).without_ships, [0, 1]);
+    assert!(failing(&map).iter().any(|t| t.contains("no entry of `ships` names it")), "{:?}", failing(&map));
     map["assemble"] = json!(true);
+    map["teams"] = json!([doc::new_team("T1"), doc::new_team("T2")]);
     assert!(sk::lists_and_starts(&map), "{:?}", failing(&map));
+    assert!(authoring::lobby_check(&map).problems.is_empty());
     // the same team: no opponent
     map["players"][1]["team"] = json!(0);
-    assert!(!sk::has_opponent(&map));
+    assert!(!authoring::lobby_check(&map).opponent && !sk::lists_and_starts(&map));
     // teamless players fight each other
     map["players"][0]["team"] = json!(-1);
     map["players"][1]["team"] = json!(-1);
-    assert!(sk::has_opponent(&map));
+    assert!(authoring::lobby_check(&map).opponent);
     // a player without a start
     map["players"][1].as_object_mut().unwrap().remove("start");
     assert!(failing(&map).iter().any(|t| t.contains("start")));
@@ -411,15 +414,19 @@ fn play_in_lobby_uses_the_lobby_launch_of_the_play_test() {
 }
 
 #[test]
-fn the_checklist_flags_a_team_without_race_as_a_hint_and_new_teams_get_one() {
+fn the_checklist_has_the_engines_team_race_problem_on_an_open_map_and_new_teams_get_a_race() {
     let mut map = doc::new_map("m");
+    map["skirmish"] = json!(true);
+    map["assemble"] = json!(true);
     map["teams"] = json!([{"name_id": "NAVY"}, doc::new_team("T2")]);
-    let item = |m: &Value| sk::checklist(m).into_iter().find(|c| c.text.contains("every team has a race")).expect("the item is there when the map has teams");
-    let c = item(&map);
-    assert!(!c.ok && !c.blocking && c.hint.contains("NAVY") && !c.hint.contains("T2"), "{c:?}");
+    let race = |m: &Value| sk::checklist(m).into_iter().filter(|c| c.text.contains("has no `race`")).collect::<Vec<_>>();
+    let found = race(&map);
+    assert!(found.len() == 1 && !found[0].ok && found[0].blocking && found[0].text.contains("NAVY"), "{found:?}");
     map["teams"][0]["race"] = json!(0);
-    assert!(item(&map).ok);
-    assert!(sk::checklist(&doc::new_map("m")).iter().all(|c| !c.text.contains("every team has a race")), "no teams, no item");
+    assert!(race(&map).is_empty());
+    map["teams"][0].as_object_mut().unwrap().remove("race");
+    map["alliance_change"] = json!(true);
+    assert!(race(&map).is_empty(), "free-for-all: the players pick their fleet types");
 }
 
 // ---- the outcome of a play-test (round 4, step 9) ----
@@ -443,16 +450,17 @@ fn play_in_lobby_asks_the_play_test_tab_for_the_map_with_the_lobby_settings() {
 
 // ---- a new map plays at once ----
 
-/// What a play-test or the lobby needs of a map at once: listed, open, at least two playable players on distinct teams (each team
-/// with a race) at distinct starts. The engine's mod check does not ask for players (yet), so this is asserted here too.
+/// What a play-test or the lobby needs of a map at once: listed, open, the engine's lobby check finds nothing (players, an opponent,
+/// each team's race), at least two playable players on distinct teams, at distinct starts.
 fn assert_plays(map: &Value) {
     assert!(doc::skirmish(map) && doc::assemble(map), "listed and open: {map}");
     assert!(sk::lists_and_starts(map), "{:?}", sk::checklist(map));
+    let lobby = authoring::lobby_check(map);
+    assert!(lobby.listed && lobby.opponent && lobby.problems.is_empty(), "{lobby:?}");
     let playable: Vec<&Value> = doc::players(map).iter().filter(|x| doc::player_playable(x)).collect();
     assert!(playable.len() >= 2, "two playable players: {map}");
     let teams: std::collections::BTreeSet<i64> = playable.iter().filter_map(|x| doc::player_team(x)).collect();
     assert_eq!(teams.len(), playable.len(), "each on a team of its own: {map}");
-    assert!(teams.iter().all(|&t| doc::teams(map).get(t as usize).and_then(doc::team_race).is_some()), "every team exists and has a race: {map}");
     let starts: Vec<String> = playable.iter().map(|x| format!("{:?}", doc::player_start(x).expect("a start"))).collect();
     assert_eq!(starts.iter().collect::<std::collections::BTreeSet<_>>().len(), starts.len(), "starts apart: {starts:?}");
 }

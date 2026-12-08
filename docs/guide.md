@@ -391,7 +391,9 @@ here: a mission's ships are in the Missions tab.
    on an original map, tick them. Leave "Open map" ticked to let the players pick their fleets in the lobby, or untick it for set
    fleets: then each playable player gets the ships you place for it (see "Set fleets" above).
 3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
-   be. Each says what to do.
+   be. Each says what to do. The red lines are the game's own lobby check (the same one the game runs when it lists the map and
+   starts it): no players, no playable player, no opponent, a set-fleet player without ships, a team without a race on an open
+   map. The yellow lines (a player without a start, a map without a name) are the editor's advice.
 4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,
    click "Add end rule", give it a "Name", choose the "Winner", and add conditions with "Add condition".
 5. Under "Play", set "Computers", "Points" and "Fleet limit", then click "Save" at the top left.

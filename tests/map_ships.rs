@@ -49,7 +49,8 @@ fn a_set_fleet_map_built_in_the_editor_passes_the_mod_check_and_every_playable_p
     assert_eq!(doc::players(merged_view(&p, "fleet").unwrap()).iter().filter(|pl| doc::player_playable(pl)).count(), 2);
     // before any ship the lobby checklist says the set fleets are missing
     let map = merged_view(&p, "fleet").unwrap().clone();
-    assert!(sk::checklist(&map).iter().any(|c| !c.ok && c.text.contains("placed ships")), "{:?}", sk::checklist(&map));
+    assert_eq!(authoring::lobby_check(&map).without_ships, [0, 1]);
+    assert!(sk::checklist(&map).iter().any(|c| !c.ok && c.blocking && c.text.contains("no entry of `ships` names it")), "{:?}", sk::checklist(&map));
     for (i, x) in [(0, -180.0), (1, 180.0)] {
         let at = add_ship(&mut p, "fleet", Some(i), Some("Ship_A"), [x, 10.0]).unwrap();
         assert_eq!(at, i);
@@ -60,10 +61,9 @@ fn a_set_fleet_map_built_in_the_editor_passes_the_mod_check_and_every_playable_p
         assert!(doc::id(s).is_some() && doc::kind(s) == Some("Ship_A") && doc::ship_player(s) == Some(i as u64) && doc::pos(s).is_some(), "{s}");
     }
     assert!(doc::duplicate_ids(&map).is_empty());
-    // every playable player owns a ship (v0.3.1's check does not say so; engine PR #915's lobby_check will)
-    for (i, pl) in doc::players(&map).iter().enumerate().filter(|(_, pl)| doc::player_playable(pl)) {
-        assert!(doc::ships(&map).iter().any(|s| doc::ship_player(s) == Some(i as u64)), "player {i} ({pl}) has no ship");
-    }
+    // every playable player owns a ship: the engine's lobby check finds nothing
+    let lobby = authoring::lobby_check(&map);
+    assert!(lobby.listed && lobby.without_ships.is_empty() && lobby.problems.is_empty(), "{lobby:?}");
     assert!(sk::checklist(&map).iter().all(|c| c.ok || !c.blocking), "{:?}", sk::checklist(&map));
     let r = p.save();
     assert!(r.errors.is_empty(), "{:?}", r.errors);
