@@ -159,6 +159,24 @@ fn the_maps_toolbar_is_in_labelled_groups_in_reading_order() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// UX review: one line under the toolbar says what a click on the plan does now; choosing a placing tool changes it, in place.
+#[test]
+fn the_mode_line_says_what_a_click_does_and_changes_when_a_tool_is_chosen() {
+    let (mut rig, root) = maps_tab("mode-line", 1000.0);
+    show_map(&mut rig, "red");
+    let line = |rig: &Rig<Tab>| rig.texts().into_iter().find(|d| d.text.starts_with("Click ")).unwrap_or_else(|| panic!("no mode line"));
+    let idle = line(&rig);
+    assert!(idle.text.starts_with("Click something to select it"), "{}", idle.text);
+    assert!(!rig.texts().iter().any(|d| d.text == "Nothing selected."), "the selection is said on the mode line, not a line of its own");
+    rig.click_text("Scenery...");
+    let item = rig.texts().into_iter().find(|d| d.text.starts_with("Isle_A")).expect("Isle_A is offered").text;
+    rig.click_text(&item);
+    let placing = line(&rig);
+    assert!(placing.text.starts_with("Click the plan to place Isle_A."), "{}", placing.text);
+    assert_eq!(placing.rect.min.y, idle.rect.min.y, "the mode line stays where it was");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---- step 7: the Missions tab at narrow and wide sizes ----
 
 /// The Missions tab of a small mission (`m`: two players, two ships, a volume, a point, two rules) in a window `w` wide.

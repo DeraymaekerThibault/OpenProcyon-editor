@@ -283,9 +283,17 @@ pub fn describe(map: &Value, scene: &Scene, sel: &Selection, dz: f64) -> String 
             let (Some(e), which) = (entry(map, *r), r.array()) else { return "Nothing selected.".into() };
             let p = position(e, which).unwrap_or([0.0; 3]);
             let name = label(e, which);
-            format!("{} {}: x {:.1}, y {:.1}, z {:.1}, heading {:.0} deg", which.key(), name, p[0], p[1], p[2] + dz, heading(e, which).to_degrees())
+            let noun = match which {
+                Array::Objects => "Scenery",
+                Array::Ships => "Ship",
+                Array::Mines => "Mine",
+                Array::Players => "Start of",
+                Array::Teams => "Team",
+                Array::Nebulae => "Nebula",
+            };
+            format!("{noun} {name}: x {:.1}, y {:.1}, z {:.1}, heading {:.0} deg", p[0], p[1], p[2] + dz, heading(e, which).to_degrees())
         }
-        many => format!("{} entries selected", many.len()),
+        many => format!("{} things selected", many.len()),
     }
 }
 
@@ -478,8 +486,8 @@ mod tests {
         let sc = build_scene(&m);
         assert_eq!(markers_of(&sc, &[Ref::new(Array::Mines, 0), Ref::new(Array::Objects, 2)]), vec![3]);
         assert_eq!(describe(&m, &sc, &sel(&[]), 0.0), "Nothing selected.");
-        assert_eq!(describe(&m, &sc, &sel(&[0, 1]), 0.0), "2 entries selected");
-        assert!(describe(&m, &sc, &sel(&[1]), 0.0).starts_with("objects Rock #2: x 100.0, y 0.0"));
+        assert_eq!(describe(&m, &sc, &sel(&[0, 1]), 0.0), "2 things selected");
+        assert!(describe(&m, &sc, &sel(&[1]), 0.0).starts_with("Scenery Rock #2: x 100.0, y 0.0"));
     }
 
     #[test]
@@ -489,6 +497,6 @@ mod tests {
         assert!(describe(&m, &sc, &sel(&[0]), 0.0).contains("z 4.0"));
         assert!(describe(&m, &sc, &sel(&[0]), 2.5).contains("z 6.5"), "the drag's preview is added to the entry's z");
         assert!(describe(&m, &sc, &sel(&[0]), -6.0).contains("z -2.0"));
-        assert_eq!(describe(&m, &sc, &sel(&[0, 1]), 2.5), "2 entries selected");
+        assert_eq!(describe(&m, &sc, &sel(&[0, 1]), 2.5), "2 things selected");
     }
 }

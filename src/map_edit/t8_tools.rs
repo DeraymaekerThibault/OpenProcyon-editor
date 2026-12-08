@@ -72,6 +72,22 @@ impl Tools {
         std::mem::take(&mut self.reveal).then_some(true)
     }
 
+    /// What a click on the plan does while a tool is on (the tab's mode line), `None` while none is.
+    pub fn mode_text(&self) -> Option<String> {
+        if let Some(ty) = &self.mine_armed {
+            return Some(format!("Click the plan to place a mine {ty}. Shift places more than one; Esc stops."));
+        }
+        match self.mode {
+            Mode::Off => None,
+            Mode::Draw => {
+                Some(format!("Click the points of nebula {} on the plan ({} so far); click the first point again to finish. Esc stops.", self.name.trim(), self.draft.len()))
+            }
+            Mode::Edit => {
+                Some(format!("Nebula {}: drag a point to move it, click an edge to add one, Delete removes the picked point. Done (at the right) stops.", self.rename.trim()))
+            }
+        }
+    }
+
     /// The error or the info of the last action, once: the tab shows it on its status line.
     pub fn take_message(&mut self) -> Option<Result<String, String>> {
         match self.error.take() {
@@ -146,7 +162,7 @@ pub fn add_tools(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &s
         t.reveal = true;
         t.name = nebula::free_name(&names);
         t.error = None;
-        t.info = format!("Click the points of {} on the plan; click the first point again or Close nebula to finish. Esc stops.", t.name);
+        t.info.clear();
         armed = true;
     }
     armed
@@ -240,11 +256,8 @@ fn mine_picker(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) ->
     });
     let Some(ty) = arm else { return false };
     t.stop();
-    t.info = if mines::is_known(project, id, &ty) {
-        format!("Click on the plan to place {ty} (hold Shift to place more than one).")
-    } else {
-        format!("{ty} is not a mine type your game lists (PROVISIONAL): placed as typed. Click on the plan.")
-    };
+    // what a click does now is on the mode line; a type the game does not list is said once
+    t.info = if mines::is_known(project, id, &ty) { String::new() } else { format!("{ty} is not a mine type your game lists (PROVISIONAL): placed as typed.") };
     t.error = None;
     t.mine_armed = Some(ty);
     true

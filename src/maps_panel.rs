@@ -217,7 +217,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     });
     let Some(id) = st.map.clone() else {
         ui.label("Pick a map in the list at the left, or make a new one there.");
-        message(ui, st);
+        message(ui, st, "");
         return;
     };
     // The side column (the inspector): the map's settings, the skirmish section and the players, each folded away until asked for,
@@ -346,8 +346,15 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             act = Some(Act::Turn(yaw));
         }
     });
-    ui.add(egui::Label::new(selection_text.as_str()).truncate()).on_hover_text(selection_text.as_str());
-    message(ui, st);
+    if st.v3.on {
+        crate::layout::group_row(ui, "3D view", "The 3D view's own tools", |ui| {
+            crate::map::view3d::toolbar(ui, &mut st.v3);
+            crate::map::docks::toolbar(ui, &mut st.t12); // T12
+        });
+    }
+    // The mode line: what a click on the plan does now, then the last message.
+    let mode = mode_text(st, &selection_text);
+    message(ui, st, &mode);
     // T7: a player picked in the side column selects its start on the plan
     if let Some(r) = st.players.take_plan_select() {
         st.select_next = vec![r];
@@ -359,12 +366,6 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
 
     // T9 begin: the 2D plan or the 3D view. The 3D branch does what the plan's does below (the buttons' actions, the players' action)
     // against the same selection and returns; everything after this block is the plan.
-    if st.v3.on {
-        crate::layout::group_row(ui, "3D view", "The 3D view's own tools", |ui| {
-            crate::map::view3d::toolbar(ui, &mut st.v3);
-            crate::map::docks::toolbar(ui, &mut st.t12); // T12
-        });
-    }
     if st.v3.on {
         st.v3.feed(&project.root, &id, map, &scene, &st.sel, (st.view.snap.grid, st.view.world_half));
         // T12 begin: the scenery-points panel above the canvas; what it asks the project to write is done below with the other changes
@@ -499,14 +500,42 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // T8 end
 }
 
-/// The status line (error or info), one line of height always ([`crate::layout::status_line`]).
-fn message(ui: &mut egui::Ui, st: &State) {
-    let (text, colour) = match (&st.error, st.info.is_empty()) {
-        (Some(e), _) => (e.as_str(), Some(crate::theme::DANGER)),
-        (None, false) => (st.info.as_str(), None),
-        _ => ("", None),
+/// The mode line, one line of height always ([`crate::layout::status_line_parts`]): an error first, in red; else `mode` (what a
+/// click does now, [`mode_text`]) and the last message, weaker.
+fn message(ui: &mut egui::Ui, st: &State, mode: &str) {
+    let sep = |a: &str, b: &str| if a.is_empty() || b.is_empty() { "" } else { "   " }.to_string();
+    let parts = match &st.error {
+        Some(e) => vec![egui::RichText::new(e).color(crate::theme::DANGER), egui::RichText::new(sep(e, mode)), egui::RichText::new(mode).weak()],
+        None => vec![egui::RichText::new(mode), egui::RichText::new(sep(mode, &st.info)), egui::RichText::new(&st.info).weak()],
     };
-    crate::layout::status_line(ui, text, colour);
+    crate::layout::status_line_parts(ui, &parts);
+}
+
+/// What a click on the plan (or in the 3D view) does right now, in one sentence: the placing tool that is on, else what selecting
+/// and dragging do. `selection` is [`view2d::describe`] of the selection.
+fn mode_text(st: &State, selection: &str) -> String {
+    let selected = !st.sel.is_empty();
+    if st.v3.on {
+        return if selected {
+            format!("{selection}. Drag the blue arrow to change its height.")
+        } else {
+            "Click a thing to select it (Shift adds, Ctrl toggles); right drag orbits the camera.".into()
+        };
+    }
+    if let Some(t) = st.t8.mode_text() {
+        return t;
+    }
+    match (st.players.armed, &st.place) {
+        (Some(players::Arm::NewPlayer), _) => return "Click the plan where the new player's start goes. Esc stops.".into(),
+        (Some(players::Arm::StartOf(_)), _) => return "Click the plan where the selected player's start goes. Esc stops.".into(),
+        (None, Some(ty)) => return format!("Click the plan to place {ty}. Shift places more than one; Esc stops."),
+        (None, None) => {}
+    }
+    if selected {
+        format!("{selection}. Drag to move it; the orange handle turns it.")
+    } else {
+        "Click something to select it; drag to move it, or drag on empty space to select several.".into()
+    }
 }
 
 /// The result of a change: the error line, or the info line with `ok`.
@@ -665,7 +694,7 @@ fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) -> bool {
     st.cat = if rescan { None } else { cat };
     let Some(t) = chosen else { return false };
     st.error = None;
-    st.info = format!("Click on the plan to place {t}.");
+    st.info.clear(); // what a click does now is on the mode line
     st.place = Some(t);
     true
 }
@@ -879,7 +908,7 @@ mod tests {
             let mut h = 0.0;
             ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() }, |ui| {
                 let before = ui.cursor().min.y;
-                message(ui, &st);
+                message(ui, &st, &mode_text(&st, ""));
                 h = ui.cursor().min.y - before;
             })
             .textures_delta
@@ -1118,6 +1147,30 @@ mod tests {
         rig.frame(vec![]);
         rig.frame(vec![]);
         assert_eq!(rig.st.rect.min.y, top, "drawing a nebula does not move the plan");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_mode_line_says_what_a_click_does_for_each_tool() {
+        let (root, mut rig) = Rig::new("mode");
+        rig.open_red();
+        let mode = |rig: &Rig| mode_text(&rig.st, "Scenery Isle_A #1: x -100.0");
+        assert!(mode(&rig).starts_with("Click something to select it"), "{}", mode(&rig));
+        rig.st.place = Some("Rock_B".into());
+        assert_eq!(mode(&rig), "Click the plan to place Rock_B. Shift places more than one; Esc stops.");
+        rig.st.place = None;
+        rig.st.t8.arm_mine("Bullet_StarMine_Med");
+        assert!(mode(&rig).starts_with("Click the plan to place a mine Bullet_StarMine_Med."), "{}", mode(&rig));
+        rig.st.t8.start_draw("Storm");
+        assert!(mode(&rig).starts_with("Click the points of nebula Storm on the plan (0 so far)"), "{}", mode(&rig));
+        rig.st.t8.stop();
+        rig.st.players.armed = Some(players::Arm::NewPlayer);
+        assert!(mode(&rig).contains("new player's start"), "{}", mode(&rig));
+        rig.st.players.armed = None;
+        rig.st.sel.add(0);
+        assert!(mode(&rig).starts_with("Scenery Isle_A #1: x -100.0. Drag to move it"), "{}", mode(&rig));
+        rig.st.v3.on = true;
+        assert!(mode(&rig).contains("blue arrow"), "{}", mode(&rig));
         let _ = std::fs::remove_dir_all(&root);
     }
 
