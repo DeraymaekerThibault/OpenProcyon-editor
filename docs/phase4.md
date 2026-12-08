@@ -214,7 +214,7 @@ new crew place has no `rot`. `--points` starts the view in this mode (screenshot
 
 The play-test runs the check on a thread, shows its errors and warnings in the panel, starts the game when there are no errors (or the
 check could not run) and otherwise holds the launch back until "Launch anyway". `--only-mod` (the engine's `modding::ONLY_MOD`, in the
-pinned `f91542f`) is passed by default ("Load only this mod" is ticked; untick it to see the other enabled mods the game then loads).
+pinned `f91542f`) is passed by default ("Leave out your other mods" is ticked; untick it to see the other enabled mods the game then loads).
 This closes engine requirement 12.
 
 **T10 as built** (`src/map/skirmish.rs`, the "Skirmish" section of the Maps tab; `tests/map_skirmish.rs`).
