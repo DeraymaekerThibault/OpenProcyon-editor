@@ -206,15 +206,15 @@ pub fn check_new_id(id: &str) -> Result<(), String> {
 }
 
 /// The id of the import's ship whose `model.glb` is byte for byte `bytes`, if any (a mod must not ship the game's own models).
-/// Compares sizes first.
 pub fn retail_glb_match(bytes: &[u8], import: &Path) -> Option<String> {
-    for id in list_dirs(&import.join("ships")) {
-        let p = import.join("ships").join(&id).join("model.glb");
-        if std::fs::metadata(&p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(&p).is_ok_and(|b| b == bytes) {
-            return Some(id);
-        }
-    }
-    None
+    let ids = list_dirs(&import.join("ships"));
+    let found = identical_file(bytes, ids.iter().map(|id| import.join("ships").join(id).join("model.glb")))?;
+    found.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned())
+}
+
+/// The first of `files` whose content is byte for byte `bytes` (sizes are compared first); the game's own models are refused with it.
+pub fn identical_file<P: AsRef<Path>>(bytes: &[u8], files: impl IntoIterator<Item = P>) -> Option<P> {
+    files.into_iter().find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(p).is_ok_and(|b| b == bytes))
 }
 
 fn list_dirs(dir: &Path) -> Vec<String> {

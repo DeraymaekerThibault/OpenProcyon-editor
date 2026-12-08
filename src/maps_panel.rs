@@ -47,7 +47,8 @@ pub struct State {
     outlines: crate::map::outline::Cache,
     /// The scenery type being placed: the next click on empty space adds one.
     place: Option<String>,
-    cat: Option<(PathBuf, Catalogue)>,
+    /// The scenery catalogue: the project root it was scanned for, the [`Project::cache_key`] its collision flags follow, and it.
+    cat: Option<(PathBuf, crate::project::CacheKey, Catalogue)>,
     turn_deg: f32,
     // T6 hook (map settings): the form's own state.
     settings: settings::State,
@@ -169,10 +170,18 @@ impl State {
 
     /// The scenery catalogue of the project's overlay, scanned when first asked for (or after `rescan`).
     fn catalogue(&mut self, project: &Project, rescan: bool) -> &Catalogue {
-        if rescan || self.cat.as_ref().is_none_or(|(root, _)| *root != project.root) {
-            self.cat = Some((project.root.clone(), catalogue::scan(&project.root)));
+        let fresh = rescan || self.cat.as_ref().is_none_or(|(root, _, _)| *root != project.root);
+        // the disk is scanned again only on a rescan or another root; the collision flags follow every edit, undo and redo, as an
+        // open collision document (an import's entry not saved yet, or one an undo took back) says more than the disk
+        if fresh || self.cat.as_ref().is_some_and(|(_, key, _)| *key != project.cache_key()) {
+            let mut cat = match self.cat.take() {
+                Some((_, _, cat)) if !fresh => cat,
+                _ => catalogue::scan(&project.root),
+            };
+            crate::map::browser::collision_as_edited(&mut cat, project);
+            self.cat = Some((project.root.clone(), project.cache_key(), cat));
         }
-        &self.cat.as_ref().expect("scanned just now").1
+        &self.cat.as_ref().expect("scanned just now").2
     }
 }
 
@@ -505,7 +514,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     st.browser.previews.set_root(&project.root);
     st.browser.previews.pump();
     st.catalogue(project, false);
-    let cat = &st.cat.as_ref().expect("scanned just now").1;
+    let cat = &st.cat.as_ref().expect("scanned just now").2;
     let outlines = st.outlines.get((project.cache_key(), id.clone()), map, &scene, cat, &mut st.browser.previews);
     if st.browser.previews.busy() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
@@ -883,7 +892,7 @@ fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
     st.browser.previews.set_root(&project.root);
     st.browser.previews.pump();
     st.catalogue(project, false);
-    let cat = &st.cat.as_ref().expect("scanned just now").1;
+    let cat = &st.cat.as_ref().expect("scanned just now").2;
     let own = own_scenes(project);
     let plan = if st.rect.is_positive() { st.rect } else { ctx.content_rect() };
     match crate::map::browser::window(ctx, &mut st.browser, cat, &own, st.place.as_deref(), plan) {
@@ -903,7 +912,7 @@ fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
     }
 }
 
-/// "Add a scenery model...": copies `file` into the mod, scans again and shows the new type in the browser (or says why not there).
+/// "Import scenery model (.glb)...": copies `file` into the mod with its collision, scans again and shows the new type in the browser (or says why not there).
 fn import_scenery(st: &mut State, project: &mut Project, file: &std::path::Path) {
     let r = crate::map::browser::import_model(project, file);
     if let Ok(name) = &r {
@@ -1249,8 +1258,8 @@ mod tests {
         let (root, mut rig) = Rig::new("place");
         rig.open_red();
         // the import's map has keyed entries (every object has an id), so a placed object is a keyed add
-        rig.st.cat = Some((rig.project().root.clone(), catalogue::scan(&rig.project().root)));
-        assert!(rig.st.cat.as_ref().unwrap().1.find("Isle_A").is_some(), "the catalogue comes from the overlay");
+        rig.st.cat = Some((rig.project().root.clone(), rig.project().cache_key(), catalogue::scan(&rig.project().root)));
+        assert!(rig.st.cat.as_ref().unwrap().2.find("Isle_A").is_some(), "the catalogue comes from the overlay");
         rig.st.place = Some("Isle_A".into());
         let at = rig.at([0.0, -150.0]);
         rig.click(at);
@@ -1269,7 +1278,7 @@ mod tests {
         );
         rig2.ps.project.as_mut().unwrap().rebuild().unwrap();
         rig2.open_red();
-        rig2.st.cat = Some((rig2.project().root.clone(), catalogue::scan(&rig2.project().root)));
+        rig2.st.cat = Some((rig2.project().root.clone(), rig2.project().cache_key(), catalogue::scan(&rig2.project().root)));
         rig2.st.place = Some("Isle_A".into());
         let at = rig2.at([0.0, -150.0]);
         rig2.click(at);
@@ -1287,8 +1296,8 @@ mod tests {
         std::fs::write(&glb, b"").unwrap();
         rig.project().rebuild().unwrap();
         rig.open_red();
-        rig.st.cat = Some((rig.project().root.clone(), catalogue::scan(&rig.project().root)));
-        let t = rig.st.cat.as_ref().unwrap().1.find("Own_Isle").cloned().expect("the model is offered as a type");
+        rig.st.cat = Some((rig.project().root.clone(), rig.project().cache_key(), catalogue::scan(&rig.project().root)));
+        let t = rig.st.cat.as_ref().unwrap().2.find("Own_Isle").cloned().expect("the model is offered as a type");
         assert_eq!((t.scene(), t.uses), (Some("Own_Isle"), 0));
         rig.st.place = Some("Own_Isle".into());
         let at = rig.at([0.0, -150.0]);
@@ -1313,7 +1322,7 @@ mod tests {
         assert_eq!(rig.st.browser.shown.as_deref(), Some("Own_Rock"));
         assert!(root.join("mod/models/scenery/Own_Rock.glb").is_file());
         rig.frame(vec![]);
-        let t = rig.st.cat.as_ref().unwrap().1.find("Own_Rock").cloned().expect("scanned again");
+        let t = rig.st.cat.as_ref().unwrap().2.find("Own_Rock").cloned().expect("scanned again");
         assert!(own_scenes(rig.project()).contains("Own_Rock") && t.uses == 0);
         // the same name again is refused, the reason kept for the window
         import_scenery(&mut rig.st, rig.ps.project.as_mut().unwrap(), &f);
