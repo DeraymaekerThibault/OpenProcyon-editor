@@ -386,7 +386,8 @@ impl<'a> St<'a> {
                 }
                 let len = arr.map_or(0, Vec::len);
                 let item_node = prefix.get(len).or(items.as_deref());
-                if !self.ctx.read_only && ui.add_enabled(max.is_none_or(|m| len < m), egui::Button::new("Add item")).clicked() {
+                if !self.ctx.read_only && crate::layout::add_if(ui, max.is_none_or(|m| len < m), "The list is full: remove an item first.", egui::Button::new("Add item")).clicked()
+                {
                     let item = item_node.map_or(Value::Null, model::default_value);
                     self.out.extend(model::array_add(ptr, value, item));
                 }
@@ -405,7 +406,8 @@ impl<'a> St<'a> {
             }
             let free = !name.is_empty() && !value.and_then(Value::as_object).is_some_and(|m| m.contains_key(&name));
             let enter = crate::layout::entered(ui, &r);
-            if ui.add_enabled(free, egui::Button::new("Add")).clicked() || (enter && free) {
+            let why = if name.is_empty() { "Type the new entry's name in the box first." } else { "An entry of that name exists already: type another." };
+            if crate::layout::add_if(ui, free, why, egui::Button::new("Add")).clicked() || (enter && free) {
                 self.out.extend(model::map_add(ptr, value, &name, model::default_value(vnode)));
                 ui.data_mut(|d| d.remove_temp::<String>(key));
             }
@@ -480,7 +482,7 @@ impl<'a> St<'a> {
         }
         let parent_value = doc.pointer(parent);
         let can = name != key && !name.is_empty() && !parent_value.and_then(Value::as_object).is_some_and(|m| m.contains_key(&name));
-        if ui.add_enabled(can, egui::Button::new("Rename")).clicked()
+        if crate::layout::add_if(ui, can, "Type a new name, not used by another entry, in the box first.", egui::Button::new("Rename")).clicked()
             && let Some(obj) = parent_value
         {
             self.out.extend(model::rename_key(parent, obj, key, &name));
@@ -501,10 +503,10 @@ impl<'a> St<'a> {
         let doc = self.doc;
         let Some(arr) = doc.pointer(parent) else { return };
         let len = arr.as_array().map_or(0, Vec::len);
-        if ui.add_enabled(i > 0, egui::Button::new("Up")).clicked() {
+        if crate::layout::add_if(ui, i > 0, "Already first.", egui::Button::new("Up")).clicked() {
             self.out.extend(model::array_move(parent, arr, i, -1));
         }
-        if ui.add_enabled(i + 1 < len, egui::Button::new("Down")).clicked() {
+        if crate::layout::add_if(ui, i + 1 < len, "Already last.", egui::Button::new("Down")).clicked() {
             self.out.extend(model::array_move(parent, arr, i, 1));
         }
         if ui.button("Remove").clicked() {
@@ -647,11 +649,11 @@ impl<'a> St<'a> {
                 }
                 let more = max.is_none_or(|m| arr.len() < m);
                 let fewer = arr.len() > min.unwrap_or(0);
-                if (more || fewer) && ui.add_enabled(more, egui::Button::new("+").small()).clicked() {
+                if (more || fewer) && crate::layout::add_if(ui, more, "The list is full.", egui::Button::new("+").small()).clicked() {
                     let new = item.map_or(json!(0), model::default_value);
                     self.out.extend(model::array_add(ptr, Some(v), new));
                 }
-                if (more || fewer) && ui.add_enabled(fewer, egui::Button::new("-").small()).clicked() {
+                if (more || fewer) && crate::layout::add_if(ui, fewer, "The list cannot be shorter.", egui::Button::new("-").small()).clicked() {
                     self.out.extend(model::array_remove(ptr, v, arr.len() - 1));
                 }
             }

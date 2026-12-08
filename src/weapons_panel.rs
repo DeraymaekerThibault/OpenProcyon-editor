@@ -268,6 +268,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         // above the list, always drawn: it does not move when an entry is reverted
         if ui
             .add_enabled(project.docs[i].can_revert(), egui::Button::new(format!("Revert all {}s to retail", table.word())))
+            .on_disabled_hover_text("Nothing to revert: the mod changes nothing in this table yet.")
             .on_hover_text("Take every change of the mod in this table back (one undo step); saving deletes the file when nothing is left")
             .clicked()
         {
@@ -319,7 +320,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Err(e) => st.status = e,
                     }
                 }
-                if ui.add_enabled(st.selected.is_some(), egui::Button::new("Duplicate selected")).clicked()
+                if crate::layout::add_if(ui, st.selected.is_some(), "Select an entry in the list first.", egui::Button::new("Duplicate selected")).clicked()
                     && let Some(from) = st.selected.clone()
                 {
                     match duplicate_edits(&project.docs[i].edited, &from, &st.new_names[table as usize]) {
@@ -353,6 +354,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         let changed = doc.base.get(&name).is_some_and(|b| b != entry);
                         if ui
                             .add_enabled(changed, egui::Button::new(format!("Revert {name} to retail")))
+                            .on_disabled_hover_text("Nothing to revert: this entry is as in the game.")
                             .on_hover_text("Put this entry back to the game's values (one undo step); the mod then holds no change of it")
                             .clicked()
                         {

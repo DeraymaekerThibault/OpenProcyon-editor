@@ -161,10 +161,10 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                     ui.colored_label(crate::theme::WARNING, "replaces the retail mission, not listed");
                 }
             }
-            if ui.add_enabled(i > 0, egui::Button::new("Up").small()).clicked() {
+            if crate::layout::add_if(ui, i > 0, "Already first.", egui::Button::new("Up").small()).clicked() {
                 moves.push((i, Some(i - 1)));
             }
-            if ui.add_enabled(i < last, egui::Button::new("Down").small()).clicked() {
+            if crate::layout::add_if(ui, i < last, "Already last.", egui::Button::new("Down").small()).clicked() {
                 moves.push((i, Some(i + 1)));
             }
             if ui.small_button("Remove").clicked() {

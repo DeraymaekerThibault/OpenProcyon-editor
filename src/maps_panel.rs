@@ -21,6 +21,9 @@ use crate::map_edit::snap::SnapSettings;
 use crate::project::Project;
 use crate::project_panel;
 
+/// Why the toolbar's buttons for the selection are greyed out.
+const NOTHING_SELECTED: &str = "Select something on the plan first: click it, or drag a box around several.";
+
 /// Distance of the turn handle above the selection's centre, screen pixels.
 const HANDLE_DIST: f32 = 36.0;
 
@@ -275,10 +278,10 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         placer(ui, st, project);
         ui.separator();
         let any = !st.sel.is_empty();
-        if ui.add_enabled(any, egui::Button::new("Duplicate")).clicked() {
+        if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Duplicate")).clicked() {
             act = Some(Act::Duplicate);
         }
-        if ui.add_enabled(any, egui::Button::new("Delete")).on_hover_text("Delete key. Starts are edited with the players, not here").clicked() {
+        if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Delete")).on_hover_text("Delete key. Starts are edited with the players, not here").clicked() {
             act = Some(Act::Delete);
         }
         ui.separator();
@@ -286,17 +289,24 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         let yaw = f64::from(st.turn_deg).to_radians();
         if st.sel.len() > 1 {
             // Several: turning each where it is is what ships and objects usually want; turning together swings them round their centre.
-            if ui.add_enabled(any, egui::Button::new("Turn each")).on_hover_text("Turn every selected entry clockwise where it stands (the positions stay)").clicked() {
+            if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Turn each"))
+                .on_hover_text("Turn every selected entry clockwise where it stands (the positions stay)")
+                .clicked()
+            {
                 act = Some(Act::TurnEach(yaw));
             }
             if ui
                 .add_enabled(any, egui::Button::new("Turn together"))
+                .on_disabled_hover_text(NOTHING_SELECTED)
                 .on_hover_text("Turn the selection clockwise about its shared centre: the entries swing round it (or drag the handle above it)")
                 .clicked()
             {
                 act = Some(Act::Turn(yaw));
             }
-        } else if ui.add_enabled(any, egui::Button::new("Turn")).on_hover_text("Turn the selection clockwise about its centre (or drag the handle above it)").clicked() {
+        } else if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Turn"))
+            .on_hover_text("Turn the selection clockwise about its centre (or drag the handle above it)")
+            .clicked()
+        {
             act = Some(Act::Turn(yaw));
         }
     });
@@ -507,7 +517,7 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     ui.horizontal(|ui| {
         let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).hint_text("new map id").desired_width(110.0));
         let enter = crate::layout::entered(ui, &r) && !st.new_id.trim().is_empty();
-        if ui.add_enabled(!st.new_id.trim().is_empty(), egui::Button::new("New map")).clicked() || enter {
+        if crate::layout::add_if(ui, !st.new_id.trim().is_empty(), "Type an id for the new map first.", egui::Button::new("New map")).clicked() || enter {
             let id = st.new_id.trim().to_string();
             match maps::new_map(project, &id) {
                 Ok(_) => {

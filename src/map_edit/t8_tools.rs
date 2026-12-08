@@ -135,7 +135,14 @@ pub fn toolbar(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str
         match t.mode {
             Mode::Draw => {
                 ui.label(format!("Click the points ({} so far); click the first point or Close to finish", t.draft.len()));
-                if ui.add_enabled(t.draft.len() >= nebula::MIN_POINTS, egui::Button::new("Close")).clicked() {
+                if crate::layout::add_if(
+                    ui,
+                    t.draft.len() >= nebula::MIN_POINTS,
+                    &format!("Click at least {} points on the plan first.", nebula::MIN_POINTS),
+                    egui::Button::new("Close"),
+                )
+                .clicked()
+                {
                     finish_draw(t, project, id);
                 }
                 if ui.button("Cancel").clicked() {
@@ -194,7 +201,10 @@ fn mine_row(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) {
         })
     });
     ui.add(egui::TextEdit::singleline(&mut t.mine_type).hint_text("or type a bullet").desired_width(120.0));
-    if ui.add_enabled(!t.mine_type.trim().is_empty(), egui::Button::new("Arm")).on_hover_text("PROVISIONAL: a typed type is not checked against the game").clicked() {
+    if crate::layout::add_if(ui, !t.mine_type.trim().is_empty(), "Pick a mine type in the list, or type a bullet in the box, first.", egui::Button::new("Arm"))
+        .on_hover_text("PROVISIONAL: a typed type is not checked against the game")
+        .clicked()
+    {
         arm = Some(t.mine_type.trim().to_string());
     }
     if let Some(ty) = arm {

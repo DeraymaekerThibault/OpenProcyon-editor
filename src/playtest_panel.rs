@@ -286,6 +286,36 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
     Ok(())
 }
 
+/// Why "Play-test" and "Preview screenshot" cannot start now (the first thing to do, in plain words), `None` when they can.
+fn blockers(st: &State) -> (Option<&'static str>, Option<&'static str>) {
+    let no_game = matches!(&st.version, Some(Err(e)) if e == launch::GAME_NOT_FOUND);
+    let common = if no_game {
+        Some("Locate the game first: use \"Locate the game\" at the top of this tab.")
+    } else if st.map.trim().is_empty() {
+        Some("Pick a map first: type its id next to Map, or choose one with \"pick\".")
+    } else {
+        None
+    };
+    let play = common.or(if st.child.is_some() {
+        Some("A game started from here is still running: close it, or press Stop, before starting another.")
+    } else if st.check_job.is_some() {
+        Some("The mod is being checked; the game starts when that is done.")
+    } else {
+        None
+    });
+    let preview = common.or(st.preview.running().then_some("A preview is being taken; wait for it to finish."));
+    (play, preview)
+}
+
+/// Takes `v` as what the game answered to `--version`, instead of asking it ("Check again" asks again). Tests have no game.
+#[doc(hidden)]
+pub fn set_game_version(st: &mut State, v: Result<String, String>) {
+    st.version = Some(v);
+}
+
+/// Why "Locate the game" is greyed out.
+const PICKING: &str = "The program you picked is being checked: wait for it.";
+
 /// Where a failed start points the player.
 pub const LOCATE_HINT: &str = "use \"Locate the game\" in the Play-test tab to pick openprocyon";
 
@@ -299,10 +329,10 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
     ui.horizontal_wrapped(|ui| {
         if found {
             ui.label(format!("Game: {} ({})", bin.display(), source.describe()));
-            locate = ui.add_enabled(st.pick_job.is_none(), egui::Button::new("Change…").small()).on_hover_text("Pick another openprocyon program").clicked();
+            locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new("Change…").small()).on_hover_text("Pick another openprocyon program").clicked();
         } else {
             ui.colored_label(ui.visuals().warn_fg_color, "Play-testing needs the OpenProcyon game, and it was not found.");
-            locate = ui.add_enabled(st.pick_job.is_none(), egui::Button::new(format!("Locate the game ({})…", crate::game_path::exe_name()))).clicked();
+            locate = crate::layout::add_if(ui, st.pick_job.is_none(), PICKING, egui::Button::new(format!("Locate the game ({})…", crate::game_path::exe_name()))).clicked();
         }
         if ui.small_button("Check again").on_hover_text("Looks for the game and asks its version again").clicked() {
             recheck(st);
@@ -539,7 +569,7 @@ pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: us
                 finish = ui.button("Choose where to save...").clicked();
             } else {
                 ui.checkbox(&mut st.confirmed, "I have read the warnings and want to export anyway");
-                finish = ui.add_enabled(st.confirmed, egui::Button::new("Choose where to save...")).clicked();
+                finish = crate::layout::add_if(ui, st.confirmed, "Read the warnings above, then tick the box first.", egui::Button::new("Choose where to save...")).clicked();
             }
         }
     }
@@ -580,7 +610,6 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     if st.check_job.is_some() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
     }
-    let playing = st.child.is_some() || st.check_job.is_some();
     st.preview.poll();
 
     picker(ui, "Map", &mut st.map, maps);
@@ -606,19 +635,10 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
             ui.label(format!("({unsaved} unsaved)"));
         }
     });
-    let ready = !st.map.trim().is_empty();
+    let (play_why, preview_why) = blockers(st);
     let mut clicked = None;
     ui.horizontal(|ui| {
-        let why = if st.child.is_some() {
-            "A game started from here is still running: close it, or press Stop, before starting another.".to_string()
-        } else if st.check_job.is_some() {
-            "The mod is being checked; the game starts when that is done.".to_string()
-        } else if !ready {
-            "Pick a map first.".to_string()
-        } else {
-            format!("runs {}", launch::game_bin().display())
-        };
-        if ui.add_enabled(ready && !playing, egui::Button::new("Play-test")).on_hover_text(why).clicked() {
+        if crate::layout::add_unless(ui, play_why, egui::Button::new("Play-test")).on_hover_text(format!("runs {}", launch::game_bin().display())).clicked() {
             clicked = Some(Action::Play);
         }
         if st.child.is_some() && ui.button("Stop").on_hover_text("Ends the game this editor started").clicked() {
@@ -629,10 +649,17 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
         }
         ui.label("Preview at frame");
         ui.add(egui::TextEdit::singleline(&mut st.frame).desired_width(50.0));
-        if ui.add_enabled(ready && !st.preview.running(), egui::Button::new("Preview screenshot")).clicked() {
+        if crate::layout::add_unless(ui, preview_why, egui::Button::new("Preview screenshot"))
+            .on_hover_text("Starts the game on the map, takes one picture at that frame and closes it")
+            .clicked()
+        {
             clicked = Some(Action::Preview);
         }
     });
+    // Why a button is greyed out, in sight and not only on hover: the first thing to do.
+    if let Some(why) = play_why.or(preview_why) {
+        ui.weak(why);
+    }
     if let Some(a) = clicked {
         if st.save_first && unsaved > 0 {
             st.save_requested = true;

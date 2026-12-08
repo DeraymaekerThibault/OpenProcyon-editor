@@ -408,3 +408,61 @@ fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and
     }
     assert!(!texts.iter().any(|t| t.contains("Imported assets:")), "the path is in the hover text: {texts:?}");
 }
+
+// ---- a greyed-out control says why: in sight next to it, and on hover ----
+
+/// The texts drawn while the pointer rests on the last text `text` drawn (long enough for its hover text to show).
+fn hovering<S>(rig: &mut Rig<S>, text: &str) -> Vec<String> {
+    let at = rig.texts().into_iter().rev().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.center();
+    rig.event(egui::Event::PointerMoved(at));
+    rig.h.run_steps(60);
+    let texts = texts_of(rig);
+    rig.event(egui::Event::PointerGone);
+    rig.settle();
+    texts
+}
+
+#[test]
+fn a_greyed_out_play_test_says_why_in_sight_and_the_reason_goes_once_it_can_start() {
+    use openprocyon::authoring::ENGINE_VERSION;
+    use openprocyon_editor::{launch, playtest_panel};
+    let (root, _assets, m) = world("playtest-why");
+    let mut st = playtest_panel::State::default();
+    playtest_panel::set_game_version(&mut st, Err(launch::GAME_NOT_FOUND.into()));
+    let maps = vec!["red".to_string()];
+    let mut rig = Rig::new((1000.0, 700.0), st, move |ui, st| playtest_panel::show(ui, st, Some(&m), 0, &maps, &[]));
+    let has = |t: &[String], needle: &str| t.iter().filter(|x| x.contains(needle)).count();
+    const NO_GAME: &str = "Locate the game first";
+    const NO_MAP: &str = "Pick a map first";
+    // no game: said under the buttons, and on the greyed-out button
+    assert_eq!(has(&texts_of(&rig), NO_GAME), 1, "{:?}", texts_of(&rig));
+    assert_eq!(has(&hovering(&mut rig, "Preview screenshot"), NO_GAME), 2, "and on hover");
+    // a game, no map: the next thing to do
+    playtest_panel::set_game_version(rig.state_mut(), Ok(ENGINE_VERSION.into()));
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(has(&t, NO_GAME) == 0 && has(&t, NO_MAP) == 1, "{t:?}");
+    assert_eq!(has(&hovering(&mut rig, "Play-test"), NO_MAP), 2, "on hover too");
+    // a map: nothing greyed out, no reason left
+    rig.state_mut().map = "red".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(has(&t, NO_GAME) == 0 && has(&t, NO_MAP) == 0, "{t:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_ship_view_add_buttons_ask_for_the_name_in_its_box_and_the_load_box_says_what_it_loads() {
+    use openprocyon_editor::ship_view::{ShipView, panel};
+    let view = ShipView { ship: json!({}), ..ShipView::default() };
+    let mut rig = Rig::new((360.0, 700.0), view, panel::controls);
+    const HINT: &str = "name for the Add buttons below";
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == HINT) && t.iter().any(|x| x == "ship id or file to load"), "{t:?}");
+    assert!(hovering(&mut rig, "Add gun").iter().any(|x| x == "Type a name in the box above first"), "the greyed-out button says why");
+    rig.click_text(HINT);
+    rig.type_text("Front");
+    assert!(!texts_of(&rig).iter().any(|x| x == HINT), "the hint goes once a name is typed");
+    rig.click_text("Add gun");
+    assert!(rig.state().armed.as_ref().is_some_and(|a| a.label == "Front"), "the button works once named");
+}

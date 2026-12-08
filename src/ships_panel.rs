@@ -629,7 +629,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });
-            if ui.add_enabled(!st.new_parent.is_empty(), egui::Button::new("Create")).clicked()
+            if crate::layout::add_if(ui, !st.new_parent.is_empty(), "Pick the ship to extend first.", egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
             {
                 let id = st.new_id.trim().to_string();

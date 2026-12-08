@@ -12,7 +12,7 @@ use super::rules_view;
 pub fn show(ui: &mut egui::Ui) {
     let id = rules_view::selected_mission(ui.ctx());
     let tip = if id.is_some() { "Opens the Play-test tab and plays this mission there; the report shows when the game ends" } else { "Choose a mission above." };
-    if ui.add_enabled(id.is_some(), egui::Button::new("Play-test this mission")).on_hover_text(tip).clicked()
+    if crate::layout::add_if(ui, id.is_some(), "Choose a mission above first.", egui::Button::new("Play-test this mission")).on_hover_text(tip).clicked()
         && let Some(id) = id
     {
         crate::playtest_panel::request(ui.ctx(), crate::playtest_panel::PlayRequest { map: id, ship: None, lobby: None });
