@@ -80,8 +80,13 @@ not saved yet is listed too), new map, snap switches, Fit (Save, Undo and Redo a
 map's settings, skirmish section and players are in a column at the right of the canvas, which keeps its width and scrolls), pan (right or middle drag), zoom (wheel), objects,
 ships, mines and players' starts with their headings, click, shift and box selection, drag (one step, snapped), a turn handle above the
 selection and a typed "Turn" (about the selection's centre; `rot` keeps its tilt, a start's `forward` turns), Duplicate (a copy 30
-units away with the next free id), Delete (Delete key), and "Place scenery" from the catalogue scanned over the project's overlay
+units away with the next free id), Delete (Delete key), and "Scenery..." from the catalogue scanned over the project's overlay
 (a click places one, shift keeps placing, Esc stops). An add or delete that an extending map refuses shows the project's text.
+Since the UX pass the toolbar is in labelled groups, top to bottom: View ("2D plan", "3D view", "Fit") and Snap (Grid, Angle,
+Objects); Add ("Scenery...", "Mine..." with a box for a type the list does not offer, "New nebula", "Player", the same as "Add
+player on plan"; greyed out in the 3D view, which does not place); Selection (Duplicate, Delete, the turn step, Turn); in the 3D
+view a "3D view" row (Frame selection, Reload models, Scenery points). The picked nebula's form is in a "Nebulae" section of the
+side column, so it never pushes the plan down.
 Not here: nebula polygons and teams (T8, T7), starts are moved and turned but not added, deleted or copied (T7), no z handle (T9),
 duplicates of several entries are one undo step each. `src/map_view.rs` is down to `short`. `--map <id>` shows a map at start
 (`tools/shot.sh ... --tab map --map test_map`; CI takes that picture of the synthetic map).

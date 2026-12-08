@@ -215,18 +215,6 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     egui::Panel::left(egui::Id::new("map-list")).resizable(true).default_size(220.0).size_range(160.0..=400.0).show(ui, |ui| {
         crate::layout::fixed_column(ui, |ui| map_list(ui, st, project));
     });
-    // Toolbar, first row: how the canvas shows the map.
-    if st.map.is_some() {
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut st.v3.on, false, "2D plan");
-            ui.selectable_value(&mut st.v3.on, true, "3D view");
-            ui.separator();
-            snap_row(ui, &mut st.view.snap);
-            if !st.v3.on && ui.button("Fit").on_hover_text("Show the whole world square").clicked() {
-                st.fit = true;
-            }
-        });
-    }
     let Some(id) = st.map.clone() else {
         ui.label("Pick a map in the list at the left, or make a new one there.");
         message(ui, st);
@@ -236,7 +224,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // in a column of its own that scrolls, so nothing in it moves the canvas. Drawn before the map is read for this frame, as its
     // sections edit project documents.
     let t7_refusals = players::refusals(project, &id); // T7
-    let mut t7_action = None;
+    let mut t7_action: Option<players::Action> = None;
     let skies = st.catalogue(project, false).skies.clone();
     egui::Panel::right(egui::Id::new("map-inspector")).resizable(true).default_size(360.0).size_range(260.0..=640.0).show(ui, |ui| {
         // The column keeps the width the user gave it: a row that does not wrap is cut at its edge rather than widening it (a wider
@@ -257,9 +245,49 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             });
         });
     });
-    // T8 begin: drawn before the map is read for this frame, because the toolbar takes the project mutably
-    crate::map_edit::t8_tools::toolbar(ui, &mut st.t8, project, &id);
-    // T8 end
+    // The toolbar: labelled groups, read left to right and top to bottom: View and Snap, Add, Selection. Drawn after the side
+    // column, so that its rows wrap at the canvas's width rather than run under the column.
+    crate::layout::group_row(ui, "View", "How the map is shown", |ui| {
+        ui.selectable_value(&mut st.v3.on, false, "2D plan").on_hover_text("The map from above: click to select, drag to move");
+        ui.selectable_value(&mut st.v3.on, true, "3D view").on_hover_text("The map with its models: click to select, drag the blue arrow to change the height");
+        if ui.button("Fit").on_hover_text("Show the whole world square").clicked() {
+            if st.v3.on {
+                st.v3.fit();
+            } else {
+                st.fit = true;
+            }
+        }
+        ui.separator();
+        ui.weak("Snap").on_hover_text("Where moved and placed things land; untick one to switch it off");
+        snap_row(ui, &mut st.view.snap);
+    });
+    // The Add group: drawn before the map is read for this frame, because the nebula and mine tools take the project mutably. One
+    // placing tool at a time: choosing one switches the others off. The 3D view does not place: the group is greyed out there.
+    crate::layout::group_row(ui, "Add", "Put something new on the map: choose what, then click the plan", |ui| {
+        let in_3d = st.v3.on;
+        ui.add_enabled_ui(!in_3d, |ui| {
+            if placer(ui, st, project) {
+                st.t8.stop();
+                st.players.armed = None;
+            }
+            // T8
+            if crate::map_edit::t8_tools::add_tools(ui, &mut st.t8, project, &id) {
+                st.place = None;
+                st.players.armed = None;
+            }
+            // T7: a player and its start, as "Add player on plan" in "Players and teams" does
+            let armed = st.players.armed == Some(players::Arm::NewPlayer);
+            let r = crate::layout::add_unless(ui, t7_refusals.players.as_deref(), egui::Button::new("Player").selected(armed))
+                .on_hover_text("Add a player: then click the plan where its start goes. Its team and ships are in \"Players and teams\" at the right");
+            if r.clicked() {
+                st.place = None;
+                st.t8.stop();
+                t7_action = Some(players::Action::Arm(players::Arm::NewPlayer));
+            }
+        })
+        .response
+        .on_disabled_hover_text("Switch to the 2D plan to place things");
+    });
     crate::map::docks::ensure_open(project, st.t12.on); // T12: opens the data files the scenery-points mode reads, before the map is borrowed
     let Some(map) = maps::merged_view(project, &id) else {
         st.map = None;
@@ -281,23 +309,19 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     st.view.world_half = doc::world_half(map).unwrap_or(doc::DEFAULT_WORLD_HALF) as f32;
     let selection_text = view2d::describe(map, &scene, &st.sel, if st.v3.on { st.v3.preview_dz } else { 0.0 });
     let centre = view2d::selection_centre(map, &scene, &st.sel);
-    let file_dirty = maps::map_rel(&id).ok().and_then(|rel| project.doc(&rel).map(|d| d.dirty)).unwrap_or(false);
 
-    // Toolbar, second row: what the map is called, then placing and changing what is selected.
-    ui.horizontal_wrapped(|ui| {
-        crate::layout::title_with_unsaved(ui, id.as_str(), file_dirty);
-        ui.separator();
-        placer(ui, st, project);
-        ui.separator();
+    // The Selection group: what acts on the things selected on the plan or in the 3D view.
+    crate::layout::group_row(ui, "Selection", "Change what is selected: click a thing on the plan, or drag a box around several", |ui| {
         let any = !st.sel.is_empty();
-        if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Duplicate")).clicked() {
+        if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Duplicate")).on_hover_text("Copy the selection, a little to the side").clicked() {
             act = Some(Act::Duplicate);
         }
         if crate::layout::add_if(ui, any, NOTHING_SELECTED, egui::Button::new("Delete")).on_hover_text("Delete key. Starts are edited with the players, not here").clicked() {
             act = Some(Act::Delete);
         }
         ui.separator();
-        ui.add(egui::DragValue::new(&mut st.turn_deg).update_while_editing(false).speed(1.0).range(-360.0..=360.0).suffix(" deg"));
+        ui.add(egui::DragValue::new(&mut st.turn_deg).update_while_editing(false).speed(1.0).range(-360.0..=360.0).suffix(" deg"))
+            .on_hover_text("How far the Turn buttons turn, in degrees clockwise (negative turns the other way)");
         let yaw = f64::from(st.turn_deg).to_radians();
         if st.sel.len() > 1 {
             // Several: turning each where it is is what ships and objects usually want; turning together swings them round their centre.
@@ -336,7 +360,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // T9 begin: the 2D plan or the 3D view. The 3D branch does what the plan's does below (the buttons' actions, the players' action)
     // against the same selection and returns; everything after this block is the plan.
     if st.v3.on {
-        ui.horizontal_wrapped(|ui| {
+        crate::layout::group_row(ui, "3D view", "The 3D view's own tools", |ui| {
             crate::map::view3d::toolbar(ui, &mut st.v3);
             crate::map::docks::toolbar(ui, &mut st.t12); // T12
         });
@@ -562,28 +586,36 @@ fn map_text(m: &MapEntry) -> String {
 }
 
 /// An optional snap: a checkbox and, when on, its step.
-fn opt_step(ui: &mut egui::Ui, label: &str, v: &mut Option<f32>, default: f32, range: std::ops::RangeInclusive<f32>) {
+/// The two stay together when the row wraps: the row breaks before the checkbox when both would not fit (a nested `horizontal`
+/// does not wrap as one piece).
+fn opt_step(ui: &mut egui::Ui, label: &str, hover: &str, v: &mut Option<f32>, default: f32, range: std::ops::RangeInclusive<f32>) {
+    let text = ui.painter().layout_no_wrap(label.to_string(), egui::TextStyle::Button.resolve(ui.style()), Color32::PLACEHOLDER).size().x;
+    let s = ui.spacing();
+    let needed = s.icon_width + s.icon_spacing + text + s.item_spacing.x + s.interact_size.x + 8.0;
+    if ui.available_size_before_wrap().x < needed {
+        ui.end_row();
+    }
     let mut on = v.is_some();
-    if ui.checkbox(&mut on, label).changed() {
+    if ui.checkbox(&mut on, label).on_hover_text(hover).changed() {
         *v = on.then_some(default);
     }
     if let Some(x) = v {
-        ui.add(egui::DragValue::new(x).update_while_editing(false).range(range).speed(0.5));
+        ui.add(egui::DragValue::new(x).update_while_editing(false).range(range).speed(0.5)).on_hover_text(hover);
     }
 }
 
 fn snap_row(ui: &mut egui::Ui, snap: &mut SnapSettings) {
-    opt_step(ui, "Grid", &mut snap.grid, 10.0, 1.0..=500.0);
-    opt_step(ui, "Angle", &mut snap.angle_deg, 15.0, 1.0..=90.0);
-    opt_step(ui, "Objects", &mut snap.object_radius, 12.0, 1.0..=200.0);
+    opt_step(ui, "Grid", "Moved and placed things land on a grid of this many units", &mut snap.grid, 10.0, 1.0..=500.0);
+    opt_step(ui, "Angle", "Turns with the handle go by steps of this many degrees", &mut snap.angle_deg, 15.0, 1.0..=90.0);
+    opt_step(ui, "Objects", "A moved or placed thing lands on another one within this many units (before the grid)", &mut snap.object_radius, 12.0, 1.0..=200.0);
 }
 
-/// The "Place" chooser: scenery types of the catalogue with a filter. Choosing one arms the plan: the next click on empty space
-/// adds an object (shift keeps it armed).
-fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) {
+/// The "Scenery..." chooser: scenery types of the catalogue with a filter. Choosing one arms the plan: the next click on empty space
+/// adds an object (shift keeps it armed). Returns whether a type was chosen.
+fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) -> bool {
     let text = match &st.place {
-        Some(t) => format!("Placing {t} (Esc stops)"),
-        None => "Place scenery...".into(),
+        Some(t) => format!("Placing {t}"),
+        None => "Scenery...".into(),
     };
     let mut chosen = None;
     let mut rescan = false;
@@ -594,42 +626,48 @@ fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) {
     let mut cat = cat_now.filter(|(root, _)| *root == project.root);
     // The filter box and "Rescan" are inside the popup: the default `CloseOnClick` would close it on a click in the box. A pick closes
     // it by `ui.close()` below; a click outside or Esc closes it too.
-    let shown =
-        egui::ComboBox::from_id_salt("place-picker").selected_text(text).width(220.0).close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
-            let (_, c) = cat.get_or_insert_with(|| (project.root.clone(), catalogue::scan(&project.root)));
-            ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(filter).hint_text("filter").desired_width(120.0));
-                if opening {
-                    r.request_focus();
-                }
-                if ui.small_button("Rescan").on_hover_text("Read the types of the maps again").clicked() {
-                    rescan = true;
-                }
-            });
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for t in view2d::filtered_types(c, filter) {
-                    let note = match (t.scene(), t.uses) {
-                        (None, _) => " (no scene known)",
-                        (Some(_), 0) => " (a model no map uses yet)",
-                        _ => "",
-                    };
-                    if ui.selectable_label(false, format!("{}{note}", t.name)).clicked() {
-                        chosen = Some(t.name.clone());
-                        ui.close();
+    let shown = crate::layout::fixed_width(ui, 140.0, |ui| {
+        egui::ComboBox::from_id_salt("place-picker").selected_text(text).width(140.0).truncate().close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(
+            ui,
+            |ui| {
+                let (_, c) = cat.get_or_insert_with(|| (project.root.clone(), catalogue::scan(&project.root)));
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::TextEdit::singleline(filter).hint_text("filter").desired_width(120.0));
+                    if opening {
+                        r.request_focus();
                     }
-                }
-                if c.scenery.is_empty() {
-                    ui.label("No scenery found: the types come from your game's maps and from the mod's own scenery models.")
-                        .on_hover_text("The maps of the import hold the types; models/scenery/ holds the mod's own models");
-                }
-            });
-        });
+                    if ui.small_button("Rescan").on_hover_text("Read the types of the maps again").clicked() {
+                        rescan = true;
+                    }
+                });
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for t in view2d::filtered_types(c, filter) {
+                        let note = match (t.scene(), t.uses) {
+                            (None, _) => " (no scene known)",
+                            (Some(_), 0) => " (a model no map uses yet)",
+                            _ => "",
+                        };
+                        if ui.selectable_label(false, format!("{}{note}", t.name)).clicked() {
+                            chosen = Some(t.name.clone());
+                            ui.close();
+                        }
+                    }
+                    if c.scenery.is_empty() {
+                        ui.label("No scenery found: the types come from your game's maps and from the mod's own scenery models.")
+                            .on_hover_text("The maps of the import hold the types; models/scenery/ holds the mod's own models");
+                    }
+                });
+            },
+        )
+    });
+    shown.response.on_hover_text("Place an island, a rock or other scenery: pick its type, then click the plan");
     st.placer_open = shown.inner.is_some();
     st.cat = if rescan { None } else { cat };
-    if let Some(t) = chosen {
-        st.info = format!("Click on the plan to place {t}.");
-        st.place = Some(t);
-    }
+    let Some(t) = chosen else { return false };
+    st.error = None;
+    st.info = format!("Click on the plan to place {t}.");
+    st.place = Some(t);
+    true
 }
 
 /// Draws the handle and returns the turn to apply when it was just released.

@@ -628,12 +628,12 @@ pub fn canvas(ui: &mut egui::Ui, v3: &mut View3d) -> egui::Response {
     response
 }
 
-/// The 3D view's own buttons and the load state, one row.
+/// The 3D view's own buttons and the load state, one row (its Fit is the toolbar's, in the View group).
 pub fn toolbar(ui: &mut egui::Ui, v3: &mut View3d) {
-    if ui.button("Fit").on_hover_text("Show the whole world square").clicked() {
-        v3.fit();
-    }
-    if crate::layout::add_if(ui, !v3.selected.is_empty(), "Select something in the view first.", egui::Button::new("Frame selection")).clicked() {
+    if crate::layout::add_if(ui, !v3.selected.is_empty(), "Select something in the view first.", egui::Button::new("Frame selection"))
+        .on_hover_text("Centre the camera on the selection")
+        .clicked()
+    {
         v3.frame_selection();
     }
     if ui.button("Reload models").on_hover_text("Read the GLBs and data/scenery.json again (a mod added or changed one)").clicked() {

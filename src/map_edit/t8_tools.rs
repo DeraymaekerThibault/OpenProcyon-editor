@@ -1,8 +1,9 @@
-//! The Maps tab's nebula and mine tools (docs/phase4.md P6, work item T8): a toolbar row (pick, draw, form, delete a nebula; arm a
-//! mine type) and an overlay on the plan (all nebula polygons; vertex drag, insert and delete on the picked one; click-to-draw; click
-//! to place a mine). Drawing and input only: what a click writes is [`crate::map::nebula`] and [`crate::map::mines`], one undo step
-//! each, and their refusals (a map that extends a retail one) are shown as they come. The tab hooks this in two calls
-//! ([`toolbar`], [`overlay`]); while no tool is active the overlay only paints and takes no input, so the plan behaves as before.
+//! The Maps tab's nebula and mine tools (docs/phase4.md P6, work item T8): the toolbar's "Mine..." and "New nebula", a side-column
+//! section (pick a nebula; its form: rename, switches, delete) and an overlay on the plan (all nebula polygons; vertex drag, insert
+//! and delete on the picked one; click-to-draw; click to place a mine). Drawing and input only: what a click writes is
+//! [`crate::map::nebula`] and [`crate::map::mines`], one undo step each, and their refusals (a map that extends an original one) are
+//! shown as they come. The tab hooks this in three calls ([`add_tools`], [`section`], [`overlay`]); while no tool is active the
+//! overlay only paints and takes no input, so the plan behaves as before.
 
 use bevy_egui::egui::{self, Color32, Pos2, Rect, Sense, Stroke, vec2};
 
@@ -109,7 +110,8 @@ impl Tools {
         }
     }
 
-    fn stop(&mut self) {
+    /// Switches every tool off (another placing tool was chosen, or Esc).
+    pub fn stop(&mut self) {
         self.mode = Mode::Off;
         self.draft.clear();
         self.vertex = None;
@@ -118,36 +120,36 @@ impl Tools {
     }
 }
 
-/// The toolbar row: start a new nebula, arm a mine. `id` is the map shown. The picked nebula's form is in the side column
-/// ([`section`]), and the messages go to the tab's status line ([`Tools::take_message`]), so nothing here comes and goes above the plan.
-pub fn toolbar(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str) {
-    let Some(map) = maps::merged_view(project, id) else { return };
+/// The Add group's nebula and mine controls (the tab draws them in its toolbar's "Add" row): "Mine..." arms a mine type, "New
+/// nebula" starts drawing one. `id` is the map shown. Returns whether a tool was switched on this frame (the tab then switches its
+/// other placing tools off). The picked nebula's form is in the side column ([`section`]), and the messages go to the tab's status
+/// line ([`Tools::take_message`]), so nothing here comes and goes above the plan.
+pub fn add_tools(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str) -> bool {
+    let Some(map) = maps::merged_view(project, id) else { return false };
     let names = nebula::names(map);
-    ui.horizontal_wrapped(|ui| {
-        // The same two widgets while drawing (the button closes the polygon then), so the row keeps its width and the plan stays put.
-        let drawing = t.mode == Mode::Draw;
-        let r = ui.add_enabled(!drawing, egui::TextEdit::singleline(&mut t.name).hint_text("new nebula name").desired_width(110.0));
-        let min = egui::vec2(90.0, 0.0);
-        if drawing {
-            let enough = t.draft.len() >= nebula::MIN_POINTS;
-            let why = format!("Click at least {} points on the plan first ({} so far). Esc stops.", nebula::MIN_POINTS, t.draft.len());
-            if crate::layout::add_if(ui, enough, &why, egui::Button::new("Close nebula").min_size(min)).on_hover_text("Finish the nebula with the points clicked so far").clicked()
-            {
-                finish_draw(t, project, id);
-            }
-        } else if ui.add(egui::Button::new("New nebula").min_size(min)).on_hover_text("Then click the nebula's points on the plan").clicked() || crate::layout::entered(ui, &r) {
-            t.stop();
-            t.mode = Mode::Draw;
-            t.reveal = true;
-            if t.name.trim().is_empty() {
-                t.name = nebula::free_name(&names);
-            }
-            t.error = None;
-            t.info = format!("Click the points of {} on the plan; click the first point again or Close nebula to finish. Esc stops.", t.name.trim());
+    let mut armed = mine_picker(ui, t, project, id);
+    // One button, the same width while drawing (it closes the polygon then), so the row keeps its width and the plan stays put.
+    let min = egui::vec2(90.0, 0.0);
+    if t.mode == Mode::Draw {
+        let enough = t.draft.len() >= nebula::MIN_POINTS;
+        let why = format!("Click at least {} points on the plan first ({} so far). Esc stops.", nebula::MIN_POINTS, t.draft.len());
+        if crate::layout::add_if(ui, enough, &why, egui::Button::new("Close nebula").min_size(min)).on_hover_text("Finish the nebula with the points clicked so far").clicked() {
+            finish_draw(t, project, id);
         }
-        ui.separator();
-        mine_row(ui, t, project, id);
-    });
+    } else if ui
+        .add(egui::Button::new("New nebula").min_size(min))
+        .on_hover_text("Draw a nebula (a cloud area): click its points on the plan, then the first point again. Name and switches are in \"Nebulae\" at the right")
+        .clicked()
+    {
+        t.stop();
+        t.mode = Mode::Draw;
+        t.reveal = true;
+        t.name = nebula::free_name(&names);
+        t.error = None;
+        t.info = format!("Click the points of {} on the plan; click the first point again or Close nebula to finish. Esc stops.", t.name);
+        armed = true;
+    }
+    armed
 }
 
 /// The side column's "Nebulae" section: pick a nebula to edit its points, name and switches. It sits in the side column, which
@@ -195,37 +197,57 @@ pub fn section(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str
     }
 }
 
-fn mine_row(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) {
+/// "Mine...": the mine types the game lists and, at the bottom of the list, a box for a type it does not list. Returns whether a
+/// type was armed.
+fn mine_picker(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) -> bool {
     let types = mines::types(project, id);
-    let shown = t.mine_armed.as_ref().map_or("Place mine...".to_string(), |m| format!("Placing {m} (Esc stops)"));
+    let shown = t.mine_armed.as_ref().map_or("Mine...".to_string(), |m| format!("Placing {m}"));
     let mut arm = None;
-    crate::layout::fixed_width(ui, 210.0, |ui| {
-        egui::ComboBox::from_id_salt("t8-mine-picker").selected_text(shown).width(210.0).truncate().show_ui(ui, |ui| {
-            for ty in &types {
-                if ui.selectable_label(false, ty).clicked() {
-                    arm = Some(ty.clone());
+    crate::layout::fixed_width(ui, 140.0, |ui| {
+        egui::ComboBox::from_id_salt("t8-mine-picker")
+            .selected_text(shown)
+            .width(140.0)
+            .truncate()
+            .close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                for ty in &types {
+                    if ui.selectable_label(false, ty).clicked() {
+                        arm = Some(ty.clone());
+                    }
                 }
-            }
-        })
+                if !types.is_empty() {
+                    ui.separator();
+                }
+                ui.horizontal(|ui| {
+                    let r = ui
+                        .add(egui::TextEdit::singleline(&mut t.mine_type).hint_text("other mine type").desired_width(140.0))
+                        .on_hover_text("A mine type is a bullet of the bullets table (data/weapons/bullets.json): type one the list does not offer");
+                    let typed = !t.mine_type.trim().is_empty();
+                    if crate::layout::add_if(ui, typed, "Type a mine type in the box first.", egui::Button::new("Place"))
+                        .on_hover_text("Then click on the plan to place a mine of the typed type. PROVISIONAL: a typed type is not checked against the game")
+                        .clicked()
+                        || (typed && crate::layout::entered(ui, &r))
+                    {
+                        arm = Some(t.mine_type.trim().to_string());
+                    }
+                });
+                if arm.is_some() {
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text("Place a mine: pick its type, then click the plan")
     });
-    ui.add(egui::TextEdit::singleline(&mut t.mine_type).hint_text("or type a mine type").desired_width(120.0))
-        .on_hover_text("A mine type is a bullet of the bullets table (data/weapons/bullets.json): type one the list does not offer");
-    if crate::layout::add_if(ui, !t.mine_type.trim().is_empty(), "Pick a mine type in the list, or type one in the box, first.", egui::Button::new("Place"))
-        .on_hover_text("Then click on the plan to place a mine of the typed type. PROVISIONAL: a typed type is not checked against the game")
-        .clicked()
-    {
-        arm = Some(t.mine_type.trim().to_string());
-    }
-    if let Some(ty) = arm {
-        t.stop();
-        t.info = if mines::is_known(project, id, &ty) {
-            format!("Click on the plan to place {ty} (hold Shift to place more than one).")
-        } else {
-            format!("{ty} is not a mine type your game lists (PROVISIONAL): placed as typed. Click on the plan.")
-        };
-        t.error = None;
-        t.mine_armed = Some(ty);
-    }
+    let Some(ty) = arm else { return false };
+    t.stop();
+    t.info = if mines::is_known(project, id, &ty) {
+        format!("Click on the plan to place {ty} (hold Shift to place more than one).")
+    } else {
+        format!("{ty} is not a mine type your game lists (PROVISIONAL): placed as typed. Click on the plan.")
+    };
+    t.error = None;
+    t.mine_armed = Some(ty);
+    true
 }
 
 /// The form of the picked nebula: name, switches, sound distance, link state, delete.

@@ -58,6 +58,23 @@ pub fn reserved(ui: &mut egui::Ui, height: &mut f32, show: bool, add: impl FnOnc
     *height = height.max(r.response.rect.height());
 }
 
+/// The width of a toolbar group's name ([`group_row`]): wide enough for "Selection", so the groups' controls line up.
+pub const GROUP_NAME_W: f32 = 64.0;
+
+/// One group of a toolbar: its `name` in weak text in a column of [`GROUP_NAME_W`] (`hover` says what the group is for), then the
+/// group's controls, which wrap under each other when the row is too narrow.
+pub fn group_row<R>(ui: &mut egui::Ui, name: &str, hover: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let size = egui::vec2(GROUP_NAME_W, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(size);
+            ui.weak(name).on_hover_text(hover);
+        });
+        ui.horizontal_wrapped(add).inner
+    })
+    .inner
+}
+
 /// `widget`, greyed out while `why_not` is given: then hovering it shows that text, which says in plain words what to do to enable
 /// it. No control is disabled without a reason.
 pub fn add_unless(ui: &mut egui::Ui, why_not: Option<&str>, widget: impl egui::Widget) -> egui::Response {

@@ -114,19 +114,48 @@ fn the_backdrop_path_and_message_of_one_map_are_not_shown_on_another() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Round-4 backlog: the "Place scenery" list's filter has the focus when the list opens, so typing filters at once.
+/// Round-4 backlog: the "Scenery..." list's filter has the focus when the list opens, so typing filters at once.
 #[test]
 fn the_place_scenery_filter_takes_the_focus_when_the_list_opens() {
     let (mut rig, root) = maps_tab("place-filter", 1000.0);
     show_map(&mut rig, "red");
-    rig.click_text("Place scenery...");
+    rig.click_text("Scenery...");
     assert!(rig.focused(), "a widget has the focus once the list is open");
     rig.type_text("Isle");
     assert!(rig.texts().iter().any(|d| d.text == "Isle"), "the typed text went into the filter box");
     // closed and opened again: the filter takes the focus again
     rig.key(egui::Key::Escape);
-    rig.click_text("Place scenery...");
+    rig.click_text("Scenery...");
     assert!(rig.focused(), "the filter has the focus again after reopening");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// UX review: the toolbar reads as labelled groups (View, Snap, Add, Selection), left to right then top to bottom, and each
+/// group's controls sit to the right of its name.
+#[test]
+fn the_maps_toolbar_is_in_labelled_groups_in_reading_order() {
+    let (mut rig, root) = maps_tab("groups", 1000.0);
+    show_map(&mut rig, "red");
+    let at = |rig: &Rig<Tab>, text: &str| rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect;
+    let (view, add, selection) = (at(&rig, "View"), at(&rig, "Add"), at(&rig, "Selection"));
+    assert!(view.min.y < add.min.y && add.min.y < selection.min.y, "View, then Add, then Selection: {view:?} {add:?} {selection:?}");
+    assert!(at(&rig, "Snap").min.x > view.min.x, "Snap follows View");
+    // a narrow canvas wraps a group's controls onto more lines, still to the right of its name and above the next group
+    let below = |r: egui::Rect| r.translate(egui::vec2(0.0, 1000.0));
+    for (group, next, controls) in [
+        (view, add, &["2D plan", "3D view", "Fit"][..]),
+        (add, selection, &["Scenery...", "Mine...", "New nebula", "Player"]),
+        (selection, below(selection), &["Duplicate", "Delete", "Turn"]),
+    ] {
+        for c in controls {
+            let r = at(&rig, c);
+            assert!(r.min.x > group.max.x && r.min.y > group.min.y - 4.0 && r.max.y < next.min.y, "{c} is in its group: {r:?} {group:?}");
+        }
+    }
+    let column = at(&rig, "Map settings").min.x;
+    for c in ["Fit", "Grid", "Angle", "Objects", "Player", "Turn"] {
+        assert!(at(&rig, c).max.x < column, "{c} wraps before the side column at {column}: {:?}", at(&rig, c));
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
