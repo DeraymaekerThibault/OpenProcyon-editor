@@ -3,7 +3,7 @@
 //! [`ShipView::commit`].
 
 use super::points::{CrewKind, Kind};
-use super::{Armed, ShipView, load};
+use super::{ShipView, load};
 use super::{place::add_refusal, points::section_for_layer};
 use bevy::math::Vec2;
 use bevy_egui::egui;
@@ -115,7 +115,7 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
             let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind);
             let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
             if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, format!("Add {text}"))).on_hover_text(hover).clicked() {
-                view.armed = if armed { None } else { Some(Armed { kind }) };
+                view.arm((!armed).then_some(kind));
             }
         }
     });
@@ -128,13 +128,16 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
         });
         let armed = view.armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_)));
         if armed && before != view.crew_kind {
-            view.armed = Some(Armed { kind: Kind::Crew(view.crew_kind) });
+            view.arm(Some(Kind::Crew(view.crew_kind)));
         }
         let hover = "Then click on the hull to place a crew place of the kind on the left there (Esc stops)";
         if ui.add(egui::Button::selectable(armed, "Add crew place")).on_hover_text(hover).clicked() {
-            view.armed = if armed { None } else { Some(Armed { kind: Kind::Crew(view.crew_kind) }) };
+            view.arm((!armed).then_some(Kind::Crew(view.crew_kind)));
         }
     });
+    if view.armed.as_ref().is_some_and(|a| a.kind == Kind::Gun) {
+        new_mount(ui, view);
+    }
     ui.separator();
     let points = view.points();
     let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).cloned();
@@ -145,10 +148,11 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     let used = ui.cursor().top() - ui.max_rect().top();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let list_h = (full - used - details_h - 4.0 * row).clamp(3.0 * row, 260.0);
-    // a point selected elsewhere (a click in the view, a point just placed or renamed) is scrolled into the list's sight once
+    // a point selected elsewhere (a click in the view, a point just placed or renamed) is scrolled into the list's sight, again when
+    // the list's height changes under it (its details just appeared below)
     let seen_key = egui::Id::new("ship3d list selection");
-    let shown_sel = view.selected.as_ref().map(|(k, l)| format!("{}: {l}", k.title()));
-    let fresh = ui.data(|d| d.get_temp::<Option<String>>(seen_key)) != Some(shown_sel.clone());
+    let shown_sel = (view.selected.as_ref().map(|(k, l)| format!("{}: {l}", k.title())), list_h.round() as i32);
+    let fresh = ui.data(|d| d.get_temp::<(Option<String>, i32)>(seen_key)) != Some(shown_sel.clone());
     ui.data_mut(|d| d.insert_temp(seen_key, shown_sel));
     egui::ScrollArea::vertical().id_salt("ship3d_points").max_height(list_h).show(ui, |ui| {
         for h in &points {
@@ -184,6 +188,31 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
             }
         }
     }
+}
+
+/// While "Add gun" is armed: the gun and the firing arc the new mount gets, so it is placed complete. The gun may stay unchosen
+/// (the mount's details then ask for it).
+fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.label("The new mount gets:");
+        ui.horizontal(|ui| {
+            ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Leave it unchosen to pick it later in the mount's details.");
+            if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &view.new_gun, &view.guns, &view.guns_base) {
+                view.new_gun = g;
+            }
+            if !view.new_gun.is_empty() && ui.small_button("Clear").on_hover_text("Place the mount without a gun").clicked() {
+                view.new_gun.clear();
+            }
+        });
+        if !view.new_gun.is_empty() {
+            super::details::gun_lines(ui, &view.guns, &view.new_gun);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Firing arc (degrees)")
+                .on_hover_text("The width of the firing arc, centred on the mount's heading (key: arc_deg). It starts at the arc of the ship's last mount.");
+            ui.add(egui::DragValue::new(&mut view.new_arc).speed(1.0).range(0.0..=360.0).max_decimals(1));
+        });
+    });
 }
 
 /// The mounts whose gun is part of the ship (a `Non-Selectable` mount type): listed apart; their points are picked but not dragged

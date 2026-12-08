@@ -192,7 +192,9 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
 3. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). No name is needed first. The panel says what a click does, for
    example "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." Esc, or the same button again,
-   stops placing.
+   stops placing. While "Add gun" is on, a box "The new mount gets:" offers the "Gun" (the same list as in a mount's details) and
+   the "Firing arc (degrees)" (it starts at the arc of the ship's last mount, else 90, a PROVISIONAL starting value): the mount
+   is then placed complete. You may leave the gun unchosen ("Clear" empties it) and pick it later in the mount's details.
 4. Click on the hull where the point goes. It appears in the list of points on the right, selected, with the name the panel
    said. The name follows the ship's own naming when its points are numbered (after `Gun_Port_2` comes `Gun_Port_3`), else
    `Mount_1`, `Mount_2`, and so on.
@@ -224,7 +226,7 @@ Limits:
 
 - Boarding points cannot be placed. They come only from the model, and the view says "Read-only: boarding points come only from
   the model."
-- A new gun point has a position and a facing only. Pick its gun and set its firing arc in its details.
+- A gun mount placed without a gun chosen has no gun yet: its details say "Required: pick the gun this mount carries."
 - An add button that is greyed out says why when you hover it.
 
 ## 5. A new gun and bullet
@@ -255,7 +257,8 @@ would carry the game's own data. The editor warns you when you do it.
 
 1. Click the "Ships" tab, select your ship and click "3D view".
 2. Click a gun mount you placed (or its line in the list). In its details, choose your gun in "Gun" (type part of its name in the
-   list's box to find it) and set "Firing arc (degrees)".
+   list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "The new mount gets:"
+   once "Add gun" is on, before you click the hull.
 3. Click "Save". Each gun shows its facing and arc in the view.
 
 The Form view has the same fields under "Guns" ("Gun", "Arc deg"). A mount name typed in the form ("new entry name", then

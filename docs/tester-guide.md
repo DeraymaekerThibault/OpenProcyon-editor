@@ -68,8 +68,10 @@ Place the points in 3D:
    the hull (Esc, or the button again, stops). The point gets that free name. "Add crew place" places a crew place of the kind
    picked in the "crew ..." list beside it, named `Crew_<kind>_1` and so on. Select a point in the list (or click it) and drag
    one of its arrows to move it.
-4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. A new gun
-   point has only a position and a rotation: it has no `gun` and no `arc_deg` yet, and the problems drawer asks for them.
+4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. Before the guns exist (section 3) the
+   "Gun" list under "The new mount gets:" (shown while "Add gun" is on) has only your game's guns: leave it unchosen; the mount
+   then has a position, a rotation and the "Firing arc (degrees)" from that box (it starts at the arc of the ship's last mount,
+   else 90, a PROVISIONAL starting value), and the problems drawer asks for its `gun` until section 4.
 5. Undo and redo: the "Undo" and "Redo" buttons in the mod bar at the top, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
    twice, check the points went back, redo.
 6. Save again.
@@ -104,7 +106,8 @@ if you hit it, add the point again in the view instead.
    is taken and "Rename" stays greyed out. A mount the original ship has, or one named after a point of the model, shows its
    name with the reason it cannot change. One Undo takes a rename back.
 5. Type a number in "Up" and press Enter: the point moves up. "Heading" turns the mount (its arc turns in the view).
-6. Place a spare gun, then click "Delete point": it goes, one Undo brings it back.
+6. Click "Add gun": under "The new mount gets:" choose your gun and an arc, then click the hull. The new mount has its gun and arc
+   at once ("Required" lines do not show). Then click "Delete point": it goes, one Undo brings it back.
 7. The Form view's "Guns" (the key `guns`) shows the same values. A mount name you add there with "Add" under "new entry name"
    has no position: place it in 3D instead.
 8. Save.

@@ -71,14 +71,52 @@ impl ShipView {
         self.armed.as_ref().map(|a| place::free_name(&self.ship, self.facts.as_ref(), a.kind))
     }
 
+    /// Places a point of `kind` at `pos` (game axes, on the hull where the click hit) under a free name, as one undo step, selects it
+    /// and stops placing. A gun mount gets the gun and the firing arc chosen in the panel while "Add gun" was armed
+    /// ([`ShipView::new_gun`], [`ShipView::new_arc`]). A refusal goes to the status line.
+    pub fn place_at(&mut self, kind: Kind, pos: [f64; 3]) {
+        let label = place::free_name(&self.ship, self.facts.as_ref(), kind);
+        let undo = format!("Add {} {label}", kind.title());
+        let edits = match kind {
+            Kind::Gun => Ok(place::add_gun(&label, pos, Some(self.new_gun.as_str()).filter(|g| !g.is_empty()), Some(self.new_arc))),
+            _ => place::add_point(&self.ship, self.facts.as_ref(), kind, &label, pos),
+        };
+        match edits.and_then(|e| self.commit(undo, e)) {
+            Ok(()) => {
+                let label = match kind {
+                    Kind::TowTower => "tower".into(),
+                    Kind::TowTowee => "towee".into(),
+                    Kind::Homing => "homing".into(),
+                    _ => label,
+                };
+                self.status = format!("Added {} {label}", kind.title());
+                self.placed_mount |= kind == Kind::Gun;
+                self.selected = Some((kind, label));
+                self.armed = None;
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    /// Arms a click on the hull for `kind` (`None` stops placing). Arming "Add gun" starts its firing arc at the arc of the last
+    /// mount placed in the view, else of the ship's last mount ([`place::default_arc`]); the gun chosen last stays chosen.
+    pub fn arm(&mut self, kind: Option<Kind>) {
+        // once a mount was placed in this session, its arc (in the box) is the last one placed
+        if kind == Some(Kind::Gun) && !self.placed_mount {
+            self.new_arc = place::default_arc(&self.ship);
+        }
+        self.armed = kind.map(|kind| Armed { kind });
+    }
+
     /// The panel's line while an Add button is armed: what a click does, and how to stop.
     pub fn mode_line(&self) -> Option<String> {
         let a = self.armed.as_ref()?;
         let name = self.armed_name().unwrap_or_default();
+        let with = if a.kind == Kind::Gun && !self.new_gun.is_empty() { format!(" with {}", self.new_gun) } else { String::new() };
         Some(if name.is_empty() {
             format!("Click the hull to place {}. Esc stops.", a.kind.noun())
         } else {
-            format!("Click the hull to place {} (named {name}, rename it after). Esc stops.", a.kind.noun())
+            format!("Click the hull to place {}{with} (named {name}, rename it after). Esc stops.", a.kind.noun())
         })
     }
 }
@@ -107,6 +145,12 @@ pub struct ShipView {
     pub load_id: Option<String>,
     pub status: String,
     pub armed: Option<Armed>,
+    /// The gun the next mount placed with "Add gun" carries (empty: none yet, the mount's details then ask for it).
+    pub new_gun: String,
+    /// The firing arc, in degrees, of the next mount placed with "Add gun".
+    pub new_arc: f64,
+    /// A mount was placed with "Add gun" since the ship was loaded: [`ShipView::new_arc`] is then the last one placed.
+    pub placed_mount: bool,
     pub crew_kind: CrewKind,
     /// Bumped when a model is loaded; the scene rebuilds its meshes.
     pub generation: u64,
@@ -144,6 +188,9 @@ impl Default for ShipView {
             load_id: None,
             status: String::new(),
             armed: None,
+            new_gun: String::new(),
+            new_arc: place::DEFAULT_ARC_DEG,
+            placed_mount: false,
             crew_kind: CrewKind::Walk,
             generation: 0,
             input: ViewInput::default(),
@@ -214,6 +261,7 @@ impl ShipView {
         self.hovered_layer = None;
         self.hovered_point = None;
         self.armed = None;
+        self.placed_mount = false;
         self.pending.clear();
         self.generation += 1;
     }

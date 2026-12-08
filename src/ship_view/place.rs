@@ -324,6 +324,32 @@ pub fn set_gun(label: &str, gun: &str) -> Edit {
     Edit::set(format!("/guns/{}/gun", escape(label)), json!(gun))
 }
 
+/// The firing arc a new mount starts with when the ship has no mount with an arc to copy. PROVISIONAL: the schema gives `arc_deg` no
+/// default; 90 degrees is only a plain starting value for the user to change.
+pub const DEFAULT_ARC_DEG: f64 = 90.0;
+
+/// The firing arc a new mount starts with: the arc of the ship's last mount that has one (the last placed, as mounts are added at the
+/// end of `guns`), else [`DEFAULT_ARC_DEG`].
+pub fn default_arc(ship: &Value) -> f64 {
+    let guns = ship.get("guns").and_then(Value::as_object);
+    guns.and_then(|g| g.values().rev().find_map(|m| m.get("arc_deg").and_then(Value::as_f64))).unwrap_or(DEFAULT_ARC_DEG)
+}
+
+/// The edit that adds gun mount `label` at `pos` facing forward, with `gun` and `arc_deg` when given: chosen while placing, the
+/// mount is complete at once (`gun`, `arc_deg`, `pos`, `rot`). The caller checks the name is free ([`free_name`]).
+pub fn add_gun(label: &str, pos: [f64; 3], gun: Option<&str>, arc_deg: Option<f64>) -> Vec<Edit> {
+    let mut entry = serde_json::Map::new();
+    if let Some(g) = gun {
+        entry.insert("gun".into(), json!(g));
+    }
+    if let Some(a) = arc_deg.filter(|a| a.is_finite()) {
+        entry.insert("arc_deg".into(), crate::map_view::short(a as f32));
+    }
+    entry.insert("pos".into(), pos_value(pos));
+    entry.insert("rot".into(), pos_value([0.0; 3]));
+    vec![Edit::set(format!("/guns/{}", escape(label.trim())), Value::Object(entry))]
+}
+
 /// Why a wake cannot be added: its entry needs an fx the editor has no source for.
 fn no_wake_fx(key: &str) -> String {
     format!(
@@ -342,8 +368,8 @@ pub fn add_point(ship: &Value, facts: Option<&Facts>, kind: Kind, label: &str, p
             if ship.get("guns").and_then(Value::as_object).is_some_and(|g| g.keys().any(|k| k.eq_ignore_ascii_case(label))) {
                 return Err(format!("there is already a gun mount named {label}"));
             }
-            // PROVISIONAL: no `gun` and no `arc_deg` guesses; the form fills them and the checker flags them until then.
-            Ok(vec![Edit::set(format!("/guns/{}", escape(label)), json!({"pos": pos_value(pos), "rot": pos_value([0.0; 3])}))])
+            // no `gun` and no `arc_deg` guesses: the details (or the form) fill them and the checker flags them until then
+            Ok(add_gun(label, pos, None, None))
         }
         Kind::Engine | Kind::Wake | Kind::Flag => {
             need_label()?;
@@ -726,6 +752,11 @@ mod tests {
     /// The engine's own `check_mod` on a synthetic mod over a synthetic base (no game content: a ship with no model and no sections).
     /// Returns the error findings as `file: path: message`.
     fn engine_errors(ship: &Value) -> Vec<String> {
+        engine_errors_with(ship, &json!({}))
+    }
+
+    /// [`engine_errors`] with `guns` as the base's guns table.
+    fn engine_errors_with(ship: &Value, guns: &Value) -> Vec<String> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!("openprocyon-editor-wake-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
@@ -736,14 +767,32 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, v.to_string()).unwrap();
         };
-        for rel in ["data/weapons/guns.json", "data/weapons/bullets.json", "ships/Ship_T/geometry.json"] {
+        for rel in ["data/weapons/bullets.json", "ships/Ship_T/geometry.json"] {
             put(&base, rel, &json!({}));
         }
+        put(&base, "data/weapons/guns.json", guns);
         put(&mod_dir, "mod.json", &json!({"id": "wake_test"}));
         put(&mod_dir, "ships/Ship_T/ship.json", ship);
         let found = openprocyon::authoring::check_mod(&mod_dir, Some(&base));
         let _ = std::fs::remove_dir_all(&root);
         found.into_iter().filter(|f| f.level == openprocyon::authoring::Level::Error).map(|f| format!("{}: {}: {}", f.file, f.path, f.message)).collect()
+    }
+
+    #[test]
+    fn a_mount_placed_with_a_gun_chosen_is_complete_and_the_engine_finds_nothing_missing() {
+        assert_eq!(default_arc(&json!({})), DEFAULT_ARC_DEG);
+        assert_eq!(default_arc(&json!({"guns": {"A": {"arc_deg": 30}, "B": {"arc_deg": 120}, "C": {}}})), 120.0, "the last mount with an arc");
+        let ship = json!({"race": "Navy", "core_hp": 10, "points": 5,
+            "physics": {"Mass": 1, "MaxThrust": 1, "MaxSpeed": 1, "RotationalFriction": 1, "MaxAngularAcceleration": 1}});
+        let edits = add_gun("Mount_1", [1.0, 2.0, 3.0], Some("Gun_T"), Some(45.0));
+        let out = run(&ship, &edits);
+        assert_eq!(out["guns"]["Mount_1"], json!({"gun": "Gun_T", "arc_deg": 45.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}));
+        let guns = json!({"Gun_T": {"Mount Type": "Medium Mount"}});
+        let errs = engine_errors_with(&out, &guns);
+        assert!(!errs.iter().any(|e| e.contains("guns")), "nothing missing on the mount: {errs:?}");
+        // without a gun the engine asks for it, as before
+        let bare = run(&ship, &add_gun("Mount_1", [1.0, 2.0, 3.0], None, Some(45.0)));
+        assert!(engine_errors_with(&bare, &guns).iter().any(|e| e.contains("gun")), "{:?}", engine_errors_with(&bare, &guns));
     }
 
     #[test]

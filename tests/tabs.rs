@@ -942,3 +942,30 @@ fn the_problems_drawer_is_closed_at_no_problem_opens_when_problems_appear_and_st
     assert!(!rig.state().problems_hidden, "problems again: opened");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- "Add gun" takes the gun and the arc first, so the mount is placed complete ----
+
+#[test]
+fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
+    use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
+    let mut view = ShipView { ship: json!({"guns": {"Mount_1": {"gun": "Gun_M", "arc_deg": 45, "pos": [0, 0, 0], "rot": [0, 0, 0]}}}), ..ShipView::default() };
+    view.set_guns(json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_H": {"Mount Type": "Heavy Mount"}}), None);
+    let mut rig = Rig::new((420.0, 900.0), view, panel::controls);
+    assert!(!texts_of(&rig).iter().any(|x| x == "The new mount gets:"), "only while Add gun is armed");
+    rig.click_text("Add gun");
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "The new mount gets:") && t.iter().any(|x| x == "45"), "the arc of the last mount: {t:?}");
+    rig.click_text("(pick a gun)");
+    rig.click_text("Gun_H");
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Click the hull to place a gun mount with Gun_H (named Mount_2, rename it after). Esc stops."), "{t:?}");
+    assert!(t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
+    // what a click on the hull does (the 3D scene calls this with the point it hit)
+    rig.state_mut().place_at(Kind::Gun, [1.0, 2.0, 3.0]);
+    rig.settle();
+    let v = rig.state();
+    assert_eq!(v.ship["guns"]["Mount_2"], json!({"gun": "Gun_H", "arc_deg": 45.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}));
+    assert_eq!((v.pending.len(), v.selected.clone(), v.armed.is_none()), (1, Some((Kind::Gun, "Mount_2".into())), true), "one step, selected, placing stops");
+    let t = texts_of(&rig);
+    assert!(!t.iter().any(|x| x.starts_with("Required")), "nothing left to fill: {t:?}");
+}

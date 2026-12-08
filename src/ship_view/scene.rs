@@ -7,7 +7,7 @@
 
 use super::coords::{facing, to_bevy};
 use super::pick::{axis_drag, pick_point, ray_hit};
-use super::place::{add_point, free_name, move_point};
+use super::place::move_point;
 use super::points::{CrewKind, Hardpoint, Kind, Source, is_damage_layer};
 use super::{ShipView, ViewInput};
 use bevy::asset::RenderAssetUsages;
@@ -339,22 +339,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
             view.status = "That click missed the hull: click on the ship itself (Esc stops placing).".into();
             return;
         };
-        let label = free_name(&view.ship, view.facts.as_ref(), armed.kind);
-        let undo = format!("Add {} {label}", armed.kind.title());
-        match add_point(&view.ship, view.facts.as_ref(), armed.kind, &label, hit).and_then(|e| view.commit(undo, e)) {
-            Ok(()) => {
-                let label = match armed.kind {
-                    Kind::TowTower => "tower".into(),
-                    Kind::TowTowee => "towee".into(),
-                    Kind::Homing => "homing".into(),
-                    _ => label,
-                };
-                view.status = format!("Added {} {label}", armed.kind.title());
-                view.selected = Some((armed.kind, label));
-                view.armed = None;
-            }
-            Err(e) => view.status = e,
-        }
+        view.place_at(armed.kind, hit);
         return;
     }
     // A handle of the selected point first (its arrows stand out of the sphere), then the points themselves.
