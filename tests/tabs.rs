@@ -958,9 +958,11 @@ fn the_problems_drawer_is_closed_at_no_problem_opens_when_problems_appear_and_st
 
 #[test]
 fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
-    use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
+    use openprocyon_editor::ship_view::{Loaded, ShipView, panel, points::Kind};
     let ship = json!({"guns": {"Mount_1": {"gun": "Gun_M", "arc_deg": 45, "pos": [0, 0, 0], "rot": [0, 0, 0]}}});
-    let mut view = ShipView { ship_id: "Ship_T".into(), ship, ..ShipView::default() };
+    let mut view = ShipView::default();
+    // loaded as the editor loads a ship: the arc box starts at its last mount's arc
+    view.set(Loaded { ship_id: "Ship_T".into(), ship, glb: None, facts: None });
     view.set_guns(json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_H": {"Mount Type": "Heavy Mount"}}), None);
     let mut rig = Rig::new((420.0, 900.0), view, panel::controls);
     assert!(texts_of(&rig).iter().any(|x| x == "A new mount (Add gun) gets:"), "the gun is picked before Add gun");

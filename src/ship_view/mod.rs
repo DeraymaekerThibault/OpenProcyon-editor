@@ -90,7 +90,6 @@ impl ShipView {
                     _ => label,
                 };
                 self.status = format!("Added {} {label}", kind.title());
-                self.placed_mount |= kind == Kind::Gun;
                 self.selected = Some((kind, label));
                 self.armed = None;
             }
@@ -98,13 +97,9 @@ impl ShipView {
         }
     }
 
-    /// Arms a click on the hull for `kind` (`None` stops placing). Arming "Add gun" starts its firing arc at the arc of the last
-    /// mount placed in the view, else of the ship's last mount ([`place::default_arc`]); the gun chosen last stays chosen.
+    /// Arms a click on the hull for `kind` (`None` stops placing). The gun and firing arc in the panel's boxes stay as typed: the arc
+    /// box starts at the ship's last mount's arc when the ship is loaded ([`ShipView::set`]).
     pub fn arm(&mut self, kind: Option<Kind>) {
-        // once a mount was placed in this session, its arc (in the box) is the last one placed
-        if kind == Some(Kind::Gun) && !self.placed_mount {
-            self.new_arc = place::default_arc(&self.ship);
-        }
         self.armed = kind.map(|kind| Armed { kind });
     }
 
@@ -147,10 +142,8 @@ pub struct ShipView {
     pub armed: Option<Armed>,
     /// The gun the next mount placed with "Add gun" carries (empty: none yet, and "Add gun" is refused until one is picked).
     pub new_gun: String,
-    /// The firing arc, in degrees, of the next mount placed with "Add gun".
+    /// The firing arc, in degrees, of the next mount placed with "Add gun" (set from the ship's last mount on load, then as typed).
     pub new_arc: f64,
-    /// A mount was placed with "Add gun" since the ship was loaded: [`ShipView::new_arc`] is then the last one placed.
-    pub placed_mount: bool,
     pub crew_kind: CrewKind,
     /// Bumped when a model is loaded; the scene rebuilds its meshes.
     pub generation: u64,
@@ -195,7 +188,6 @@ impl Default for ShipView {
             armed: None,
             new_gun: String::new(),
             new_arc: place::DEFAULT_ARC_DEG,
-            placed_mount: false,
             crew_kind: CrewKind::Walk,
             generation: 0,
             input: ViewInput::default(),
@@ -268,7 +260,6 @@ impl ShipView {
         self.hovered_layer = None;
         self.hovered_point = None;
         self.armed = None;
-        self.placed_mount = false;
         self.new_arc = place::default_arc(&self.ship);
         self.pending.clear();
         self.generation += 1;
@@ -467,6 +458,19 @@ mod tests {
         v.place_at(Kind::Gun, [1.0, 2.0, 3.0]);
         assert_eq!(v.pending.len(), 1);
         assert_eq!(v.ship["guns"]["Mount_1"], json!({"gun": "Gun_T", "arc_deg": 90.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}));
+    }
+
+    #[test]
+    fn the_arc_typed_before_add_gun_is_the_arc_placed() {
+        let mut v = ShipView::default();
+        v.set(Loaded { ship_id: "S".into(), ship: json!({"guns": {"A": {"gun": "G", "arc_deg": 45}}}), glb: None, facts: None });
+        assert_eq!(v.new_arc, 45.0, "the box starts at the ship's last arc");
+        (v.new_arc, v.new_gun) = (120.0, "G".into());
+        v.arm(Some(Kind::Gun));
+        assert_eq!(v.new_arc, 120.0, "arming keeps the typed arc");
+        v.place_at(Kind::Gun, [0.0; 3]);
+        let name = v.selected.clone().unwrap().1;
+        assert_eq!(v.ship["guns"][name.as_str()]["arc_deg"], json!(120.0));
     }
 
     #[test]
