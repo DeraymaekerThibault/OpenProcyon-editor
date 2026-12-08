@@ -47,15 +47,15 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    file is a minimal `ship.json` (`race` as picked, `points`, `skirmish`), plus every required field whose schema has a default (the
    five physics numbers), set to that default, and `core_hp` as the engine works it out from your model. Click "Check" now: the
    new ship has no errors.
-4. Fill in the fields. The form lists the fields that are set, the required ones and any with a problem, under the headings
+4. Change the fields you want. The form lists the fields that are set, the required ones and any with a problem, under the headings
    "Required", "Basics", "Combat", "Movement", "Look and sound" and "Advanced"; tick "Show all fields" at its top to list the optional
    fields that are not set too (a key the engine fills in when it is left out reads "not set, the engine fills it in (model)" or
    similar). A field a new ship must set is marked `*` and comes first, under "Required" (the "Physics *" section holds some of them and
    opens by itself); while one is empty its label is yellow and it reads "required, not set" (or "required: empty" for an empty
    race). Click "Check" at the right of the mod bar: the problems drawer at the bottom lists what the check asks for, and each
    message also shows under its field; click a problem to jump to its field. A misspelt field name the check knows the right name
-   for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. Set
-   values and read the errors again until the ship has none.
+   for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. If a
+   change brings an error, set values and read the errors again until the ship has none.
 5. Save with "Save (Ctrl+S)". A save runs the check again.
 6. Optional: right-click your ship in the list, click "Duplicate" and save. Then select the copy and click "Delete ship..." under its
    name. The window lists the files of `ships/<copy id>` in your mod; "Cancel" keeps them, "Delete" removes the folder and the copy

@@ -224,9 +224,15 @@ pub fn new_ship_races() -> Vec<&'static str> {
     openprocyon::scenario::Race::PLAYABLE.into_iter().filter_map(openprocyon::scenario::Race::class_name).collect()
 }
 
-/// Why the new-ship dialog refuses to create a ship yet, if it does: no race picked.
+/// Why the new-ship dialog refuses to create a ship yet, if it does: no race picked, or one that is not of [`new_ship_races`].
 pub fn new_ship_refusal(race: &str) -> Option<&'static str> {
-    race.trim().is_empty().then_some("Pick the ship's race first: it picks its crew, outfits, sails and trails.")
+    if race.trim().is_empty() {
+        Some("Pick the ship's race first: it picks its crew, outfits, sails and trails.")
+    } else if !new_ship_races().contains(&race.trim()) {
+        Some("The race is not one the game knows: pick Navy, Pirate or Procyon.")
+    } else {
+        None
+    }
 }
 
 /// Starts a ship from a GLB of the player's own: copies it to `<mod>/ships/<id>/model.glb` and opens a minimal `ship.json` document
@@ -257,10 +263,15 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str
     let initial = crate::form::model::with_required_defaults(&schema, json!({"race": race.trim(), "points": 0, "skirmish": false}));
     let initial = with_loader_core_hp(id, &bytes, initial)?;
     let dest = project.dir.join("ships").join(id).join("model.glb");
-    crate::project::guard::write(&dest, &bytes, project.import.as_deref())?;
-    // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
-    project.rebuild()?;
-    project.open_new_doc(&rel, None, initial).map(|_| ())
+    let made = crate::project::guard::write(&dest, &bytes, project.import.as_deref())
+        // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
+        .and_then(|()| project.rebuild())
+        .and_then(|()| project.open_new_doc(&rel, None, initial).map(|_| ()));
+    if made.is_err() {
+        // a failure after the copy takes the copy back, so the id stays free for a retry
+        let _ = crate::project::guard::remove_dir_all(&project.dir.join("ships").join(id), project.import.as_deref());
+    }
+    made
 }
 
 /// `ship` (a new ship's `ship.json`, its model `model`) with `core_hp`, if unset, as the engine's loader fills it in for this model:
@@ -274,9 +285,15 @@ fn with_loader_core_hp(id: &str, model: &[u8], mut ship: Value) -> Result<Value,
     let dir = crate::overlay::scratch(&format!("new-ship-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = crate::project::guard::remove_dir_all(&dir, None);
     let folder = dir.join("ships").join(id);
-    crate::project::guard::write(&folder.join("model.glb"), model, None)?;
-    crate::project::guard::write(&folder.join("ship.json"), ship.to_string(), None)?;
-    let resolved = openprocyon::authoring::resolved_ship(&dir, id);
+    let resolved = crate::project::guard::write(&folder.join("model.glb"), model, None)
+        .and_then(|()| crate::project::guard::write(&folder.join("ship.json"), ship.to_string(), None))
+        // the error names the scratch folder, which the player never chose: show the path from it, `ships/<id>/...`
+        .and_then(|()| {
+            openprocyon::authoring::resolved_ship(&dir, id).map_err(|e| {
+                let e = e.to_string().replace(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), "");
+                format!("the game cannot load your model as a ship: {e}")
+            })
+        });
     let _ = crate::project::guard::remove_dir_all(&dir, None);
     ship["core_hp"] = json!(resolved.map_err(|e| format!("{id}: {e}"))?.core_hp.value);
     Ok(ship)
@@ -1174,6 +1191,7 @@ mod tests {
     fn the_new_ship_dialog_refuses_without_a_race() {
         assert!(new_ship_refusal("").is_some_and(|w| w.contains("race")));
         assert!(new_ship_refusal("  ").is_some());
+        assert!(new_ship_refusal("navy").is_some() && new_ship_refusal("Civilian").is_some(), "only the engine's races");
         assert_eq!(new_ship_races(), ["Navy", "Pirate", "Procyon"], "the engine's playable fleet types");
         assert!(new_ship_races().iter().all(|r| new_ship_refusal(r).is_none()));
         let (root, assets, m) = setup("norace");
