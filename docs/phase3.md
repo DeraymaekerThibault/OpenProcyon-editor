@@ -170,7 +170,9 @@ Works (headless):
   requires before the game loads it. The form marks those fields `*`, puts them first and opens the sections that hold them, from the
   schema's `x-required-new` (engine v0.3.1; the engine strips the `required` keyword because a mod file is merged over a parent); an
   empty one reads "required, not set". The same list marks a new ship's fields (`race`, `core_hp`, `points`, the five physics
-  numbers: PROVISIONAL in the engine). A ship that extends another, or a change to a retail entry, marks nothing: it inherits them.
+  numbers: PROVISIONAL in the engine). A new gun, bullet or ship from scratch starts with every one of them that has a `default` in
+  the schema set to it, in the same step as the creation (only the schema's defaults: today the five physics numbers of a ship; no
+  gun or bullet field has one). A ship that extends another, or a change to a retail entry, marks nothing: it inherits them.
   Duplicating a retail entry shows a warning after the duplicate was made: the copy is a new key, saved whole, so the mod would carry
   the game's data. A gun's bullet fields get a picker of the bullet ids, drawn once (the form skips those rows). Guns and bullets keep
   separate name boxes for new entries.

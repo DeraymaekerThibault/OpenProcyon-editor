@@ -133,8 +133,16 @@ pub fn entry_rows(doc: &Doc, filter: &str) -> Vec<EntryRow> {
         .collect()
 }
 
-/// The edit that adds an empty entry `name` (a new gun or bullet from scratch). Refused for an empty or existing name.
-pub fn new_entry_edits(table: &Value, name: &str) -> Result<Vec<Edit>, String> {
+/// The edit that adds the entry `name` (a new gun or bullet from scratch), as one step: every required field that the entry's schema
+/// `schema` gives a default is written ([`crate::form::model::with_required_defaults`]), the rest is left to fill in. Refused for an
+/// empty or existing name.
+pub fn new_entry_edits(table: &Value, name: &str, schema: &Value) -> Result<Vec<Edit>, String> {
+    let name = check_new_name(table, name)?;
+    Ok(vec![Edit::set(format!("/{}", escape(name)), crate::form::model::with_required_defaults(schema, json!({})))])
+}
+
+/// `name` trimmed, refused when empty or already an entry of `table`.
+fn check_new_name<'a>(table: &Value, name: &'a str) -> Result<&'a str, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Give the new entry a name.".into());
@@ -142,15 +150,14 @@ pub fn new_entry_edits(table: &Value, name: &str) -> Result<Vec<Edit>, String> {
     if table.get(name).is_some() {
         return Err(format!("'{name}' exists already."));
     }
-    Ok(vec![Edit::set(format!("/{}", escape(name)), json!({}))])
+    Ok(name)
 }
 
 /// The edit that adds `new` as a copy of the entry `from`'s values.
 /// PROVISIONAL: a copy of a retail entry is retail data once saved whole (the diff writes a new key in full); the tab warns.
 pub fn duplicate_edits(table: &Value, from: &str, new: &str) -> Result<Vec<Edit>, String> {
-    let new = new.trim();
     let Some(value) = table.get(from) else { return Err(format!("'{from}' is not in the table.")) };
-    new_entry_edits(table, new)?;
+    let new = check_new_name(table, new)?;
     Ok(vec![Edit::set(format!("/{}", escape(new)), value.clone())])
 }
 
@@ -311,7 +318,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 ui.label(format!("New {}", table.word()));
                 ui.text_edit_singleline(st.new_name());
                 if ui.button(format!("New {} from scratch", table.word())).clicked() {
-                    match new_entry_edits(&project.docs[i].edited, &st.new_names[table as usize]) {
+                    match new_entry_edits(&project.docs[i].edited, &st.new_names[table as usize], &schemas[table as usize]) {
                         Ok(e) => {
                             edits = e;
                             label = format!("New {} {}", table.word(), st.new_names[table as usize].trim());
@@ -551,8 +558,9 @@ mod tests {
         let i = p.open_doc(Table::Guns.rel()).unwrap();
         assert!(entry_rows(&p.docs[i], "").iter().all(|r| !r.changed && !r.added));
         let table = p.docs[i].edited.clone();
-        assert!(new_entry_edits(&table, " ").is_err() && new_entry_edits(&table, "Gun_A").is_err());
-        p.do_edits(Table::Guns.rel(), "new", new_entry_edits(&table, "Gun_N").unwrap()).unwrap();
+        let schema = form_schema(Table::Guns);
+        assert!(new_entry_edits(&table, " ", &schema).is_err() && new_entry_edits(&table, "Gun_A", &schema).is_err());
+        p.do_edits(Table::Guns.rel(), "new", new_entry_edits(&table, "Gun_N", &schema).unwrap()).unwrap();
         p.do_edits(Table::Guns.rel(), "dup", duplicate_edits(&table, "Gun_B", "Gun_C").unwrap()).unwrap();
         edit_entry(&mut p, Table::Guns, "Gun_A", vec![Edit::set("/MuzzleSpeed", json!(11))]).unwrap();
         let rows = entry_rows(&p.docs[i], "gun");

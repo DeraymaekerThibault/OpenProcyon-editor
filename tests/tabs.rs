@@ -466,3 +466,27 @@ fn the_ship_view_add_buttons_ask_for_the_name_in_its_box_and_the_load_box_says_w
     rig.click_text("Add gun");
     assert!(rig.state().armed.as_ref().is_some_and(|a| a.label == "Front"), "the button works once named");
 }
+
+// ---- a new entry from scratch starts with the schema's defaults for its required fields ----
+
+#[test]
+fn a_new_gun_from_scratch_carries_the_schema_defaults_of_its_required_fields_and_one_undo_removes_it() {
+    use openprocyon_editor::form::model::with_required_defaults;
+    use openprocyon_editor::weapons_panel::{self, Table};
+    let (root, assets, m) = world("new-gun");
+    put(&assets, "data/weapons/guns.json", &json!({"Gun_A": {"MuzzleSpeed": 10}}));
+    put(&assets, "data/weapons/bullets.json", &json!({"B1": {"lifetime": 3}}));
+    let mut st = weapons_panel::State::default();
+    *st.new_name() = "Gun_N".into();
+    let import = assets.clone();
+    let mut rig = Rig::new((1200.0, 900.0), (open(&m, &assets), st, Focus::default()), move |ui, (ps, st, focus)| {
+        weapons_panel::tab(ui, st, ps, focus, Some(&import));
+    });
+    rig.click_text("New gun from scratch");
+    let entry =
+        |rig: &Rig<(project_panel::State, weapons_panel::State, Focus)>| rig.state().0.project.as_ref().unwrap().doc(Table::Guns.rel()).unwrap().edited.get("Gun_N").cloned();
+    assert_eq!(entry(&rig), Some(with_required_defaults(&weapons_panel::form_schema(Table::Guns), json!({}))), "the schema's defaults, nothing invented");
+    rig.state_mut().0.project.as_mut().unwrap().undo();
+    assert_eq!(entry(&rig), None, "one undo takes the whole new entry back");
+    let _ = std::fs::remove_dir_all(&root);
+}

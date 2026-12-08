@@ -290,6 +290,26 @@ pub fn root_object_mut(schema: &mut Value) -> &mut Value {
     }
 }
 
+/// `value` (a new file or entry) with every required field (`x-required-new`) that the schema gives a `default` written in where it is
+/// not set, the objects above it made on the way: a new entry starts as valid as the schema allows. Only the schema's own defaults
+/// (principle 1); a required field without one, or whose default is empty text, stays unset and marked.
+pub fn with_required_defaults(schema: &Value, mut value: Value) -> Value {
+    let root = Node::from_schema(schema);
+    for ptr in required_new(schema) {
+        let Some(d) = root.at(&ptr).and_then(|n| n.default.clone()).filter(|d| !is_empty_value(Some(d))) else { continue };
+        if !is_empty_value(value.pointer(&ptr)) {
+            continue;
+        }
+        let tokens = edit::tokens(&ptr);
+        let Some((last, above)) = tokens.split_last() else { continue };
+        let parent = above.iter().try_fold(&mut value, |at, t| Some(at.as_object_mut()?.entry(t.clone()).or_insert_with(|| json!({}))));
+        if let Some(m) = parent.and_then(Value::as_object_mut) {
+            m.insert(last.clone(), d);
+        }
+    }
+    value
+}
+
 /// Whether `ptr` is one of `required` or holds one (a section such as `physics` that has required fields inside).
 pub fn holds_required(required: &[String], ptr: &str) -> bool {
     required.iter().any(|r| r == ptr || r.starts_with(&format!("{ptr}/")))
@@ -480,6 +500,25 @@ pub fn array_move(pointer: &str, array: &Value, index: usize, delta: isize) -> V
 mod tests {
     use super::*;
     use crate::edit::{apply, undo};
+
+    #[test]
+    fn a_new_entry_gets_the_schema_default_of_each_required_field_that_has_one_and_nothing_else() {
+        let s = json!({
+            "x-required-new": ["hp", "physics.Mass", "physics.Drag", "race", "name"],
+            "type": "object",
+            "properties": {
+                "hp": {"type": "number"},
+                "race": {"type": "string", "default": ""},
+                "name": {"type": "string", "default": "Kept"},
+                "sight": {"type": "number", "default": 7},
+                "physics": {"type": "object", "properties": {"Mass": {"type": "number", "default": 50.0}, "Drag": {"type": "number", "default": 2}}}
+            }
+        });
+        let got = with_required_defaults(&s, json!({"name": "Mine", "physics": {"Drag": 9}}));
+        // a required field with no default (hp) or an empty one (race) stays unset; an optional one (sight) too; what is set is kept
+        assert_eq!(got, json!({"name": "Mine", "physics": {"Drag": 9, "Mass": 50.0}}));
+        assert_eq!(with_required_defaults(&s, json!({})), json!({"name": "Kept", "physics": {"Mass": 50.0, "Drag": 2}}));
+    }
 
     fn schema(name: &str) -> Value {
         openprocyon::authoring::schemas().into_iter().find(|(n, _)| *n == name).unwrap().1
