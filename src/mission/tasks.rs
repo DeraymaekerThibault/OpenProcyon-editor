@@ -222,8 +222,8 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     ui.strong("The end");
     let mut on = victory_on(&mission);
     if ui
-        .checkbox(&mut on, "The required tasks end the mission (victory: objectives)")
-        .on_hover_text("Complete every required task to win; a required task that fails loses.")
+        .checkbox(&mut on, "The required tasks end the mission")
+        .on_hover_text("Complete every required task to win; a required task that fails loses. Sets victory: objectives in the mission file.")
         .changed()
     {
         actions.push(Action::Victory(on));
@@ -301,7 +301,7 @@ fn task_row(ui: &mut egui::Ui, id: egui::Id, index: usize, task: &Value, mission
             if ui.checkbox(&mut active, "Active").on_hover_text("Shown to the player from the start").changed() {
                 actions.push(Action::Active(index, active));
             }
-            if ui.checkbox(&mut required, "Required").on_hover_text("Counts for victory: objectives").changed() {
+            if ui.checkbox(&mut required, "Required").on_hover_text("Must be done to win when the required tasks end the mission (victory: objectives)").changed() {
                 actions.push(Action::Required(index, required));
             }
         });

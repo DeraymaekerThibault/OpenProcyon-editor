@@ -98,7 +98,7 @@ pub fn human_ship_line(mission: &Value) -> String {
         HumanShip::Primary(i) => format!("The human flies '{}' (the primary ship of {}).", name(i), mdoc::player_start_name(mission).unwrap_or("")),
         HumanShip::First(i) => format!("The human flies '{}' (the first ship of {}, none is primary).", name(i), mdoc::player_start_name(mission).unwrap_or("")),
         HumanShip::StandIn => "The human has no ship: the game places a stand-in cutter at the start.".to_string(),
-        HumanShip::NoStart => "No player_start: choose the human's player.".to_string(),
+        HumanShip::NoStart => "The human has no player yet: choose one under \"The human's start\".".to_string(),
     }
 }
 
@@ -720,7 +720,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     if ui.add_enabled(!players.is_empty(), egui::Button::new("Add ship")).on_disabled_hover_text("Add a player first").clicked() {
         ops.push(Op::AddShip);
     }
-    ui.label(human_ship_line(m));
+    ui.label(human_ship_line(m)).on_hover_text("The human's player is player_start.name in the mission file; a ship's Primary tick is its primary field.");
 
     ui.separator();
     ui.strong("Groups");

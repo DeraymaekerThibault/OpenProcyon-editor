@@ -339,7 +339,7 @@ pub fn show_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     };
     let Ok(rel) = mproject::rules_rel(project, &id) else { return };
     if project.open_doc(&rel).is_err() || mproject::merged_mission(project, &id).is_none() {
-        ui.colored_label(RED, format!("{rel} cannot be read"));
+        ui.colored_label(RED, "This mission's file cannot be read.").on_hover_text(rel);
         return;
     }
     refresh(st, project, &id);
@@ -570,10 +570,10 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                 ui.label(if hits.is_empty() { title } else { title.color(worst(hits.iter().copied())).strong() });
                 if let Some(e) = entry {
                     if e.engine {
-                        ui.weak("OP");
+                        ui.weak("OP").on_hover_text("An OpenProcyon addition: the original game does not have this type.");
                     }
                     if e.campaign_only {
-                        ui.weak("campaign");
+                        ui.weak("campaign").on_hover_text("Works in campaign missions only, not in a skirmish map's script.");
                     }
                 }
                 if let Some(note) = stored_only_note(script, ty) {

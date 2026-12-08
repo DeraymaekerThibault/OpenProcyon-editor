@@ -343,7 +343,7 @@ one to read what it does. What a template adds is ordinary rules and tasks: chan
 ### Tasks and the end
 
 On "Tasks and the end", each task has a "Name", a "Text" the player reads, "Active" (shown from the start), "Required", and the
-conditions under "Complete when" and "Fail when". Tick "The required tasks end the mission (victory: objectives)" for the usual
+conditions under "Complete when" and "Fail when". Tick "The required tasks end the mission" for the usual
 ending: every required task done wins, a required task failed loses.
 
 ### Speech and messages
