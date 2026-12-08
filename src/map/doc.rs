@@ -452,7 +452,8 @@ pub fn new_player(name: &str, team: i64, start: [f64; 3]) -> Value {
     new_player_of(name, team, start, OPEN_RACE)
 }
 
-/// The race number that means "open": no fleet type of its own (a player of it takes its team's).
+/// The race number that means "open": no fleet type of its own (a player of it takes its team's); the engine's `Race::Unchosen`.
+/// (`twt` is no const fn: the players' tests hold the two equal.)
 pub const OPEN_RACE: u64 = 4;
 
 /// Like [`new_player`], with fleet type `race`.

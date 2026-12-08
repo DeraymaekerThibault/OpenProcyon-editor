@@ -222,9 +222,9 @@ fn list_dirs(dir: &Path) -> Vec<String> {
 }
 
 /// The races the new-ship dialog offers for `race`: the `race` the engine's ship classes of each playable fleet type carry
-/// (`scenario::Race::PLAYABLE`, `Race::class_name`), in the lobby's order.
+/// (`authoring::Race::PLAYABLE`, `Race::class_name`), in the lobby's order.
 pub fn new_ship_races() -> Vec<&'static str> {
-    openprocyon::scenario::Race::PLAYABLE.into_iter().filter_map(openprocyon::scenario::Race::class_name).collect()
+    openprocyon::authoring::Race::PLAYABLE.into_iter().filter_map(openprocyon::authoring::Race::class_name).collect()
 }
 
 /// Why the new-ship dialog refuses to create a ship yet, if it does: no race picked, or one that is not of [`new_ship_races`].
