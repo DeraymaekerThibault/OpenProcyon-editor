@@ -170,8 +170,9 @@ even if you changed it.
 8. Click "Save".
 
 **Its name in game.** Type the name the game's menus show in "Name in game", under the ship's id, and press Enter or click
-elsewhere. The box shows the ship's current name, also for one of your game's ships. The editor writes two files of your mod,
-as one undo step: the ship's `display_name` (an id such as `MODSHIP_Ship_Test_NAME`, or the id your mod already gave it) and
+elsewhere. The box shows the ship's current name, also for one of your game's ships (with none, it says what
+the menus show then: the id made readable). The editor writes two files of your mod,
+as one undo step: the ship's `display_name` (an id such as `MOD_MY_MOD_SHIP_TEST_NAME`, or the id your mod already gave it) and
 that id's text in `menu/strings.json`. One of your game's ships gets an id of its own, so the game's text, which other screens
 may use, stays as it was.
 

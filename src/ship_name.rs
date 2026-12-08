@@ -2,6 +2,7 @@
 //! `menu/strings.json`, written together as one undo step. The engine's rule (docs/modding.md "Strings and names"): the string table
 //! is one flat object, id to text, that a mod's file merges into key by key; the menus show the text of the ship's `display_name`.
 
+use openprocyon::authoring::{RETAIL_STRING_PREFIX, mod_string_id, shown_ship_name};
 use serde_json::Value;
 
 use crate::edit::{Edit, pointer};
@@ -11,10 +12,19 @@ use crate::ships_panel::ship_rel;
 /// The string table a ship's `display_name` is looked up in.
 pub const STRINGS_REL: &str = "menu/strings.json";
 
-/// The string id the editor gives a ship's name. PROVISIONAL: the engine asks for "a prefix no retail id has" and names none; this
-/// one is the editor's choice.
-pub fn derived_key(id: &str) -> String {
-    format!("MODSHIP_{id}_NAME")
+/// The prefix of the string ids earlier editors gave ship names (`MODSHIP_<ship>_NAME`): still read as the mod's own.
+const OLD_PREFIX: &str = "MODSHIP_";
+
+/// The mod's id (`mod.json` `id`, as edited), else its folder's name: what keeps two mods' string ids apart.
+fn mod_id(project: &mut Project) -> String {
+    let from_meta = project.open_doc("mod.json").ok().and_then(|i| project.docs[i].edited.get("id").and_then(Value::as_str).map(String::from));
+    from_meta.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| project.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+/// The string id the editor gives ship `id`'s name in the mod `mod_id`: the engine's [`mod_string_id`] of `<id>_NAME`
+/// (`MOD_<MOD ID>_<SHIP>_NAME`), which no retail id has.
+pub fn derived_key(mod_id: &str, id: &str) -> String {
+    mod_string_id(mod_id, &format!("{id}_NAME"))
 }
 
 /// The ship's name as the game shows it: the text of its `display_name` in the string table as edited (the game's table merged with
@@ -26,24 +36,35 @@ pub fn current(project: &mut Project, id: &str) -> Option<String> {
     project.docs[strings].edited.get(&key)?.as_str().map(String::from)
 }
 
+/// The name the game's menus show for ship `id` (the engine's [`shown_ship_name`]): [`current`], else the id made readable.
+pub fn shown(project: &mut Project, id: &str) -> String {
+    let key = project.open_doc(&ship_rel(id)).ok().and_then(|i| project.docs[i].edited.get("display_name").and_then(Value::as_str).map(String::from));
+    let strings = project.open_doc(STRINGS_REL).ok().map(|i| project.docs[i].edited.clone()).unwrap_or_default();
+    shown_ship_name(id, key.as_deref(), &strings)
+}
+
 /// The id the name is written under: the ship's own `display_name` when the mod gave it (not inherited from the ship below, not one
-/// of the game's ids, whose text other screens may share, not the id the editor gives another ship), else [`derived_key`].
+/// of the game's ids, whose text other screens may share, not the id the editor gives another ship), else [`derived_key`]. An
+/// existing `MODSHIP_<ship>_NAME` id of this ship stays its own.
 fn key_for(project: &mut Project, id: &str) -> Result<String, String> {
+    let mod_id = mod_id(project);
     let ship = project.open_doc(&ship_rel(id))?;
     let doc = &project.docs[ship];
     let own = doc.edited.get("display_name").and_then(Value::as_str).filter(|k| doc.base.get("display_name").and_then(Value::as_str) != Some(k)).map(String::from);
     let strings = project.open_doc(STRINGS_REL)?;
-    let retail = |k: &str| project.docs[strings].base.get(k).is_some();
+    let retail = |k: &str| k.starts_with(RETAIL_STRING_PREFIX) || project.docs[strings].base.get(k).is_some();
     Ok(match own {
-        Some(k) if !k.is_empty() && !retail(&k) && !another_ships_key(&k, id) => k,
-        _ => derived_key(id),
+        Some(k) if !k.is_empty() && !retail(&k) && !another_ships_key(&k, &mod_id, id) => k,
+        _ => derived_key(&mod_id, id),
     })
 }
 
-/// Whether `key` is the id [`derived_key`] gives a ship other than `id` (a `display_name` typed or copied from that ship): writing
-/// under it would rename that ship too.
-fn another_ships_key(key: &str, id: &str) -> bool {
-    key != derived_key(id) && key.starts_with("MODSHIP_") && key.ends_with("_NAME")
+/// Whether `key` is the id [`derived_key`] (or an earlier editor, `MODSHIP_<ship>_NAME`) gives a ship other than `id` (a
+/// `display_name` typed or copied from that ship): writing under it would rename that ship too.
+fn another_ships_key(key: &str, mod_id: &str, id: &str) -> bool {
+    let ours = mod_string_id(mod_id, "");
+    let named = |prefix: &str, own: &str| key != own && key.starts_with(prefix) && key.ends_with("_NAME");
+    named(&ours, &derived_key(mod_id, id)) || named(OLD_PREFIX, &format!("{OLD_PREFIX}{id}_NAME"))
 }
 
 /// Sets the ship's name in game to `text`: its `display_name` and the text in the mod's string table, as one undo step.
@@ -111,7 +132,8 @@ mod tests {
         for (id, text) in [("Ship_A", "Alpha Prime"), ("Ship_B", "Bravo II")] {
             let ship = read_merged(&p.root, &ship_rel(id)).unwrap();
             let key = ship["display_name"].as_str().unwrap();
-            assert_eq!(key, derived_key(id));
+            assert_eq!(key, derived_key("t", id));
+            assert!(key.starts_with("MOD_T_") && !key.starts_with(RETAIL_STRING_PREFIX), "{key}");
             assert_eq!(strings[key], text, "ship.json and strings.json agree for {id}");
         }
         assert!(strings.get("IDGS_A").is_none(), "the mod's table holds only its own ids: {strings}");
@@ -121,9 +143,12 @@ mod tests {
     }
 
     #[test]
-    fn another_ships_name_id_is_not_reused() {
-        assert!(another_ships_key("MODSHIP_Ship_B_NAME", "Ship_C"));
-        assert!(!another_ships_key("MODSHIP_Ship_C_NAME", "Ship_C"));
-        assert!(!another_ships_key("MY_NAME", "Ship_C"));
+    fn another_ships_name_id_is_not_reused_and_an_old_id_of_its_own_stays() {
+        assert_eq!(derived_key("my-mod", "Ship_C"), "MOD_MY_MOD_SHIP_C_NAME");
+        assert!(another_ships_key("MOD_T_SHIP_B_NAME", "t", "Ship_C"));
+        assert!(!another_ships_key("MOD_T_SHIP_C_NAME", "t", "Ship_C"));
+        assert!(another_ships_key("MODSHIP_Ship_B_NAME", "t", "Ship_C"));
+        assert!(!another_ships_key("MODSHIP_Ship_C_NAME", "t", "Ship_C"), "the id an earlier editor gave this ship is its own");
+        assert!(!another_ships_key("MY_NAME", "t", "Ship_C"));
     }
 }

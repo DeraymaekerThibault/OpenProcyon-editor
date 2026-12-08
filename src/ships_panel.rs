@@ -802,6 +802,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let deletable = can_delete(project, &id);
     let below = below(project, &project.docs[i]);
     let name = crate::ship_name::current(project, &id);
+    let shown = crate::ship_name::shown(project, &id);
     let mut name_commit = None;
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
@@ -829,7 +830,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 }
             });
         }
-        name_commit = name_ui(ui, st, &id, name.as_deref());
+        name_commit = name_ui(ui, st, &id, name.as_deref(), &shown);
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
         fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
@@ -880,7 +881,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
 /// The "Name in game" box: shows the ship's name as the game shows it; returns the ship and the text to write once the box is left
 /// (Enter, a click elsewhere, or another ship picked; Esc drops the typed text). The caller writes it when it differs from that
 /// ship's name.
-fn name_ui(ui: &mut egui::Ui, st: &mut State, id: &str, name: Option<&str>) -> Option<(String, String)> {
+fn name_ui(ui: &mut egui::Ui, st: &mut State, id: &str, name: Option<&str>, shown: &str) -> Option<(String, String)> {
     let pending = typed_for_another(&mut st.name_edit, id);
     let left = ui.horizontal(|ui| {
         ui.label("Name in game").on_hover_text("The name the game's menus show. Writes the ship's display_name and its text in the mod's menu/strings.json (one undo step)");
@@ -889,7 +890,7 @@ fn name_ui(ui: &mut egui::Ui, st: &mut State, id: &str, name: Option<&str>) -> O
             None => name.unwrap_or_default().to_string(),
         };
         // one box per ship: the focus of another ship's box is not carried over to this one
-        let r = ui.add(egui::TextEdit::singleline(&mut text).id(egui::Id::new(("ship name in game", id))).hint_text("not set"));
+        let r = ui.add(egui::TextEdit::singleline(&mut text).id(egui::Id::new(("ship name in game", id))).hint_text(format!("not set: the menus show {shown}")));
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
         name_box_step(&mut st.name_edit, id, text, r.has_focus(), r.lost_focus(), escape)
     });
