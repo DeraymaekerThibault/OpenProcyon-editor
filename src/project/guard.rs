@@ -43,7 +43,7 @@ fn protected(import: Option<&Path>) -> Vec<PathBuf> {
 fn check_against(path: &Path, imports: &[PathBuf]) -> Result<(), String> {
     let resolved = resolve(path)?;
     match imports.iter().find(|i| resolved.starts_with(i)) {
-        Some(i) => Err(format!("{}: refused, it is inside the game import {} (retail files are never changed; changes go into a mod)", path.display(), i.display())),
+        Some(i) => Err(format!("{}: refused, it is inside the game import {} (your game's files are never changed; changes go into a mod)", path.display(), i.display())),
         None => Ok(()),
     }
 }
@@ -61,7 +61,7 @@ pub fn check_project_dir(dir: &Path, import: Option<&Path>) -> Result<(), String
     let resolved = resolve(dir)?;
     match imports.iter().find(|i| i.starts_with(&resolved)) {
         Some(i) => Err(format!(
-            "{}: refused, it contains the game import {} (a mod folder is a separate folder; retail files are never changed, changes go into a mod)",
+            "{}: refused, it contains the game import {} (a mod folder is a separate folder; your game's files are never changed, changes go into a mod)",
             dir.display(),
             i.display()
         )),

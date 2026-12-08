@@ -215,7 +215,7 @@ fn check_records(project: &Project, mission: &Mission) -> Result<(), String> {
 /// change is refused and nothing is written.
 fn check_record_edit(project: &Project, mission: &Mission) -> Result<(), String> {
     check_records(project, mission).map_err(|_| {
-        "this also changes the mission's record of the nebula, and a file that extends a retail mission can only write that by restating the mission's whole list of nebula records (the list is not merged by key): change the map's own copy of the map or the record by hand".to_string()
+        "this also changes the mission's record of the nebula, and a file that changes an original mission can only write that by restating the mission's whole list of nebula records (the list is not merged by key): change the map's own copy of the map or the record by hand".to_string()
     })
 }
 
