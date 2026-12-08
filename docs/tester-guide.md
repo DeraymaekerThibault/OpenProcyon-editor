@@ -137,8 +137,9 @@ if you hit it, add the point again in the view instead.
 1. Open the "Play-test" tab. If it warns that your OpenProcyon game has another version than the editor needs, note both.
 2. "Leave out your other mods" is ticked by default (it runs the game with `--only-mod`): the game leaves your other enabled mods out, so the run tests your
    mod alone. If you untick it, the tab lists the other enabled mods the game will load too.
-3. Pick a Map and your Ship with the "pick" menus. The ship menu lists the import's ships and the open mod's own; you can
-   also type an id in the box.
+3. Pick a Map and your Ship: click the box next to each and choose from the list (typing part of a name shortens it). The
+   lists hold the import's and the open mod's own, the mod's first with "(added)" or "(changed)". Typing an id that is not
+   listed offers "Use "..." (not in the list)" and then warns that the game may not find it.
 4. Keep "Save unsaved changes first" ticked. Click "Play-test": the game opens on your ship. Fire your gun.
 5. Click "Preview screenshot" (frame 300 by default). A picture appears below. It differs between runs (known engine issue).
 6. Do not post the picture or any game file if it shows retail art (see the end).

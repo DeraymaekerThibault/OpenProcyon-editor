@@ -168,46 +168,27 @@ pub fn gun_lines(ui: &mut egui::Ui, guns: &Value, gun: &str) {
 /// A searchable list of the guns grouped by mount type; the mod's own guns read "(added)", those it changes "(changed)". Returns the
 /// gun picked this frame.
 pub fn gun_picker(ui: &mut egui::Ui, id: egui::Id, current: &str, guns: &Value, base: &Value) -> Option<String> {
-    let filter_key = id.with("filter");
-    let open_key = id.with("open");
-    let mut filter: String = ui.data(|d| d.get_temp(filter_key)).unwrap_or_default();
-    let was_open: bool = ui.data(|d| d.get_temp(open_key)).unwrap_or(false);
-    let mut chosen = None;
     let text = if current.is_empty() { "(pick a gun)".to_string() } else { current.to_string() };
-    // The filter box is inside the popup: the default `CloseOnClick` would close it on a click in the box; a pick closes it.
-    let r =
-        egui::ComboBox::from_id_salt(id).selected_text(text).width(150.0).truncate().close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("filter by name or mount type").desired_width(200.0));
-            if !was_open {
-                r.request_focus();
+    let (_, chosen) = crate::layout::search_combo(ui, id, text, 150.0, "filter by name or mount type", |ui, filter, _| {
+        let mut group: Option<String> = None;
+        let choices = gun_choices(guns, base, filter);
+        let mut chosen = None;
+        for c in &choices {
+            if group.as_deref() != Some(c.mount_type.as_str()) {
+                ui.weak(if c.mount_type.is_empty() { "(no mount type)" } else { &c.mount_type });
+                group = Some(c.mount_type.clone());
             }
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                let mut group: Option<String> = None;
-                let choices = gun_choices(guns, base, &filter);
-                for c in &choices {
-                    if group.as_deref() != Some(c.mount_type.as_str()) {
-                        ui.weak(if c.mount_type.is_empty() { "(no mount type)" } else { &c.mount_type });
-                        group = Some(c.mount_type.clone());
-                    }
-                    let shown = if c.tag.is_empty() { c.name.clone() } else { format!("{} ({})", c.name, c.tag) };
-                    if ui.selectable_label(c.name == current, shown).clicked() {
-                        if c.name != current {
-                            chosen = Some(c.name.clone());
-                        }
-                        ui.close();
-                    }
-                }
-                if choices.is_empty() {
-                    ui.label(if guns.is_null() { "No guns table: open a mod, or import your game." } else { "No gun matches the filter." });
-                }
-            });
-        });
-    let open = r.inner.is_some();
-    ui.data_mut(|d| {
-        d.insert_temp(open_key, open);
-        d.insert_temp(filter_key, if open { filter } else { String::new() });
+            let shown = if c.tag.is_empty() { c.name.clone() } else { format!("{} ({})", c.name, c.tag) };
+            if ui.selectable_label(c.name == current, shown).clicked() {
+                chosen = Some(c.name.clone());
+            }
+        }
+        if choices.is_empty() {
+            ui.label(if guns.is_null() { "No guns table: open a mod, or import your game." } else { "No gun matches the filter." });
+        }
+        chosen
     });
-    chosen
+    chosen.filter(|g| g != current)
 }
 
 /// Firing arc and weapon bank: the generated form's own rows for the mount (badges, Reset and typing as in the Form view).

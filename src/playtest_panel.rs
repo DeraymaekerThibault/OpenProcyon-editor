@@ -51,6 +51,9 @@ pub struct State {
     export_status: String,
     /// Ids of the player's other enabled mods (read once; "Read the mod list again" clears it).
     others: Option<(Vec<String>, Option<PathBuf>)>,
+    /// The mod the map and ship are for, and those of the other mods opened this session ([`remember_per_mod`]).
+    for_mod: Option<PathBuf>,
+    remembered: std::collections::HashMap<PathBuf, (String, String)>,
 }
 
 /// `id (name)` of every enabled installed mod except the one in `mod_dir` (by folder, or by id when the folder is a copy of an
@@ -94,6 +97,8 @@ impl Default for State {
             confirmed: false,
             export_status: String::new(),
             others: None,
+            for_mod: None,
+            remembered: Default::default(),
         }
     }
 }
@@ -106,67 +111,215 @@ enum Action {
     Export,
 }
 
-/// Folder names under `<import>/<kind>/` that hold `<file>`: map ids (`maps`, `map.json`) or ship ids (`ships`, `ship.json`), sorted.
-pub fn ids_in(import: &Path, kind: &str, file: &str) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(import.join(kind)) else { return Vec::new() };
-    let mut ids: Vec<String> = rd.flatten().filter(|e| e.path().join(file).is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    ids.sort();
-    ids
+/// One map or ship the tab's pickers offer: its id and how the open mod stands to it, in the words every list uses: "added" (only
+/// the mod has it), "changed" (the mod changes your game's) or "" (your game's, unchanged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub tag: &'static str,
 }
 
-/// Map ids under `<import>/maps/*/map.json`.
-pub fn map_ids(import: &Path) -> Vec<String> {
-    ids_in(import, "maps", "map.json")
+/// What the Map and Ship pickers offer, each with the mod's own first, then by id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub maps: Vec<Choice>,
+    pub ships: Vec<Choice>,
 }
 
-/// Ship ids under `<import>/ships/*/ship.json`.
-pub fn ship_ids(import: &Path) -> Vec<String> {
-    ids_in(import, "ships", "ship.json")
-}
-
-/// Ship ids offered in the pickers: those of the root (the import, or the merged overlay of a mod over it) and the open mod's own
-/// folder, sorted and without duplicates. The overlay alone can miss a ship the mod gained since it was built.
-pub fn ship_ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>) -> Vec<String> {
-    ids_with_mod(root, mod_dir, ship_ids)
-}
-
-/// Map ids offered in the picker: those of the root and the open mod's own `maps/`, sorted and without duplicates (the same rule as
-/// [`ship_ids_with_mod`]: a map the mod gained since the overlay was built is still offered).
-pub fn map_ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>) -> Vec<String> {
-    ids_with_mod(root, mod_dir, map_ids)
-}
-
-/// The map and ship ids the tab's pickers offer ([`map_ids_with_mod`], [`ship_ids_with_mod`]) for the open project, else the
-/// import; memoised by the project's cache key, or by the import's path with no mod open ([`crate::memo`]).
-pub fn picker_ids(import: Option<&Path>, project: Option<&crate::project::Project>) -> (Vec<String>, Vec<String>) {
-    type Key = (Option<std::path::PathBuf>, Option<crate::project::CacheKey>);
-    thread_local! {
-        static MEMO: crate::memo::Memo<Key, (Vec<String>, Vec<String>)> = Default::default();
+impl Choices {
+    pub fn map(&self, id: &str) -> Option<&Choice> {
+        self.maps.iter().find(|c| c.id == id)
     }
-    // the mod's overlay holds the import plus the mod
-    let root = project.map(|p| p.root.clone()).or_else(|| import.map(Path::to_path_buf)).filter(|d| d.is_dir());
-    let mod_dir = project.map(|p| p.dir.as_path());
-    MEMO.with(|m| m.get((root.clone(), project.map(|p| p.cache_key())), || (map_ids_with_mod(root.as_deref(), mod_dir), ship_ids_with_mod(root.as_deref(), mod_dir))))
+
+    pub fn ship(&self, id: &str) -> Option<&Choice> {
+        self.ships.iter().find(|c| c.id == id)
+    }
 }
 
-fn ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>, ids_of: fn(&Path) -> Vec<String>) -> Vec<String> {
-    let mut ids: Vec<String> = root.map(ids_of).unwrap_or_default();
-    ids.extend(mod_dir.map(ids_of).unwrap_or_default());
-    ids.sort();
-    ids.dedup();
-    ids
+/// The mod's own first (added, then changed), then your game's; by id within each.
+fn sort_mod_first(list: &mut [Choice]) {
+    list.sort_by(|a, b| (a.tag.is_empty(), a.tag != "added", &a.id).cmp(&(b.tag.is_empty(), b.tag != "added", &b.id)));
 }
 
-fn picker(ui: &mut egui::Ui, label: &str, value: &mut String, options: &[String]) {
+/// The maps and ships of the open project for the pickers: the maps of the Maps tab's list ([`crate::map::project::list_maps`]) and
+/// the ships of the Ships tab's ([`crate::ships_panel::project_ship_ids`]), marked as those lists mark them. Memoised by the
+/// project's cache key ([`crate::memo`]). Empty without a project (the tab plays a mod, so it shows no pickers then).
+pub fn choices(project: Option<&crate::project::Project>) -> Choices {
+    let Some(project) = project else { return Choices::default() };
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Choices> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || choices_now(project)))
+}
+
+fn choices_now(project: &crate::project::Project) -> Choices {
+    let mut maps: Vec<Choice> = crate::map::project::list_maps(project)
+        .into_iter()
+        .map(|m| {
+            let tag = match (m.in_mod, m.in_import) {
+                (true, true) => "changed",
+                (true, false) => "added",
+                _ => "",
+            };
+            Choice { id: m.id, tag }
+        })
+        .collect();
+    let in_mod = crate::ships_panel::mod_ship_ids(project);
+    let (original, _) = crate::ships_panel::original_and_deletable(project);
+    let mut ships: Vec<Choice> = crate::ships_panel::project_ship_ids(project)
+        .into_iter()
+        .map(|id| {
+            let tag = match (in_mod.contains(&id), original.contains(&id)) {
+                (true, true) => "changed",
+                (true, false) => "added",
+                _ => "",
+            };
+            Choice { id, tag }
+        })
+        .collect();
+    sort_mod_first(&mut maps);
+    sort_mod_first(&mut ships);
+    Choices { maps, ships }
+}
+
+/// The text of one row of a picker: the id, and its tag in brackets.
+pub fn row_text(c: &Choice) -> String {
+    if c.tag.is_empty() { c.id.clone() } else { format!("{} ({})", c.id, c.tag) }
+}
+
+/// The row of a picker that takes the typed text as it is, for an id the list does not have.
+pub fn use_typed_text(typed: &str) -> String {
+    format!("Use \"{}\" (not in the list)", typed.trim())
+}
+
+/// Whether `id` matches the filter `needle` (part of the id, case ignored).
+fn matches(id: &str, needle: &str) -> bool {
+    id.to_lowercase().contains(&needle.trim().to_lowercase())
+}
+
+/// The rows of a picker's list for `filter`: a group heading (in weak text) before the first row of each group, a row per choice,
+/// then the typed text as a row of its own when no id is exactly that (an id the game may still know: a script's, say). Enter
+/// takes the only match, else the typed text. Returns the pick.
+fn pick_rows(ui: &mut egui::Ui, current: &str, filter: &str, enter: bool, rows: &[(&str, &Choice)]) -> Option<String> {
+    let shown: Vec<&(&str, &Choice)> = rows.iter().filter(|(_, c)| matches(&c.id, filter)).collect();
+    let typed = filter.trim();
+    let mut chosen = None;
+    if enter && !typed.is_empty() {
+        chosen = Some(if shown.len() == 1 { shown[0].1.id.clone() } else { typed.to_string() });
+    }
+    let mut group = None;
+    for (heading, c) in &shown {
+        if group != Some(*heading) {
+            ui.weak(*heading);
+            group = Some(*heading);
+        }
+        if ui.selectable_label(c.id == current, row_text(c)).clicked() {
+            chosen = Some(c.id.clone());
+        }
+    }
+    if !typed.is_empty() && !rows.iter().any(|(_, c)| c.id == typed) {
+        if shown.is_empty() {
+            ui.weak("Nothing in the list matches.");
+        }
+        if ui.selectable_label(false, use_typed_text(typed)).on_hover_text("For an id the list does not have (a script's, say): the game may not find it").clicked() {
+            chosen = Some(typed.to_string());
+        }
+    }
+    chosen
+}
+
+/// The heading of a ship in the Ship picker.
+fn ship_group(c: &Choice) -> &'static str {
+    if c.tag.is_empty() { "Your game's ships" } else { "Ships of this mod" }
+}
+
+/// The heading of a map in the Map picker.
+fn map_group(c: &Choice) -> &'static str {
+    if c.tag.is_empty() { "Your game's maps" } else { "Maps of this mod" }
+}
+
+/// What a picker's button shows for `current`.
+fn button_text(current: &str, list: &[Choice], empty: &str) -> String {
+    let current = current.trim();
+    match list.iter().find(|c| c.id == current) {
+        _ if current.is_empty() => empty.to_string(),
+        Some(c) => row_text(c),
+        None => current.to_string(),
+    }
+}
+
+/// The warning under a picker whose id is not in its list, `None` when it is (or nothing is chosen).
+pub fn unknown_warning(what: &str, current: &str, list: &[Choice]) -> Option<String> {
+    let current = current.trim();
+    (!current.is_empty() && !list.iter().any(|c| c.id == current)).then(|| format!("\"{current}\" is not a {what} of your game or of this mod, so the game may not find it."))
+}
+
+/// Id of the Map picker (tests open it by its text).
+pub fn map_picker_id() -> egui::Id {
+    egui::Id::new("playtest map")
+}
+
+/// Id of the Ship picker.
+pub fn ship_picker_id() -> egui::Id {
+    egui::Id::new("playtest ship")
+}
+
+/// What the Ship picker's button reads with no ship chosen.
+pub const NO_SHIP: &str = "(no ship chosen)";
+/// What the Map picker's button reads with no map chosen.
+pub const NO_MAP: &str = "(choose a map)";
+
+/// The Map picker's row: the searchable list, then a warning for an id it does not have.
+fn map_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
     ui.horizontal(|ui| {
-        ui.label(label);
-        ui.text_edit_singleline(value);
-        egui::ComboBox::from_id_salt(label).selected_text("pick").show_ui(ui, |ui| {
-            for o in options {
-                ui.selectable_value(value, o.clone(), o);
-            }
+        ui.label("Map").on_hover_text("The map the game starts on (--map)");
+        let rows: Vec<(&str, &Choice)> = choices.maps.iter().map(|c| (map_group(c), c)).collect();
+        let current = st.map.trim().to_string();
+        let (_, picked) = crate::layout::search_combo(ui, map_picker_id(), button_text(&current, &choices.maps, NO_MAP), 220.0, "type to filter maps", |ui, f, enter| {
+            pick_rows(ui, &current, f, enter, &rows)
         });
+        if let Some(m) = picked {
+            st.map = m;
+        }
     });
+    if let Some(w) = unknown_warning("map", &st.map, &choices.maps) {
+        ui.colored_label(ui.visuals().warn_fg_color, w);
+    }
+}
+
+/// The Ship picker's row: the searchable list (with "No ship" first), then a warning for an id it does not have.
+fn ship_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
+    ui.horizontal(|ui| {
+        ui.label("Ship").on_hover_text("Your ship in a quick battle on the map (--ship)");
+        let rows: Vec<(&str, &Choice)> = choices.ships.iter().map(|c| (ship_group(c), c)).collect();
+        let current = st.ship.trim().to_string();
+        let (_, picked) = crate::layout::search_combo(ui, ship_picker_id(), button_text(&current, &choices.ships, NO_SHIP), 220.0, "type to filter ships", |ui, f, enter| {
+            if f.trim().is_empty() && !current.is_empty() && ui.selectable_label(false, "No ship: the game's default").clicked() {
+                return Some(String::new());
+            }
+            pick_rows(ui, &current, f, enter, &rows)
+        });
+        if let Some(s) = picked {
+            st.ship = s;
+        }
+    });
+    if let Some(w) = unknown_warning("ship", &st.ship, &choices.ships) {
+        ui.colored_label(ui.visuals().warn_fg_color, w);
+    }
+}
+
+/// Keeps the map and ship of each mod for the session: when the open mod `dir` is another than the last one seen, the last one's
+/// are put away and `dir`'s taken back (empty for a mod not played this session). The first mod seen keeps what the tab holds.
+/// Not saved on disk. The editor calls it every frame; [`show`] too.
+pub fn follow_mod(st: &mut State, dir: &Path) {
+    if st.for_mod.as_deref() == Some(dir) {
+        return;
+    }
+    if let Some(old) = st.for_mod.take() {
+        st.remembered.insert(old, (std::mem::take(&mut st.map), std::mem::take(&mut st.ship)));
+        (st.map, st.ship) = st.remembered.get(dir).cloned().unwrap_or_default();
+    }
+    st.for_mod = Some(dir.to_path_buf());
 }
 
 impl State {
@@ -295,7 +448,7 @@ fn blockers(st: &State) -> (Option<&'static str>, Option<&'static str>) {
     let common = if no_game {
         Some("Locate the game first: use \"Locate the game\" at the top of this tab.")
     } else if st.map.trim().is_empty() {
-        Some("Pick a map first: type its id next to Map, or choose one with \"pick\".")
+        Some("Pick a map first: choose one next to Map.")
     } else {
         None
     };
@@ -308,6 +461,12 @@ fn blockers(st: &State) -> (Option<&'static str>, Option<&'static str>) {
     });
     let preview = common.or(st.preview.running().then_some("A preview is being taken; wait for it to finish."));
     (play, preview)
+}
+
+/// The launch the Play-test button would start now for the mod in `dir` (tests read its arguments; nothing is started).
+#[doc(hidden)]
+pub fn planned_launch(st: &State, dir: &Path) -> Launch {
+    st.launch(dir, false)
 }
 
 /// Takes `v` as what the game answered to `--version`, instead of asking it ("Check again" asks again). Tests have no game.
@@ -667,10 +826,10 @@ pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: us
     }
 }
 
-/// Draws the tab. `mod_dir` is the open project's folder, `unsaved` its number of unsaved documents, `maps` and `ships` the ids
-/// offered in the pickers. Saving is the caller's: when `save_requested` is set after this returns, save the project (the action
-/// that asked for it starts on the next frame).
-pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, maps: &[String], ships: &[String]) {
+/// Draws the tab. `mod_dir` is the open project's folder, `unsaved` its number of unsaved documents, `choices` what the pickers
+/// offer ([`choices`]). Saving is the caller's: when `save_requested` is set after this returns, save the project (the action that
+/// asked for it starts on the next frame).
+pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, choices: &Choices) {
     ui.heading("Play-test");
     // The game line comes first, before a mod is needed: the Start screen sends a player without a game here to locate it.
     game_line(ui, st);
@@ -692,8 +851,9 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     }
     st.preview.poll();
 
-    picker(ui, "Map", &mut st.map, maps);
-    picker(ui, "Ship", &mut st.ship, ships);
+    follow_mod(st, dir);
+    map_row(ui, st, choices);
+    ship_row(ui, st, choices);
     ui.checkbox(&mut st.lobby, "Play through the skirmish lobby")
         .on_hover_text("Runs the game with --lobby. The map must be a skirmish map. The ship above is not used: the lobby assigns the fleet. The game goes straight into the battle with these settings: the lobby screen itself is skipped.");
     if st.lobby {
@@ -889,52 +1049,31 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_the_sorted_folders_that_hold_the_file() {
-        let d = std::env::temp_dir().join(format!("procyon-editor-ids-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for (rel, f) in [("maps/b", "map.json"), ("maps/a", "map.json"), ("maps/empty", "other.json"), ("ships/s1", "ship.json")] {
-            std::fs::create_dir_all(d.join(rel)).unwrap();
-            std::fs::write(d.join(rel).join(f), "{}").unwrap();
-        }
-        std::fs::write(d.join("maps/loose.json"), "{}").unwrap();
-        assert_eq!(map_ids(&d), ["a", "b"]);
-        assert_eq!(ship_ids(&d), ["s1"]);
-        assert!(map_ids(&d.join("nowhere")).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
+    fn the_map_and_ship_are_kept_per_mod_for_the_session() {
+        let (a, b) = (Path::new("/mods/a"), Path::new("/mods/b"));
+        let mut st = State { map: "kept".into(), ..State::default() };
+        follow_mod(&mut st, a);
+        assert_eq!(st.map, "kept", "the first mod keeps what the tab holds (a play-test asked for before the tab was shown)");
+        st.ship = "Ship_A".into();
+        follow_mod(&mut st, b);
+        assert!(st.map.is_empty() && st.ship.is_empty(), "a mod not played yet starts empty");
+        st.map = "other".into();
+        follow_mod(&mut st, a);
+        assert_eq!((st.map.as_str(), st.ship.as_str()), ("kept", "Ship_A"));
+        follow_mod(&mut st, b);
+        assert_eq!(st.map, "other");
     }
 
     #[test]
-    fn the_ship_menu_lists_the_mods_own_ships_with_the_imports() {
-        let d = std::env::temp_dir().join(format!("procyon-editor-shipmenu-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for rel in ["import/ships/Ship_B", "import/ships/Ship_C", "mod/ships/Ship_A", "mod/ships/Ship_B"] {
-            std::fs::create_dir_all(d.join(rel)).unwrap();
-            std::fs::write(d.join(rel).join("ship.json"), "{}").unwrap();
-        }
-        let (imp, m) = (d.join("import"), d.join("mod"));
-        assert_eq!(ship_ids_with_mod(Some(&imp), Some(&m)), ["Ship_A", "Ship_B", "Ship_C"]);
-        assert_eq!(ship_ids_with_mod(Some(&imp), None), ["Ship_B", "Ship_C"]);
-        assert_eq!(ship_ids_with_mod(None, Some(&m)), ["Ship_A", "Ship_B"]);
-        assert!(ship_ids_with_mod(None, None).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn the_map_menu_lists_the_mods_own_maps_with_the_imports() {
-        let d = std::env::temp_dir().join(format!("procyon-editor-mapmenu-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for rel in ["import/maps/red_rover", "import/maps/border", "mod/maps/my_map", "mod/maps/border"] {
-            std::fs::create_dir_all(d.join(rel)).unwrap();
-            std::fs::write(d.join(rel).join("map.json"), "{}").unwrap();
-        }
-        // a folder without map.json is not a map
-        std::fs::create_dir_all(d.join("mod/maps/notes")).unwrap();
-        let (imp, m) = (d.join("import"), d.join("mod"));
-        assert_eq!(map_ids_with_mod(Some(&imp), Some(&m)), ["border", "my_map", "red_rover"]);
-        assert_eq!(map_ids_with_mod(Some(&imp), None), ["border", "red_rover"]);
-        assert_eq!(map_ids_with_mod(None, Some(&m)), ["border", "my_map"]);
-        assert!(map_ids_with_mod(None, None).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
+    fn an_id_the_list_does_not_have_is_warned_about_and_the_mods_own_come_first() {
+        let c = |id: &str, tag| Choice { id: id.into(), tag };
+        let list = [c("a", ""), c("b", "added")];
+        assert!(unknown_warning("map", "", &list).is_none() && unknown_warning("map", " a ", &list).is_none());
+        assert_eq!(unknown_warning("map", "zz", &list).unwrap(), "\"zz\" is not a map of your game or of this mod, so the game may not find it.");
+        let mut l = vec![c("a", ""), c("z", "changed"), c("m", "added"), c("b", "added")];
+        sort_mod_first(&mut l);
+        assert_eq!(l.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "m", "z", "a"]);
+        assert_eq!((row_text(&l[0]), row_text(&l[3])), ("b (added)".to_string(), "a".to_string()));
     }
 
     #[test]
