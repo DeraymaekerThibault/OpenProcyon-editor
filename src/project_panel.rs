@@ -76,7 +76,8 @@ pub struct State {
     pub opened: u64,
     /// The mod bar's "New mod" window while it is open (folder, id, author, licence).
     pub new_form: Option<crate::new_mod::NewForm>,
-    /// The problems drawer is hidden (the problem counts in the mod bar show it again).
+    /// The problems drawer is closed. It closes when a check finds nothing and opens when one finds problems where there were none
+    /// ([`problems::drawer_closed_after_check`]); the problem counts in the mod bar open and close it by hand.
     pub problems_hidden: bool,
     /// "Open mod..." was pressed outside the mod bar (the read-only bar): the mod bar shows the folder picker, as it knows the import.
     pub open_asked: bool,
@@ -253,6 +254,7 @@ impl State {
         self.project = Some(project);
         self.notices.clear();
         self.findings.clear();
+        self.problems_hidden = true; // until the check finds something
         self.check();
     }
 
@@ -292,6 +294,11 @@ impl State {
     pub fn tick(&mut self, dt: f32) {
         self.poll_opening();
         if let Some(found) = self.checker.poll() {
+            let total = |f: &[Finding]| {
+                let (e, w) = problems::counts(f);
+                e + w
+            };
+            self.problems_hidden = problems::drawer_closed_after_check(self.problems_hidden, total(&self.findings), total(&found));
             self.findings = found;
         }
         self.seconds += dt;
@@ -543,7 +550,13 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             } else {
                 counts
             };
-            let hover = format!("{errors} errors, {warnings} warnings. Click to {} the problems list.", if st.problems_hidden { "show" } else { "hide" });
+            let s = |n: usize| if n == 1 { "" } else { "s" };
+            let hover = format!(
+                "{errors} error{}, {warnings} warning{}. Click to {} the problems list. It opens by itself when a check finds problems, and is closed while there are none.",
+                s(errors),
+                s(warnings),
+                if st.problems_hidden { "show" } else { "hide" }
+            );
             if ui.selectable_label(!st.problems_hidden, counts).on_hover_text(hover).clicked() {
                 st.problems_hidden = !st.problems_hidden;
             }
@@ -1237,13 +1250,13 @@ mod tests {
             st,
         );
         h.run();
-        assert!(!h.state().problems_hidden, "the drawer is open at first");
+        assert!(h.state().problems_hidden, "the drawer is closed while the check has found nothing");
         h.get_by_label("⊗ 0   ⚑ 0").click();
         h.run();
-        assert!(h.state().problems_hidden);
+        assert!(!h.state().problems_hidden, "the counts open it");
         h.get_by_label("⊗ 0   ⚑ 0").click();
         h.run();
-        assert!(!h.state().problems_hidden);
+        assert!(h.state().problems_hidden, "and close it");
         h.state_mut().close();
         h.run();
         assert!(h.state().project.is_none() && h.state().status.starts_with("Closed"), "{}", h.state().status);

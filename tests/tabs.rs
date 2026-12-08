@@ -642,3 +642,56 @@ fn a_misspelt_key_has_a_fix_button_that_renames_it_and_one_undo_takes_it_back() 
     assert!(p.undo_label().is_none(), "the fix was one step");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- the problems drawer stays out of the way: closed with nothing to show, opened when a check finds problems ----
+
+#[test]
+fn the_problems_drawer_is_closed_at_no_problem_opens_when_problems_appear_and_stays_closed_once_closed() {
+    use openprocyon_editor::theme::{ERROR_MARK, WARNING_MARK};
+    let (root, assets, m) = world("drawer");
+    let mut rig = Rig::new((1000.0, 200.0), open(&m, &assets), |ui, ps| {
+        ps.tick(0.0);
+        project_panel::mod_bar(ui, ps, None);
+    });
+    assert!(rig.state().problems_hidden, "closed while the first check runs");
+    wait_check(&mut rig, |s| s);
+    let (e, w) = openprocyon_editor::project::problems::counts(&rig.state().findings);
+    assert_eq!(e + w, 0, "the clean mod has no problem: {:#?}", rig.state().findings);
+    assert!(rig.state().problems_hidden, "closed: nothing to show");
+    // typing a misspelt key changes nothing until a check has run (no open and close on every edit)
+    let p = rig.state_mut().project.as_mut().unwrap();
+    p.open_new_doc("ships/Ship_T/ship.json", Some("Ship_Retail"), Value::Null).unwrap();
+    p.do_edits("ships/Ship_T/ship.json", "Set sigth", vec![openprocyon_editor::edit::Edit::set("/sigth", json!(5))]).unwrap();
+    for _ in 0..10 {
+        rig.frame();
+    }
+    assert!(rig.state().problems_hidden);
+    // a check (Check, or a save) finds it: the drawer opens by itself
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    let (e, w) = openprocyon_editor::project::problems::counts(&rig.state().findings);
+    assert!(w > 0, "{:#?}", rig.state().findings);
+    assert!(!rig.state().problems_hidden, "problems appeared: opened");
+    // the counts in the mod bar close it, and it stays closed through later checks that still find the problem
+    let badge = format!("{ERROR_MARK} {e}   {WARNING_MARK} {w}");
+    let hover = hovering(&mut rig, &badge);
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let says = format!("{e} error{}, {w} warning{}. Click to hide the problems list.", s(e), s(w));
+    assert!(hover.iter().any(|t| t.starts_with(&says)), "{says:?} in {hover:?}");
+    rig.click_text(&badge);
+    assert!(rig.state().problems_hidden, "closed by the user");
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    assert!(rig.state().problems_hidden, "the next check does not open it again");
+    // fixed: closed; broken again: opened again
+    rig.state_mut().project.as_mut().unwrap().undo();
+    rig.state_mut().problems_hidden = false;
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    assert!(rig.state().problems_hidden, "nothing left to show: closed");
+    rig.state_mut().project.as_mut().unwrap().redo();
+    rig.state_mut().check();
+    wait_check(&mut rig, |s| s);
+    assert!(!rig.state().problems_hidden, "problems again: opened");
+    let _ = std::fs::remove_dir_all(&root);
+}
