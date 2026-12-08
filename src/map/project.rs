@@ -92,7 +92,7 @@ pub fn merged_view<'a>(project: &'a Project, id: &str) -> Option<&'a Value> {
     project.doc(&map_rel(id).ok()?).map(|d| &d.edited)
 }
 
-/// Starts a new map `id` of the mod's own ([`doc::new_map`]); it is written, whole, by the next [`Project::save`], which also makes
+/// Starts a new map `id` of the mod's own, ready to play ([`super::players::new_open_map`]); it is written, whole, by the next [`Project::save`], which also makes
 /// the folder. `mod.json` is left alone. Errors when the mod or the import has a map of that id (open it instead: a retail map
 /// edited here is saved as a diff).
 pub fn new_map(project: &mut Project, id: &str) -> Result<usize, String> {
@@ -100,7 +100,9 @@ pub fn new_map(project: &mut Project, id: &str) -> Result<usize, String> {
     if project.import.as_ref().is_some_and(|i| i.join(&rel).is_file()) {
         return Err(format!("'{id}' is a map of your game (an original map): open it (only your changes are saved in the mod) or pick another id"));
     }
-    project.open_new_doc(&rel, None, doc::new_map(id)).map_err(|e| if e.ends_with("exists already") { format!("the mod has a map '{id}' already: open it") } else { e })
+    project
+        .open_new_doc(&rel, None, super::players::new_open_map(id))
+        .map_err(|e| if e.ends_with("exists already") { format!("the mod has a map '{id}' already: open it") } else { e })
 }
 
 pub(super) fn is_whole(project: &Project, rel: &str) -> bool {
@@ -216,6 +218,15 @@ pub fn change_entries_typed(project: &mut Project, id: &str, label: &str, change
     project.apply_form(&rel, label, edits, typing)
 }
 
+/// The edit that puts `entry` at the end of `which` of `map` (making the list when the map has none).
+pub(super) fn append_edit(map: &Value, which: Array, entry: Value) -> Edit {
+    if map.get(which.key()).is_some_and(Value::is_array) {
+        Edit::set(pointer(&[which.key(), &doc::array_entries(map, which).len().to_string()]), entry)
+    } else {
+        Edit::set(pointer(&[which.key()]), Value::Array(vec![entry]))
+    }
+}
+
 /// Adds `entry` to the end of `which` as one undo step and returns its index. An entry of an id-bearing array with no `id` gets
 /// the next free one ([`doc::next_id`]). Refused on a map that extends another unless the list merges by key ([`check_add_delete`]).
 pub fn add_entry(project: &mut Project, id: &str, which: Array, mut entry: Value) -> Result<usize, String> {
@@ -231,11 +242,7 @@ pub fn add_entry(project: &mut Project, id: &str, which: Array, mut entry: Value
     }
     let at = doc::array_entries(map, which).len();
     let label = format!("Add {}", entry_label(&serde_json::json!({which.key(): [entry.clone()]}), which, 0));
-    let edit = if map.get(which.key()).is_some_and(Value::is_array) {
-        Edit::set(pointer(&[which.key(), &at.to_string()]), entry)
-    } else {
-        Edit::set(pointer(&[which.key()]), Value::Array(vec![entry]))
-    };
+    let edit = append_edit(map, which, entry);
     project.do_step(&rel, &label, vec![edit])?;
     Ok(at)
 }

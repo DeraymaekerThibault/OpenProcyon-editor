@@ -9,7 +9,7 @@ use bevy_egui::egui;
 use openprocyon::authoring::{self, Level, rule_schema, schemas};
 use openprocyon_editor::form::model::{Kind, Node};
 use openprocyon_editor::map::doc::{self, PlayerField};
-use openprocyon_editor::map::players::{add_player, add_team, set_field, set_start};
+use openprocyon_editor::map::players::{add_player, rename_team, set_field, set_start};
 use openprocyon_editor::map::project::{merged_view, new_map, open_map};
 use openprocyon_editor::map::skirmish::{self as sk, MediaTable, VICTORY_TYPES};
 use openprocyon_editor::project::Project;
@@ -140,18 +140,13 @@ fn the_checklist_says_why_a_map_does_not_list() {
 
 // ---- the whole map, built in the editor ----
 
-/// Builds map `duel` the way a user does: new map, flag, teams, two players with starts, an end rule. Nothing from the import.
+/// Builds map `duel` the way a user does: a new map (listed, open, two playable players on two teams), its teams and players
+/// renamed, a start moved, an end rule. Nothing from the import.
 fn build_duel(p: &mut Project) {
     new_map(p, "duel").unwrap();
-    sk::set_skirmish(p, "duel", true).unwrap();
-    sk::set_assemble(p, "duel", true).unwrap();
-    add_team(p, "duel", "Team A").unwrap();
-    add_team(p, "duel", "Team B").unwrap();
-    add_player(p, "duel", Some("Alpha"), Some([-200.0, 0.0])).unwrap();
-    add_player(p, "duel", Some("Beta"), Some([200.0, 0.0])).unwrap();
-    for i in 0..2 {
-        set_field(p, "duel", i, PlayerField::Playable, json!(true)).unwrap();
-        set_field(p, "duel", i, PlayerField::Team, json!(i)).unwrap();
+    for (i, (team, player)) in [("Team A", "Alpha"), ("Team B", "Beta")].into_iter().enumerate() {
+        rename_team(p, "duel", i, team).unwrap();
+        set_field(p, "duel", i, PlayerField::Name, json!(player)).unwrap();
     }
     set_start(p, "duel", 1, [250.0, 0.0]).unwrap();
     let rule = sk::add_victory_rule(p, "duel").unwrap();
@@ -443,5 +438,44 @@ fn play_in_lobby_asks_the_play_test_tab_for_the_map_with_the_lobby_settings() {
     let r = openprocyon_editor::playtest_panel::take_request(rig.ctx()).expect("a play-test is asked for");
     assert_eq!((r.map.as_str(), r.ship.as_deref(), r.lobby), ("duel", None, Some(openprocyon_editor::launch::Lobby::default())));
     assert!(openprocyon_editor::playtest_panel::take_request(rig.ctx()).is_none(), "taken once");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---- a new map plays at once ----
+
+/// What a play-test or the lobby needs of a map at once: listed, open, at least two playable players on distinct teams (each team
+/// with a race) at distinct starts. The engine's mod check does not ask for players (yet), so this is asserted here too.
+fn assert_plays(map: &Value) {
+    assert!(doc::skirmish(map) && doc::assemble(map), "listed and open: {map}");
+    assert!(sk::lists_and_starts(map), "{:?}", sk::checklist(map));
+    let playable: Vec<&Value> = doc::players(map).iter().filter(|x| doc::player_playable(x)).collect();
+    assert!(playable.len() >= 2, "two playable players: {map}");
+    let teams: std::collections::BTreeSet<i64> = playable.iter().filter_map(|x| doc::player_team(x)).collect();
+    assert_eq!(teams.len(), playable.len(), "each on a team of its own: {map}");
+    assert!(teams.iter().all(|&t| doc::teams(map).get(t as usize).and_then(doc::team_race).is_some()), "every team exists and has a race: {map}");
+    let starts: Vec<String> = playable.iter().map(|x| format!("{:?}", doc::player_start(x).expect("a start"))).collect();
+    assert_eq!(starts.iter().collect::<std::collections::BTreeSet<_>>().len(), starts.len(), "starts apart: {starts:?}");
+}
+
+fn mod_errors(p: &mut Project, assets: &Path, m: &Path) -> Vec<String> {
+    save(p);
+    authoring::check_mod(m, Some(assets)).iter().filter(|f| f.level == Level::Error).map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_new_map_plays_at_once_and_so_does_it_after_add_player() {
+    let (root, assets, m) = setup("fresh");
+    let mut p = open(&assets, &m);
+    new_map(&mut p, "fresh").unwrap();
+    assert_plays(map_of(&p, "fresh"));
+    let half = doc::world_half(map_of(&p, "fresh")).unwrap();
+    assert!(doc::players(map_of(&p, "fresh")).iter().all(|x| doc::player_start(x).unwrap()[0].abs() <= half), "starts inside the map");
+    let errors = mod_errors(&mut p, &assets, &m);
+    assert!(errors.is_empty(), "{errors:?}");
+    let i = add_player(&mut p, "fresh", None, Some([0.0, 300.0])).unwrap();
+    assert_eq!((i, doc::teams(map_of(&p, "fresh")).len()), (2, 3), "the third player on a third team");
+    assert_plays(map_of(&p, "fresh"));
+    let errors = mod_errors(&mut p, &assets, &m);
+    assert!(errors.is_empty(), "{errors:?}");
     let _ = std::fs::remove_dir_all(&root);
 }

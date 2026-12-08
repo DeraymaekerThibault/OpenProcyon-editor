@@ -121,9 +121,26 @@ impl Rig {
     fn open_mission(&mut self) {
         self.settle();
         self.type_text(wid("new-id"), ID);
+        self.type_text(wid("new-human"), "Navy");
+        let t = mproject::endings()[0];
+        self.click(wid(("new-ending", t.id.as_str())));
+        // the first group to sink is an enemy, any other group the human's own (two boxes never name one group)
+        let mut first_group = true;
+        for p in t.parameters.iter().filter(|p| p.default.is_none()) {
+            let v = if p.kind != "group" {
+                "1"
+            } else if std::mem::take(&mut first_group) {
+                "Raiders"
+            } else {
+                "Navy"
+            };
+            self.type_text(wid(("new-param", p.name.as_str())), v);
+        }
         self.click(wid("new-mission"));
         assert_eq!(self.st.mission.as_deref(), Some(ID), "status: {}", self.st.status);
         let rel = self.rel();
+        // these tests start from a mission with no rules: the ending's go
+        self.project.do_step(&rel, "Clear rules", vec![openprocyon_editor::edit::Edit::set(mdoc::list_pointer(mdoc::MissionList::Rules), json!([]))]).unwrap();
         let gate = json!({"Gate Area": [[300.0, 500.0], [500.0, 500.0], [500.0, 700.0], [300.0, 700.0]]});
         self.project.do_step(&rel, "Add volume", vec![openprocyon_editor::edit::Edit::set(mdoc::volumes_pointer(), gate)]).unwrap();
         self.settle();
