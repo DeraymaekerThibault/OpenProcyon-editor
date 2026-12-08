@@ -303,6 +303,14 @@ pub fn import_model(project: &mut crate::project::Project, file: &Path) -> Resul
     Ok(name)
 }
 
+/// Sets each type's `has_collision` from the open collision document, when there is one: its entries not saved yet (an import's,
+/// or one an undo took back) say more than the disk the catalogue was scanned from.
+pub fn collision_as_edited(cat: &mut Catalogue, project: &crate::project::Project) {
+    if let Some(d) = project.doc(super::docks::COLLISION) {
+        cat.scenery.iter_mut().for_each(|t| t.has_collision = d.edited.get(&t.name).is_some());
+    }
+}
+
 /// What a type of the mod's own still lacks, in plain words with where to do it (shown under its preview); empty when nothing.
 pub fn own_type_todo(t: &SceneryType) -> Vec<&'static str> {
     let mut v = vec![];
@@ -830,7 +838,14 @@ mod tests {
         assert_eq!(p.doc(super::super::docks::COLLISION).unwrap().edited["My_Rock"], want);
         assert_eq!(p.undo_label(), Some("Generate collision of My_Rock"));
         // the type is in the browser's catalogue, of the mod's own, and is placed on a new map of the mod
-        let cat = crate::map::catalogue::scan(&p.root);
+        let mut cat = crate::map::catalogue::scan(&p.root);
+        collision_as_edited(&mut cat, &p);
+        assert!(cat.find("My_Rock").unwrap().has_collision, "the unsaved entry counts");
+        p.undo();
+        collision_as_edited(&mut cat, &p);
+        assert!(!cat.find("My_Rock").unwrap().has_collision, "and an undo takes it back");
+        p.redo();
+        collision_as_edited(&mut cat, &p);
         let t = cat.find("My_Rock").expect("the browser lists the new type").clone();
         assert!(is_own(&t, &crate::map::catalogue::scene_files_in(&m)));
         crate::map::project::new_map(&mut p, "mine").unwrap();
