@@ -119,7 +119,9 @@ pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx,
     });
     let required = if ctx.base.is_none() && !ctx.read_only { model::required_new(schema) } else { vec![] };
     let (all_key, seen_key) = (id.with("show all fields"), id.with("seen fields"));
-    let groups = super::groups::order(schema);
+    // the form's sections in order: the engine schema's `x-groups` (each key names its own in `x-group`)
+    let groups: Vec<String> =
+        model::root_annotation(schema, "x-groups").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
     // only forms with sections or required marks (ship, gun, bullet) hide the optional fields that are not set; others show them all
     let hides = !groups.is_empty() || !model::required_new(schema).is_empty();
     let mut show_all: bool = !hides || ui.data(|d| d.get_temp(all_key)).unwrap_or(false);

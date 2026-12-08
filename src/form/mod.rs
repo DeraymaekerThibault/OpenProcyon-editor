@@ -3,7 +3,6 @@
 //! and returns the edits it wants. Nothing here knows a file's keys: the schema does.
 
 pub mod examples;
-pub mod groups;
 pub mod model;
 pub mod widgets;
 

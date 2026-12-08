@@ -1034,7 +1034,6 @@ pub fn form_schema(mut schema: Value) -> Value {
         props.shift_remove("extends");
         props.shift_remove("set");
     }
-    crate::form::groups::annotate(&mut schema, crate::form::groups::SHIP);
     schema
 }
 
@@ -1043,6 +1042,21 @@ mod tests {
     use super::*;
     use crate::edit::Edit;
     use crate::ship_view::test_glb;
+
+    #[test]
+    fn the_ship_gun_and_bullet_forms_have_the_engines_sections() {
+        let ship = form_schema(crate::project_panel::schema_named("ship.schema.json"));
+        let gun = crate::weapons_panel::form_schema(crate::weapons_panel::Table::Guns);
+        let bullet = crate::weapons_panel::form_schema(crate::weapons_panel::Table::Bullets);
+        for s in [ship, gun, bullet] {
+            let order = crate::form::model::root_annotation(&s, "x-groups").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+            assert_eq!(order.first().and_then(serde_json::Value::as_str), Some("Basics"));
+            let crate::form::model::Kind::Object { props } = crate::form::model::Node::from_schema(&s).kind else { panic!("not an object") };
+            for (key, node) in props {
+                assert!(node.group.is_some(), "`{key}` is in no section");
+            }
+        }
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("procyon-editor-ships-{}-{name}", std::process::id()));
