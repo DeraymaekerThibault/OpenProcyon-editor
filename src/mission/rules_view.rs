@@ -234,14 +234,16 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     let rows: Vec<(String, String, bool)> = missions
         .iter()
         .map(|m| {
+            let prefix = format!("maps/{}/", m.id);
+            let unsaved = dirty.iter().any(|r| r.starts_with(&prefix));
+            // an original mission with unsaved edits is changed already (undoing them all makes it original again)
             let origin = match m.origin {
                 Origin::Mod => "added",
-                Origin::Retail => "original",
-                Origin::RetailChanged => "changed",
+                Origin::Retail if !unsaved => "original",
+                Origin::Retail | Origin::RetailChanged => "changed",
             };
             let tag = if m.script { format!("{origin}, skirmish script") } else { origin.to_string() };
-            let prefix = format!("maps/{}/", m.id);
-            (m.id.clone(), tag, dirty.iter().any(|r| r.starts_with(&prefix)))
+            (m.id.clone(), tag, unsaved)
         })
         .collect();
     let list: Vec<crate::entity_list::Row> = rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved }).collect();

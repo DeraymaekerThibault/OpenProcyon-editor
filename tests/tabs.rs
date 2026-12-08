@@ -348,6 +348,53 @@ fn an_original_ship_reads_changed_as_soon_as_it_is_edited_and_original_again_aft
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn an_original_map_reads_changed_as_soon_as_it_is_edited_and_original_again_after_undo() {
+    use openprocyon_editor::theme::UNSAVED_MARK;
+    let (mut rig, root) = maps_tab("map_tag", 900.0);
+    show_map(&mut rig, "red");
+    assert!(texts_of(&rig).contains(&"red  [original]".to_string()), "{:?}", texts_of(&rig));
+    let rel = "maps/red/map.json";
+    {
+        let p = rig.state_mut().ps.project.as_mut().unwrap();
+        p.open_doc(rel).unwrap();
+        p.do_edits(rel, "Edit size", vec![openprocyon_editor::edit::Edit::set("/world_half", json!(1600.0))]).unwrap();
+    }
+    rig.settle();
+    assert!(texts_of(&rig).contains(&format!("{UNSAVED_MARK} red  [changed]")), "changed before any save: {:?}", texts_of(&rig));
+    rig.state_mut().ps.project.as_mut().unwrap().undo();
+    rig.settle();
+    assert!(texts_of(&rig).contains(&"red  [original]".to_string()), "original again once every edit is undone: {:?}", texts_of(&rig));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_original_mission_reads_changed_as_soon_as_it_is_edited_and_original_again_after_undo() {
+    use openprocyon_editor::mission::{doc as mdoc, project as mproject};
+    use openprocyon_editor::theme::UNSAVED_MARK;
+    let (root, assets, m) = world("mission_tag");
+    put(&assets, "maps/mission01/map.json", &json!({"name": "First", "world_half": 500.0}));
+    put(&assets, "maps/mission01/mission.json", &json!({"players": ["Hero"], "ships": [], "tasks": [], "rules": [{"name": "Start", "conditions": [], "actions": []}]}));
+    put(&assets, "maps/mission01/media.json", &json!({"speech": {}, "messages": {}, "ship_names": {}}));
+    let mut rig = Rig::new((1200.0, 3000.0), open(&m, &assets), missions_panel::tab);
+    rv::state(rig.ctx()).lock().unwrap().mission = Some("mission01".into());
+    rig.settle();
+    assert!(texts_of(&rig).contains(&"mission01  [original]".to_string()), "{:?}", texts_of(&rig));
+    let rel = mproject::mission_rel("mission01").unwrap();
+    rig.state_mut()
+        .project
+        .as_mut()
+        .unwrap()
+        .do_step(&rel, "Run once off", vec![openprocyon_editor::edit::Edit::set(mdoc::rule_pointer(0, Some(mdoc::RULE_RUN_ONCE)), json!(false))])
+        .unwrap();
+    rig.settle();
+    assert!(texts_of(&rig).contains(&format!("{UNSAVED_MARK} mission01  [changed]")), "changed before any save: {:?}", texts_of(&rig));
+    rig.state_mut().project.as_mut().unwrap().undo();
+    rig.settle();
+    assert!(texts_of(&rig).contains(&"mission01  [original]".to_string()), "original again once every edit is undone: {:?}", texts_of(&rig));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn y_of_any<S>(rig: &Rig<S>, text: &str) -> f32 {
     rig.texts().iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no text {text:?}")).rect.min.y
 }
