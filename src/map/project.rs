@@ -256,13 +256,16 @@ pub fn can_delete_map(project: &Project, id: &str) -> bool {
     !original && (project.dir.join("maps").join(id).is_dir() || project.doc(&rel).is_some_and(|d| !d.edited.is_null()))
 }
 
-/// What else in the mod uses the map `id`: the mod's other maps and missions whose file is based on it (`extends`). PROVISIONAL:
-/// only those files are looked in.
+/// What else in the mod uses the map `id`: the mod's other maps and missions whose file is based on it (`extends`), saved or open
+/// unsaved. PROVISIONAL: only those files are looked in.
 pub fn map_dependants(project: &Project, id: &str) -> Vec<String> {
     let mut out = vec![];
-    let Ok(rd) = std::fs::read_dir(project.dir.join("maps")) else { return out };
-    let mut others: Vec<String> = rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|o| o != id).collect();
-    others.sort();
+    let mut others: std::collections::BTreeSet<String> = std::fs::read_dir(project.dir.join("maps"))
+        .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    let map_of = |rel: &str| rel.strip_prefix("maps/")?.split_once('/').map(|(m, _)| m.to_string());
+    others.extend(project.docs.iter().filter(|d| !d.edited.is_null()).filter_map(|d| map_of(&d.rel)));
+    others.remove(id);
     for o in others {
         for file in [doc::MAP_FILE, doc::MISSION_FILE, doc::SCRIPT_FILE, doc::MEDIA_FILE] {
             let rel = format!("maps/{o}/{file}");
@@ -306,9 +309,14 @@ pub fn delete_map(project: &mut Project, id: &str) -> Result<Vec<String>, String
     if !can_delete_map(project, id) {
         return Err(format!("{id}: not a map only the mod has (one of your game's maps is changed, not deleted: revert its files instead)"));
     }
-    let files = project.delete_own_folder(&format!("maps/{id}"))?;
-    if let Some(at) = crate::mission::campaign::order(project).iter().position(|m| m == id) {
+    // the campaign first: a refused edit there leaves the folder in place, so an Err always means nothing was deleted
+    let listed = crate::mission::campaign::order(project).iter().position(|m| m == id);
+    if let Some(at) = listed {
         crate::mission::campaign::remove_at(project, at)?;
     }
-    Ok(files)
+    project.delete_own_folder(&format!("maps/{id}")).inspect_err(|_| {
+        if listed.is_some() {
+            project.undo();
+        }
+    })
 }

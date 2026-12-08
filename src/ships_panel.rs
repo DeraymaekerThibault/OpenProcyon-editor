@@ -250,13 +250,9 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<
 pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Result<(), String> {
     check_new_id(id)?;
     let i = project.open_new_doc(&ship_rel(id), Some(parent), Value::Null)?;
-    // `extends` copies the parent's keys, not its folder: a ship that names no `model` / `geometry` uses its own folder's files
-    // (docs/data-format.md, "ship.json keys"), and the new ship's folder has none. So the new ship names the parent's, unless the
-    // parent already names another ship's (then that is inherited). Part of the creation, not an undo step.
-    for key in ["model", "geometry"] {
-        if !project.docs[i].edited[key].is_string() {
-            project.docs[i].edited[key] = json!(parent);
-        }
+    // Part of the creation, not an undo step.
+    for (key, v) in parent_folder_keys(project, parent, &project.docs[i].edited) {
+        project.docs[i].edited[key] = v;
     }
     Ok(())
 }
@@ -266,9 +262,28 @@ pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Resu
 /// The hover text of a Delete control's absence on one of your game's ships (the header shows no Delete there).
 pub const ORIGINAL_NOT_DELETED: &str = "This is one of your game's ships: use Revert to original to drop the mod's changes";
 
-/// Whether your game has the ship `id` (an original ship: never deleted, its changes are reverted).
+/// Whether your game has the ship `id` (an original ship: never deleted, its changes are reverted). With no import to ask, a mod
+/// file that extends its own id changes one of your game's ships.
 pub fn is_original_ship(project: &Project, id: &str) -> bool {
-    project.import.as_ref().is_some_and(|i| i.join(ship_rel(id)).is_file())
+    match &project.import {
+        Some(i) => i.join(ship_rel(id)).is_file(),
+        None => std::fs::read(project.dir.join(ship_rel(id))).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|f| f["extends"] == id),
+    }
+}
+
+/// The ids of [`project_ship_ids`] that are [`is_original_ship`] and those that [`can_delete`], memoised as [`project_ship_ids`]:
+/// the list asks for every row, every frame.
+pub fn original_and_deletable(project: &Project) -> (BTreeSet<String>, BTreeSet<String>) {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, (BTreeSet<String>, BTreeSet<String>)> = Default::default();
+    }
+    MEMO.with(|m| {
+        m.get(project.cache_key(), || {
+            let ids = project_ship_ids(project);
+            let pick = |f: &dyn Fn(&str) -> bool| ids.iter().filter(|id| f(id)).cloned().collect();
+            (pick(&|id| is_original_ship(project, id)), pick(&|id| can_delete(project, id)))
+        })
+    })
 }
 
 /// Whether the ship `id` can be deleted: a ship only the mod has, saved in its folder or started in this session; never one of
@@ -361,6 +376,28 @@ pub fn release_view(st: &mut State, view: &mut ShipView, link: &mut Linked) {
         view.clear();
         *link = Linked::default();
     }
+}
+
+/// The `model` / `geometry` a ship based on `parent` names so it uses the parent's files: `extends` copies the parent's keys, not its
+/// folder, and a ship that names none uses its own folder's (docs/data-format.md, "ship.json keys"). Leaves out a key the parent
+/// (`parent_ship`, its merged file) names already, which is inherited, and `geometry` when the parent's folder has no geometry.json
+/// (the engine then builds it from the model).
+fn parent_folder_keys(project: &Project, parent: &str, parent_ship: &Value) -> Vec<(&'static str, Value)> {
+    let dirs = [Some(&project.dir), Some(&project.root), project.import.as_ref()];
+    let has_geometry = dirs.into_iter().flatten().any(|d| d.join("ships").join(parent).join("geometry.json").is_file());
+    ["model", "geometry"].into_iter().filter(|k| !parent_ship[*k].is_string() && (*k == "model" || has_geometry)).map(|k| (k, json!(parent))).collect()
+}
+
+/// What is below a ship's document, as Revert and the form's Reset take it back to: its `base`, plus, for a ship based on another,
+/// the parent's [`parent_folder_keys`], which the ship cannot do without.
+fn below(project: &Project, doc: &Doc) -> Value {
+    let mut base = doc.base.clone();
+    if let (Some(parent), false, true) = (doc.parent.as_deref(), doc.is_retail_layer(), base.is_object()) {
+        for (key, v) in parent_folder_keys(project, parent, &doc.base) {
+            base[key] = v;
+        }
+    }
+    base
 }
 
 // ---------------------------------------------------------------- the 3D link
@@ -557,9 +594,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         Some(p) => project_ship_ids(p),
         None => import_ship_ids(&root),
     };
-    let original = match ps.project.as_ref().map(|p| p.import.as_deref()) {
-        Some(Some(i)) => import_ship_ids(i),
-        Some(None) => vec![],
+    let original: Vec<String> = match &ps.project {
+        Some(p) => original_and_deletable(p).0.into_iter().collect(),
         None => listing.clone(),
     };
     let rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
@@ -577,7 +613,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             detail_column(ui, st, ps, &schema, &root, height);
         });
     });
-    let shown: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+    // the list as it is on screen, filter included: the next selection must be one the user sees
+    let shown: Vec<String> = rows.into_iter().map(|r| r.id).filter(|id| crate::entity_list::passes(&st.filter, id)).collect();
     delete_window(ui.ctx(), st, ps, &shown);
 }
 
@@ -611,9 +648,9 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
     }
-    let deletable = |id: &str| ps.project.as_ref().is_some_and(|p| can_delete(p, id));
+    let deletable = ps.project.as_ref().map(|p| original_and_deletable(p).1).unwrap_or_default();
     let list: Vec<crate::entity_list::Row> =
-        rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable(&r.id) }).collect();
+        rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable.contains(&r.id) }).collect();
     let menu = crate::entity_list::Menu {
         duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
         delete: Some("Delete ship..."),
@@ -696,14 +733,20 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut revert = false;
     let mut ask_delete = false;
     let deletable = can_delete(project, &id);
+    let below = below(project, &project.docs[i]);
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
         let (note, how) = doc_note(doc, &id);
         ui.label(note).on_hover_text(how);
-        if doc.can_revert() || deletable {
+        let can_revert = {
+            let mut d = doc.clone();
+            d.base = below.clone();
+            d.can_revert()
+        };
+        if can_revert || deletable {
             ui.horizontal(|ui| {
-                if doc.can_revert()
+                if can_revert
                     && ui
                         .button(if doc.is_retail_layer() { "Revert to original" } else { "Revert to parent" })
                         .on_hover_text("Take every change of the mod in this ship back to the ship below it (one undo step); saving deletes the mod's file when nothing is left")
@@ -729,7 +772,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 .filter(|p| !pointer.as_deref().is_some_and(|f| f == p || f.starts_with(&format!("{p}/"))))
                 .collect(),
         };
-        let inherited = (!doc.base.is_null()).then_some(&doc.base);
+        let inherited = (!below.is_null()).then_some(&below);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
         let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &hidden, choices: &choices, read_only: false };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
@@ -739,7 +782,9 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     {
         st.status = e;
     }
-    if revert && let Err(e) = project.revert_file(&rel) {
+    // `below`, not `revert_file`: a ship based on another keeps the parent's model
+    let label = if project.docs[i].is_retail_layer() { format!("Revert {rel} to the original") } else { format!("Revert {rel} to its parent") };
+    if revert && let Err(e) = project.do_step(&rel, &label, vec![crate::edit::Edit::set("", below)]) {
         st.status = e;
     }
     if ask_delete {
@@ -973,12 +1018,15 @@ mod tests {
         assert_eq!(p.doc(&rel).unwrap().edited["points"], 10);
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), &list_ship_ids(&assets), "");
         assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::New && r.unsaved));
-        // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in
-        assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &json!("Ship_A")));
+        // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in; the parent has
+        // no geometry.json, so none is named (the engine builds it from the model)
+        assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &Value::Null));
+        // what Revert and Reset go back to keeps the model
+        assert_eq!(below(&p, p.doc(&rel).unwrap()), p.doc(&rel).unwrap().edited);
         p.do_edits(&rel, "Edit", vec![Edit::set("/physics/MaxSpeed", json!(12))]).unwrap();
         p.save();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
-        assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "geometry": "Ship_A", "physics": {"MaxSpeed": 12}}));
+        assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "physics": {"MaxSpeed": 12}}));
         // saved, it is in the mod's extends list, yet a ship only the mod has: "added", not "changed"
         assert_eq!(p.entry().unwrap().extends, std::slice::from_ref(&rel));
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), &list_ship_ids(&assets), "");
@@ -987,6 +1035,10 @@ mod tests {
         let doc = p.doc(&rel).unwrap();
         assert_eq!(doc_note(doc, "Ship_A2").0, "Based on Ship_A: only what differs from it is saved.");
         assert!(doc.can_revert() && !doc.is_retail_layer());
+        // a parent with its own geometry.json: it is named too
+        std::fs::write(assets.join("ships/Ship_B/geometry.json"), "{}").unwrap();
+        new_ship_extending(&mut p, "Ship_B2", "Ship_B").unwrap();
+        assert_eq!(p.doc(&ship_rel("Ship_B2")).unwrap().edited["geometry"], json!("Ship_B"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1139,6 +1191,20 @@ mod tests {
         while p.redo().is_some() {}
         assert!(p.doc(&ship_rel("Ship_A2")).is_none() && !m.join("ships/Ship_A2").exists());
         assert_eq!(snapshot(&assets), before, "the import is untouched");
+        drop(p);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn with_no_import_a_file_extending_its_own_id_is_an_original_ship() {
+        let (root, _, m) = setup("delete-noimport");
+        write(&m, "ships/Ship_A/ship.json", r#"{"extends": "Ship_A", "points": 3}"#);
+        write(&m, "ships/Mine/ship.json", r#"{"points": 3}"#);
+        let p = Project::open(&m, None).unwrap();
+        assert!(is_original_ship(&p, "Ship_A") && !can_delete(&p, "Ship_A"));
+        assert!(!is_original_ship(&p, "Mine") && can_delete(&p, "Mine"));
+        let (original, deletable) = original_and_deletable(&p);
+        assert!(original.contains("Ship_A") && !deletable.contains("Ship_A") && deletable.contains("Mine"));
         drop(p);
         let _ = std::fs::remove_dir_all(&root);
     }
