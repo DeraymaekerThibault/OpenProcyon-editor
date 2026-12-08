@@ -679,6 +679,7 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
                 }
             })
         });
+        // PROVISIONAL: read in the engine's source, not played (map::owner's notes)
         let hover = format!(
             "Whose side the base fights for in the game, from {}. Nobody: it never fires. A map script's \"Setup Island\" rule can name another owner. Written as objects[{}].player",
             owners.source(),
@@ -868,10 +869,11 @@ fn snap_row(ui: &mut egui::Ui, snap: &mut SnapSettings) {
 fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
     st.browser.previews.set_root(&project.root);
     st.browser.previews.pump();
-    let cat = st.catalogue(project, false).clone();
+    st.catalogue(project, false);
+    let cat = &st.cat.as_ref().expect("scanned just now").1;
     let own = own_scenes(project);
     let plan = if st.rect.is_positive() { st.rect } else { ctx.content_rect() };
-    match crate::map::browser::window(ctx, &mut st.browser, &cat, &own, st.place.as_deref(), plan) {
+    match crate::map::browser::window(ctx, &mut st.browser, cat, &own, st.place.as_deref(), plan) {
         Some(crate::map::browser::Act::Pick(t)) => {
             st.t8.stop();
             st.players.armed = None;
@@ -913,7 +915,8 @@ fn own_scenes(project: &Project) -> std::collections::BTreeSet<String> {
     })
 }
 
-/// The footprint of the type being placed, under the cursor at the place a click would put it; a ring while its model is read.
+/// The footprint of the type being placed, under the cursor at the place a click would put it; a ring while its model is read, or
+/// when it has none.
 fn ghost(ui: &egui::Ui, st: &mut State, project: &Project, scene: &Scene, ty: &str, cursor: [f32; 2], rect: Rect) {
     st.browser.previews.set_root(&project.root);
     st.browser.previews.pump();
@@ -922,10 +925,15 @@ fn ghost(ui: &egui::Ui, st: &mut State, project: &Project, scene: &Scene, ty: &s
     let at = view2d::placement_pos(cursor, scene, &st.view.snap);
     let p = ui.painter_at(rect);
     let view = &st.view;
-    match st.browser.previews.ready(ty) {
-        Some(fp) => crate::map::browser::paint_ghost(&p, fp, at, |w| view.to_screen(rect, w)),
-        None => {
-            p.circle_stroke(view.to_screen(rect, at), 8.0, egui::Stroke::new(1.0, Color32::from_rgb(120, 200, 255)));
+    let ring = |p: &egui::Painter| p.circle_stroke(view.to_screen(rect, at), 8.0, egui::Stroke::new(1.0, Color32::from_rgb(120, 200, 255)));
+    match st.browser.previews.get(ty) {
+        Some(crate::map::browser::Slot::Ready(fp)) => crate::map::browser::paint_ghost(&p, fp, at, |w| view.to_screen(rect, w)),
+        // no model to read: the ring alone, nothing to wait for
+        Some(crate::map::browser::Slot::Failed(_)) => {
+            ring(&p);
+        }
+        _ => {
+            ring(&p);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
     }

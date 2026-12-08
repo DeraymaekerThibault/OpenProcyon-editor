@@ -151,8 +151,8 @@ pub fn add_player(project: &mut Project, id: &str, name: &str) -> Result<usize, 
     super::project::add_entry(project, id, MissionList::Players, json!(name))
 }
 
-/// Deletes player `index` and every alliance that names it, as one undo step. Refused while a ship is owned by the player, the
-/// start is the player's, or a rule names it; and when the mission extends another (`players`, `alliances` are not keyed).
+/// Deletes player `index` and every alliance that names it, as one undo step that also renumbers the map's bases owned by a later
+/// player. Refused while a ship or a base of the map is owned by the player, the start is the player's, or a rule names it; and when the mission extends another (`players`, `alliances` are not keyed).
 pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<(), String> {
     let (m, rel) = open(project, id)?;
     let name = mdoc::player_entries(m).get(index).and_then(Value::as_str).ok_or_else(|| format!("no player {index}"))?.to_string();
@@ -179,7 +179,14 @@ pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<()
         edits.push(Edit::remove(mdoc::alliance_pointer(i, None)));
     }
     edits.push(Edit::remove(mdoc::player_pointer(index)));
-    project.do_step(&rel, &format!("Delete player {name}"), edits)
+    // the map's bases name their owner by an index into these players (`map::owner::owners`): renumbered in the same step, and a
+    // player that still owns one is not deleted
+    let mut steps = vec![(rel, edits)];
+    if !super::project::is_script(project, id) && crate::map::project::open_map(project, id).is_ok() {
+        let map = crate::map::project::merged_view(project, id).ok_or_else(|| format!("map '{id}' is not open"))?;
+        steps.push((crate::map::project::map_rel(id)?, crate::map::owner::renumber_owners(map, index, &format!("'{name}'"))?));
+    }
+    project.do_group(&format!("Delete player {name}"), steps)
 }
 
 /// Renames player `index` as one undo step: the player, the `group` of its ships, its alliances, `player_start.name` and every rule

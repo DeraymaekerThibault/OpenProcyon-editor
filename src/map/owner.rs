@@ -92,13 +92,33 @@ impl Owners {
     }
 }
 
-/// The owners an object of the map `id` can have: the mission's players when the map has a mission, else the map's.
+/// The owners an object of the map `id` can have: the mission's players when the map has a mission, else the map's. One name per
+/// entry, so positions stay those `player` counts ("player N" for a mission entry that is not text).
 pub fn owners(project: &mut Project, id: &str) -> Owners {
     if let Some(m) = super::nebula::mission_view(project, id) {
-        return Owners::Mission(crate::mission::doc::players(m).into_iter().map(str::to_string).collect());
+        let entries = crate::mission::doc::player_entries(m);
+        return Owners::Mission(entries.iter().enumerate().map(|(i, p)| p.as_str().map_or_else(|| format!("player {i}"), str::to_string)).collect());
     }
-    let map = super::project::merged_view(project, id).cloned().unwrap_or_default();
-    Owners::Map((0..doc::players(&map).len()).map(|i| super::players::player_label(&map, i)).collect())
+    let Some(map) = super::project::merged_view(project, id) else { return Owners::Map(vec![]) };
+    Owners::Map((0..doc::players(map).len()).map(|i| super::players::player_label(map, i)).collect())
+}
+
+/// The edits that keep the owners of `map`'s objects right when player `index` (named `name`) is deleted from the list they point
+/// into: an object that takes an owner ([`takes_owner`]) owned by a later player is renumbered; one owned by `index` refuses the
+/// delete. Objects that take no owner keep their `player`, which the game ignores.
+pub fn renumber_owners(map: &Value, index: usize, name: &str) -> Result<Vec<Edit>, String> {
+    let mut edits = Vec::new();
+    for (i, o) in doc::objects(map).iter().enumerate() {
+        let Some(what) = doc::kind(o).filter(|k| takes_owner(k)) else { continue };
+        match doc::object_player(o) {
+            Some(p) if p == index as i64 => {
+                return Err(format!("{name} owns {what} (objects #{i}): give it to someone else first (select it on the map, \"Belongs to\")"));
+            }
+            Some(p) if p > index as i64 => edits.push(Edit::set(pointer(&["objects", &i.to_string(), doc::OBJECT_PLAYER_KEY]), json!(p - 1))),
+            _ => {}
+        }
+    }
+    Ok(edits)
 }
 
 /// The owner of `object` as an index into the owners' list: `None` for nobody (no key, -1, or an index past the list of `count`).
@@ -155,6 +175,20 @@ pub fn label_owners(scene: &mut super::view2d::Scene, map: &Value, names: &[Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_player_renumbers_and_refuses_only_for_objects_that_take_an_owner() {
+        let map = json!({"objects": [
+            {"type": "Island_Volcano01", "player": 0},
+            {"type": "Base_Fort", "player": 2},
+            {"type": "Asteroid_Rock_Armed", "player": 1},
+            {"type": "Rock01", "player": 3}
+        ]});
+        let e = renumber_owners(&map, 0, "A").expect("an island's player is not an owner");
+        assert_eq!(e.len(), 2, "the base and the armed asteroid move down; the island and the rock keep theirs");
+        assert!(renumber_owners(&map, 1, "B").unwrap_err().contains("owns Asteroid_Rock_Armed"));
+        assert!(renumber_owners(&map, 3, "D").unwrap().is_empty());
+    }
 
     #[test]
     fn kinds_go_by_the_retail_names_and_a_wreck_is_the_engines_test() {

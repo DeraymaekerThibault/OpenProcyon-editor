@@ -318,10 +318,12 @@ collision yet" (ships and shells pass through it) and "No dock points yet", with
 "Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
 "Height" for where it is, and "Heading" (degrees clockwise from the top of the plan) for which way it faces; mines have no
 heading. Drag a box or type a number: a typed number is used as it is, not snapped to the grid, and one drag of a box is one Undo.
-A tilted object keeps its tilt when its heading changes. With one base selected (a `Base_...` type) it has "Belongs
-to": choose the player whose side the base fights for, or "nobody" (a base of nobody never fires). The list is the map's players;
-on a mission's map it is the mission's players. The plan writes the owner after the base's name. A player who owns a base cannot
-be deleted until the base is given to someone else.
+A tilted object keeps its tilt when its heading changes. With one base selected (a `Base_...` type, or an armed
+asteroid, `Asteroid_..._Armed`) it has "Belongs to": choose the player whose side the base fights for, or "nobody" (a base of
+nobody never fires). The list is the map's players; on a mission's map it is the mission's players. The plan writes the owner
+after the base's name. A player who owns a base cannot be deleted, here or in the Missions tab, until the base is given to
+someone else. (PROVISIONAL: which types take an owner, and what the game does with it, are read in the engine's source, not
+yet played.)
 
 ### Players and starts
 

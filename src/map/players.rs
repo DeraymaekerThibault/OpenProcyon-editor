@@ -180,6 +180,8 @@ pub fn set_start(project: &mut Project, id: &str, index: usize, at: [f32; 2]) ->
 pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<(), String> {
     let rel = rel_of(id)?;
     maps::check_add_delete(project, &rel, Array::Players)?;
+    // on a mission map the objects' owners are the mission's players, not these (`owner::owners`)
+    let mission = super::nebula::mission_view(project, id).is_some();
     let map = map_of(project, id)?;
     let player = doc::players(map).get(index).ok_or_else(|| format!("{rel}: no player {index}"))?;
     let name = doc::player_name(player).map_or_else(|| format!("player {index}"), str::to_string);
@@ -192,15 +194,8 @@ pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<()
         }
     }
     // Bases name their owner by index too (`objects[].player`, -1 for nobody): the same renumbering, and the same refusal.
-    for (i, o) in doc::objects(map).iter().enumerate() {
-        match doc::object_player(o) {
-            Some(p) if p == index as i64 => {
-                let what = doc::kind(o).unwrap_or("an object");
-                return Err(format!("{name} owns {what} (objects #{i}): give it to someone else first (select it, \"Belongs to\")"));
-            }
-            Some(p) if p > index as i64 => edits.push(Edit::set(pointer(&["objects", &i.to_string(), doc::OBJECT_PLAYER_KEY]), json!(p - 1))),
-            _ => {}
-        }
+    if !mission {
+        edits.extend(super::owner::renumber_owners(map, index, &name)?);
     }
     edits.push(Edit::remove(pointer(&["players", &index.to_string()])));
     project.do_step(&rel, &format!("Delete player {name}"), edits)
