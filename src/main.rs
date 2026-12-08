@@ -449,10 +449,9 @@ fn panel(
             Tab::Mod => {
                 import_status(ui, &assets);
                 project_panel::tab(ui, &mut project);
-                if let Some(dir) = project.project.as_ref().map(|p| p.dir.clone()) {
+                if project.project.is_some() {
                     ui.separator();
-                    let unsaved = project.unsaved();
-                    playtest_panel::export_section(ui, &mut playtest, &dir, unsaved);
+                    playtest_panel::export_section(ui, &mut playtest, &mut project);
                 }
             }
             Tab::Ships => ships_panel::tab(ui, &mut ships, &mut project, &mut focus, assets.dir.as_deref().filter(|d| d.is_dir())),
