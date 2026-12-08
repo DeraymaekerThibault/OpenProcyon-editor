@@ -103,6 +103,75 @@ pub fn crew_name(kind: CrewKind, suffix: &str) -> Result<String, String> {
     Ok(format!("Crew_{}_{suffix}", kind.word()))
 }
 
+/// The stem a new point of `kind` is numbered under when the ship has no numbered point of that kind to follow (`Mount_1`, ...).
+fn fallback_stem(kind: Kind) -> String {
+    match kind {
+        Kind::Gun => "Mount_".into(),
+        Kind::Engine => "Engine_".into(),
+        Kind::Wake => "Wake_".into(),
+        Kind::Flag => "Flag_".into(),
+        Kind::Crew(k) => format!("Crew_{}_", k.word()),
+        Kind::TowTower | Kind::TowTowee | Kind::Homing | Kind::Boarding => String::new(),
+    }
+}
+
+/// `name` split into a stem and its trailing number (`Mount_07` is `("Mount_", "07")`); `None` without a trailing number.
+fn numbered(name: &str) -> Option<(&str, &str)> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (stem.len() < name.len()).then(|| name.split_at(stem.len()))
+}
+
+/// A name that none of `taken` uses (case ignored): the next number of the stem most of the numbered names share (`Gun_Port_1`,
+/// `Gun_Port_2` give `Gun_Port_3`; a zero-padded `M01` gives `M02`), else `fallback` numbered from 1.
+pub fn next_free(taken: &[String], fallback: &str) -> String {
+    let mut stems: Vec<(&str, usize, u64, usize)> = vec![]; // stem, how many, highest number, digits of a zero-padded number
+    for (stem, digits) in taken.iter().filter_map(|n| numbered(n)) {
+        let n = digits.parse::<u64>().unwrap_or(0);
+        let pad = if digits.len() > 1 && digits.starts_with('0') { digits.len() } else { 0 };
+        match stems.iter_mut().find(|s| s.0 == stem) {
+            Some(s) => *s = (stem, s.1 + 1, s.2.max(n), s.3.max(pad)),
+            None => stems.push((stem, 1, n, pad)),
+        }
+    }
+    // the most used stem; on a tie the one met last (the newest naming)
+    let (stem, mut n, pad) = stems.iter().rev().max_by_key(|s| s.1).map_or((fallback, 1, 0), |s| (s.0, s.2 + 1, s.3));
+    let free = |c: &str| !taken.iter().any(|t| t.eq_ignore_ascii_case(c));
+    loop {
+        let candidate = format!("{stem}{n:0pad$}");
+        if free(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// The name a new point of `kind` gets when it is placed (the user renames it afterwards if they like): following the naming of the
+/// ship's points of that kind ([`next_free`]). A gun mount's name is free among every mount and every model mount node, a crew place's
+/// among all crew places and keeps the `Crew_<Kind>_` start the engine reads it by. Empty for tow ends and homing (one each, no name).
+pub fn free_name(ship: &Value, facts: Option<&Facts>, kind: Kind) -> String {
+    let points = hardpoints(ship, facts);
+    let same = |h: &&Hardpoint| match kind {
+        Kind::Crew(_) => matches!(h.kind, Kind::Crew(_)),
+        _ => h.kind == kind,
+    };
+    // the labels made up for entries with no label ("wake 0") are no naming to follow
+    let mut taken: Vec<String> = points.iter().filter(same).map(|h| h.label.clone()).filter(|l| !l.contains(' ')).collect();
+    if kind == Kind::Gun {
+        taken.extend(ship.get("guns").and_then(Value::as_object).into_iter().flat_map(|g| g.keys().cloned()));
+        taken.extend(facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == "GunPlacement").map(|p| p.name.clone()));
+    }
+    match kind {
+        Kind::TowTower | Kind::TowTowee | Kind::Homing | Kind::Boarding => String::new(),
+        Kind::Crew(_) => {
+            // the pattern comes from the places of this crew kind (another kind's names start otherwise, so they never clash)
+            let prefix = fallback_stem(kind);
+            let own: Vec<String> = taken.into_iter().filter(|t| t.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(&prefix))).collect();
+            next_free(&own, &prefix)
+        }
+        _ => next_free(&taken, &fallback_stem(kind)),
+    }
+}
+
 /// Why a wake cannot be added: its entry needs an fx the editor has no source for.
 fn no_wake_fx(key: &str) -> String {
     format!(
@@ -350,6 +419,34 @@ mod tests {
         assert_eq!(add_refusal(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), Some(&f), Kind::Wake), None, "an array with an fx to copy: append");
         assert!(add_refusal(&json!({"wakes": []}), Some(&f), Kind::Wake).is_some_and(|m| m.contains("fx")), "an empty array: no fx to copy");
         assert!(add_refusal(&ship, None, Kind::TowTower).is_some(), "a tow end needs the other end");
+    }
+
+    #[test]
+    fn a_free_name_follows_the_ships_naming_and_is_never_taken() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(next_free(&[], "Mount_"), "Mount_1");
+        assert_eq!(next_free(&names(&["Gun_Port_1", "Gun_Port_2", "Bow"]), "Mount_"), "Gun_Port_3");
+        assert_eq!(next_free(&names(&["M01", "M02"]), "Mount_"), "M03", "zero padding is kept");
+        assert_eq!(next_free(&names(&["A1", "B1", "B4"]), "Mount_"), "B5", "the stem most names share");
+        assert_eq!(next_free(&names(&["Bow", "Stern"]), "Mount_"), "Mount_1", "no numbers to follow");
+        assert_eq!(next_free(&names(&["Mount_1", "mount_2"]), "Mount_"), "Mount_3");
+        // guns: free among the entries and the model's mount nodes
+        let f = facts();
+        assert_eq!(free_name(&json!({}), None, Kind::Gun), "Mount_1");
+        assert_eq!(free_name(&json!({"guns": {"Front": {"gun": "G"}}}), Some(&f), Kind::Gun), "Mount_1", "Gun_Mount_A and _B have no number");
+        assert_eq!(free_name(&json!({"guns": {"G1": {"pos": [0, 0, 0]}, "G2": {"pos": [0, 0, 0]}}}), None, Kind::Gun), "G3");
+        assert_eq!(free_name(&json!({}), Some(&f), Kind::Engine), "Engine_2");
+        assert_eq!(free_name(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), None, Kind::Wake), "Wake_1", "a made-up label is no pattern");
+        assert_eq!(free_name(&json!({}), Some(&f), Kind::Homing), "");
+        // crew places: Crew_<Kind>_ and the suffix numbering of that kind
+        let crew = json!({"crew_nodes": [{"name": "Crew_Walk_P_0", "pos": [0, 0, 0]}, {"name": "Crew_Gun_A", "pos": [0, 0, 0]}]});
+        assert_eq!(free_name(&crew, None, Kind::Crew(CrewKind::Walk)), "Crew_Walk_P_1");
+        assert_eq!(free_name(&crew, None, Kind::Crew(CrewKind::Gun)), "Crew_Gun_1");
+        assert_eq!(CrewKind::of_name(&free_name(&crew, None, Kind::Crew(CrewKind::Post))), Some(CrewKind::Post));
+        // the name works for add_point
+        let ship = json!({"guns": {"Mount_1": {"pos": [0, 0, 0]}}});
+        let name = free_name(&ship, None, Kind::Gun);
+        assert!(add_point(&ship, None, Kind::Gun, &name, [0.0; 3]).is_ok(), "{name}");
     }
 
     #[test]

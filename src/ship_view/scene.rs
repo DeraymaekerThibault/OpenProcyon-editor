@@ -7,7 +7,7 @@
 
 use super::coords::{facing, to_bevy};
 use super::pick::{axis_drag, pick_point, ray_hit};
-use super::place::{add_point, move_point};
+use super::place::{add_point, free_name, move_point};
 use super::points::{CrewKind, Hardpoint, Kind, Source, is_damage_layer};
 use super::{ShipView, ViewInput};
 use bevy::asset::RenderAssetUsages;
@@ -327,24 +327,20 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     let (Some(ray), Some(c)) = (ray, cursor) else { return };
     if let Some(armed) = view.armed.clone() {
         let Some((_, hit)) = view.facts.as_ref().and_then(|f| ray_hit(ray.origin, *ray.direction, &f.layers)) else {
-            view.status = "Click on the hull to place the point (Esc in the panel disarms).".into();
+            view.status = "That click missed the hull: click on the ship itself (Esc stops placing).".into();
             return;
         };
-        match add_point(&view.ship, view.facts.as_ref(), armed.kind, &armed.label, hit).and_then(|e| view.commit(e)) {
+        let label = free_name(&view.ship, view.facts.as_ref(), armed.kind);
+        match add_point(&view.ship, view.facts.as_ref(), armed.kind, &label, hit).and_then(|e| view.commit(e)) {
             Ok(()) => {
-                view.status = format!("Added {} {}", armed.kind.title(), armed.label);
-                view.selected = Some((
-                    armed.kind,
-                    if matches!(armed.kind, Kind::TowTower) {
-                        "tower".into()
-                    } else if matches!(armed.kind, Kind::TowTowee) {
-                        "towee".into()
-                    } else if armed.kind == Kind::Homing {
-                        "homing".into()
-                    } else {
-                        armed.label.trim().to_string()
-                    },
-                ));
+                let label = match armed.kind {
+                    Kind::TowTower => "tower".into(),
+                    Kind::TowTowee => "towee".into(),
+                    Kind::Homing => "homing".into(),
+                    _ => label,
+                };
+                view.status = format!("Added {} {label}", armed.kind.title());
+                view.selected = Some((armed.kind, label));
                 view.armed = None;
             }
             Err(e) => view.status = e,

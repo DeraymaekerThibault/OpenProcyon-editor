@@ -652,19 +652,21 @@ fn a_greyed_out_play_test_says_why_in_sight_and_the_reason_goes_once_it_can_star
 }
 
 #[test]
-fn the_ship_view_add_buttons_ask_for_the_name_in_its_box_and_the_load_box_says_what_it_loads() {
-    use openprocyon_editor::ship_view::{ShipView, panel};
-    let view = ShipView { ship: json!({}), ..ShipView::default() };
+fn the_ship_view_add_buttons_work_without_a_name_and_say_what_a_click_does() {
+    use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
+    let view = ShipView { ship: json!({"guns": {"Mount_1": {"gun": "G", "arc_deg": 90, "pos": [0, 0, 0], "rot": [0, 0, 0]}}}), ..ShipView::default() };
     let mut rig = Rig::new((360.0, 700.0), view, panel::controls);
-    const HINT: &str = "name for the Add buttons below";
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == HINT) && t.iter().any(|x| x == "ship id or file to load"), "{t:?}");
-    assert!(hovering(&mut rig, "Add gun").iter().any(|x| x == "Type a name in the box above first"), "the greyed-out button says why");
-    rig.click_text(HINT);
-    rig.type_text("Front");
-    assert!(!texts_of(&rig).iter().any(|x| x == HINT), "the hint goes once a name is typed");
+    assert!(t.iter().any(|x| x == "ship id or file to load"), "{t:?}");
+    assert!(!t.iter().any(|x| x.contains("name for the Add buttons")), "no name box to fill first: {t:?}");
     rig.click_text("Add gun");
-    assert!(rig.state().armed.as_ref().is_some_and(|a| a.label == "Front"), "the button works once named");
+    assert_eq!(rig.state().armed.as_ref().map(|a| a.kind), Some(Kind::Gun), "the button works at once");
+    let line = "Click the hull to place a gun mount (named Mount_2, rename it after). Esc stops.";
+    assert!(texts_of(&rig).iter().any(|x| x == line), "the mode line names the free name: {:?}", texts_of(&rig));
+    rig.click_text("Add gun");
+    assert!(rig.state().armed.is_none(), "a second click stops placing");
+    rig.click_text("Add crew place");
+    assert!(rig.state().armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_))));
 }
 
 // ---- a new entry from scratch starts with the schema's defaults for its required fields ----

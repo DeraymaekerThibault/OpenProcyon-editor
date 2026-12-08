@@ -63,15 +63,16 @@ Place the points in 3D:
 
 1. On the Ships tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
 2. Orbit with right or middle drag, zoom with the wheel. Hover a layer to see its section.
-3. Type a Name in the "Name (gun mount, entry label, or crew suffix)" box (for a gun, the mount name, for example `Mount_1`).
-4. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing", then click on the
-   hull (Esc cancels). Select a point in the list (or click it) and drag one of its arrows to move it. "Add crew place" needs a
-   crew kind and a name suffix.
-5. Add at least two guns, an engine, a wake and a flag. A new gun point has only a position and a rotation: it has no
-   `gun` and no `arc_deg` yet, and the problems drawer asks for them.
-6. Undo and redo: the "Undo" and "Redo" buttons in the mod bar at the top, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
+3. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing" (no name to type
+   first). The panel reads "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." or similar; click on
+   the hull (Esc, or the button again, stops). The point gets that free name. "Add crew place" places a crew place of the kind
+   picked in the "crew ..." list beside it, named `Crew_<kind>_1` and so on. Select a point in the list (or click it) and drag
+   one of its arrows to move it.
+4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. A new gun
+   point has only a position and a rotation: it has no `gun` and no `arc_deg` yet, and the problems drawer asks for them.
+5. Undo and redo: the "Undo" and "Redo" buttons in the mod bar at the top, or Ctrl+Z and Ctrl+Shift+Z. One drag is one step. Undo
    twice, check the points went back, redo.
-7. Save again.
+6. Save again.
 
 Boarding points cannot be placed (the view says so). Moving an engine or wake that only the model has is refused with a message:
 if you hit it, add the point again in the view instead.

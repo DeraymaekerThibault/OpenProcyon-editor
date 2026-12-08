@@ -5,10 +5,7 @@
 use super::points::{CrewKind, Kind};
 use super::scene::source_text;
 use super::{Armed, ShipView, load};
-use super::{
-    place::{add_refusal, crew_name},
-    points::section_for_layer,
-};
+use super::{place::add_refusal, points::section_for_layer};
 use bevy::math::Vec2;
 use bevy_egui::egui;
 use std::path::Path;
@@ -102,8 +99,8 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     });
     // A fixed-height area: the text may wrap to any number of lines without moving the controls below it.
     egui::ScrollArea::vertical().id_salt("ship3d_status").max_height(STATUS_HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
-        if let Some(a) = &view.armed {
-            ui.colored_label(ui.visuals().strong_text_color(), format!("Click on the hull to place {} {} (Esc cancels)", a.kind.title(), a.label));
+        if let Some(line) = view.mode_line() {
+            ui.colored_label(ui.visuals().strong_text_color(), line);
         }
         if !view.status.is_empty() {
             ui.label(&view.status);
@@ -112,47 +109,31 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     ui.label("Orbit: right or middle drag. Zoom: wheel. Select a point, then drag one of its arrows.");
     ui.separator();
     ui.label(format!("Ship {}", if view.ship_id.is_empty() { "(none)" } else { &view.ship_id }));
-    // The name first: the Add buttons below take it, so it is filled in before one is pressed.
-    ui.label("Name (gun mount, entry label, or crew suffix)");
-    // The hint is in sight while the box is empty, which is when the Add buttons below are greyed out for want of it.
-    let hint = "name for the Add buttons below";
-    if ui.add(egui::TextEdit::singleline(&mut view.new_label).hint_text(hint).desired_width(f32::INFINITY)).changed()
-        && let Some(a) = &mut view.armed
-    {
-        a.label = match a.kind {
-            Kind::Crew(k) => crew_name(k, &view.new_label).unwrap_or_default(),
-            _ => view.new_label.clone(),
-        };
-    }
-    let unnamed = view.new_label.trim().is_empty();
-    const NAME_FIRST: &str = "Type a name in the box above first";
+    // An Add button arms a click on the hull; the new point gets a free name (renamed afterwards in its details below).
     ui.horizontal_wrapped(|ui| {
         for (kind, text) in ADDABLE {
             let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
-            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind).or_else(|| (unnamed && needs_name(kind) && !armed).then(|| NAME_FIRST.to_string()));
-            let clicked = ui.add_enabled(refusal.is_none(), egui::Button::selectable(armed, format!("Add {text}"))).on_disabled_hover_text(refusal.unwrap_or_default()).clicked();
-            if clicked {
-                view.armed = if armed { None } else { Some(Armed { kind, label: view.new_label.clone() }) };
+            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind);
+            let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
+            if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, format!("Add {text}"))).on_hover_text(hover).clicked() {
+                view.armed = if armed { None } else { Some(Armed { kind }) };
             }
         }
     });
     ui.horizontal(|ui| {
+        let before = view.crew_kind;
         egui::ComboBox::from_id_salt("crew_kind").selected_text(format!("crew {}", view.crew_kind.word())).show_ui(ui, |ui| {
             for k in CrewKind::ALL.into_iter().filter(|k| k.on_ships()) {
                 ui.selectable_value(&mut view.crew_kind, k, k.word());
             }
         });
         let armed = view.armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_)));
-        let r = ui.add_enabled(armed || !unnamed, egui::Button::selectable(armed, "Add crew place")).on_disabled_hover_text(NAME_FIRST);
-        if r.clicked() {
-            view.armed = match (armed, crew_name(view.crew_kind, &view.new_label)) {
-                (false, Ok(name)) => Some(Armed { kind: Kind::Crew(view.crew_kind), label: name }),
-                (false, Err(e)) => {
-                    view.status = e;
-                    None
-                }
-                (true, _) => None,
-            };
+        if armed && before != view.crew_kind {
+            view.armed = Some(Armed { kind: Kind::Crew(view.crew_kind) });
+        }
+        let hover = "Then click on the hull to place a crew place of the kind on the left there (Esc stops)";
+        if ui.add(egui::Button::selectable(armed, "Add crew place")).on_hover_text(hover).clicked() {
+            view.armed = if armed { None } else { Some(Armed { kind: Kind::Crew(view.crew_kind) }) };
         }
     });
     ui.separator();
@@ -215,9 +196,4 @@ fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
         }
     });
     ui.checkbox(&mut view.show_fixed, "Edit fixed guns").on_hover_text("Drag the mounts of the fixed guns too, like any other point");
-}
-
-/// Whether a point of `kind` takes its name from the Name box (tow ends and homing do not: `place::add_point`).
-fn needs_name(kind: Kind) -> bool {
-    matches!(kind, Kind::Gun | Kind::Engine | Kind::Wake | Kind::Flag | Kind::Crew(_))
 }

@@ -47,12 +47,29 @@ pub fn layers_summary(facts: Option<&Facts>) -> String {
     if damage == 0 { plural(shown, "layer") } else { format!("{} (+{})", plural(shown, "layer"), plural(damage, "damage variant")) }
 }
 
-/// What a click on the hull will add (set by the "Add" buttons).
+/// What a click on the hull will add (set by the "Add" buttons). The new point's name is chosen when it is placed
+/// ([`place::free_name`]); the user renames it afterwards if they like.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Armed {
     pub kind: Kind,
-    /// The new entry's name (a crew place: the whole node name).
-    pub label: String,
+}
+
+impl ShipView {
+    /// The name the armed point will get if it is placed now (empty for tow ends and homing).
+    pub fn armed_name(&self) -> Option<String> {
+        self.armed.as_ref().map(|a| place::free_name(&self.ship, self.facts.as_ref(), a.kind))
+    }
+
+    /// The panel's line while an Add button is armed: what a click does, and how to stop.
+    pub fn mode_line(&self) -> Option<String> {
+        let a = self.armed.as_ref()?;
+        let name = self.armed_name().unwrap_or_default();
+        Some(if name.is_empty() {
+            format!("Click the hull to place {}. Esc stops.", a.kind.noun())
+        } else {
+            format!("Click the hull to place {} (named {name}, rename it after). Esc stops.", a.kind.noun())
+        })
+    }
 }
 
 /// The ship being edited and what the view shows of it.
@@ -75,7 +92,6 @@ pub struct ShipView {
     pub load_id: Option<String>,
     pub status: String,
     pub armed: Option<Armed>,
-    pub new_label: String,
     pub crew_kind: CrewKind,
     /// Bumped when a model is loaded; the scene rebuilds its meshes.
     pub generation: u64,
@@ -110,7 +126,6 @@ impl Default for ShipView {
             load_id: None,
             status: String::new(),
             armed: None,
-            new_label: String::new(),
             crew_kind: CrewKind::Walk,
             generation: 0,
             input: ViewInput::default(),

@@ -190,14 +190,16 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
 1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
    on the right.
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
-3. Under "Name (gun mount, entry label, or crew suffix)", type a name for the point, for example `Mount_1`. The add buttons for
-   guns, engines, wakes and flags stay greyed out until a name is typed.
-4. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). The panel says "Click on the hull to place ...".
-5. Click on the hull where the point goes. It appears in the list of points on the right. Esc cancels instead.
-6. To move a point, click it (or its line in the list), then drag one of its arrows. One drag is one step for "Undo".
-7. "Add tow tower", "Add tow towee" and "Add homing" need no name. For crew, pick the kind in the "crew ..." list, type a name,
-   then click "Add crew place".
-8. Add at least two guns, an engine, a wake and a flag, then click "Save".
+3. Click "Add gun" (or "Add engine", "Add wake", "Add flag"). No name is needed first. The panel says what a click does, for
+   example "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." Esc, or the same button again,
+   stops placing.
+4. Click on the hull where the point goes. It appears in the list of points on the right, selected, with the name the panel
+   said. The name follows the ship's own naming when its points are numbered (after `Gun_Port_2` comes `Gun_Port_3`), else
+   `Mount_1`, `Mount_2`, and so on.
+5. To move a point, click it (or its line in the list), then drag one of its arrows. One drag is one step for "Undo".
+6. "Add tow tower", "Add tow towee" and "Add homing" work the same way (those points have no name). For crew, pick the kind in
+   the "crew ..." list, then click "Add crew place": the place is named `Crew_<kind>_1` and so on.
+7. Add at least two guns, an engine, a wake and a flag, then click "Save".
 
 Limits:
 
