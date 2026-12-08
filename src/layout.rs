@@ -101,6 +101,46 @@ pub fn add_if(ui: &mut egui::Ui, ok: bool, why_not: &str, widget: impl egui::Wid
     add_unless(ui, (!ok).then_some(why_not), widget)
 }
 
+/// A searchable pick list: a combo box showing `text`, `width` wide; opened, a filter box (`hint`, focused when the list opens) above
+/// a scrolled list that `list` draws for the filter typed (its third argument: Enter was pressed in the filter box this frame). What
+/// `list` returns is the pick of this frame, which closes the list; the filter is forgotten when the list closes. Returns the combo
+/// box's response (for hover text) and the pick. The gun picker of the 3D ship view and the Play-test tab's map and ship use it.
+pub fn search_combo(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    text: impl Into<egui::WidgetText>,
+    width: f32,
+    hint: &str,
+    list: impl FnOnce(&mut egui::Ui, &str, bool) -> Option<String>,
+) -> (egui::Response, Option<String>) {
+    let filter_key = id.with("filter");
+    let open_key = id.with("open");
+    let mut filter: String = ui.data(|d| d.get_temp(filter_key)).unwrap_or_default();
+    let was_open: bool = ui.data(|d| d.get_temp(open_key)).unwrap_or(false);
+    let mut chosen = None;
+    // The filter box is inside the popup: the default `CloseOnClick` would close it on a click in the box; a pick closes it.
+    let r =
+        egui::ComboBox::from_id_salt(id).selected_text(text).width(width).truncate().close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text(hint).desired_width(width.max(200.0)));
+            if !was_open {
+                r.request_focus();
+            }
+            let enter = entered(ui, &r);
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                chosen = list(ui, &filter, enter);
+            });
+            if chosen.is_some() {
+                ui.close();
+            }
+        });
+    let open = r.inner.is_some() && chosen.is_none();
+    ui.data_mut(|d| {
+        d.insert_temp(open_key, open);
+        d.insert_temp(filter_key, if open { filter } else { String::new() });
+    });
+    (r.response, chosen)
+}
+
 /// A button with a fixed id, so tests and focus code can find it again across frames. It is drawn like egui's own button (padding,
 /// height, fill, hover outline, corner radius from the style); `selected` draws it like a selected `Button::selectable`, and
 /// `text_color` overrides the text (a refused action is drawn in the weak text colour, with its reason as hover text).

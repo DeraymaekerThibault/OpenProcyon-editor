@@ -1,6 +1,6 @@
 //! Command-line flags of the editor, for scripted runs and screenshots (the editor's counterpart of the game's `--shot`):
 //! `--mod <dir>` opens a mod project at start, `--tab <name>` shows a tab, `--ship <id>` selects a ship (and fills the 3D view when the
-//! tab is `3d`), `--map <id>` shows a map in the Maps tab (`--tab map3d` opens it in the 3D view), `--select <array>:<index>` selects an entry there (e.g. `objects:0`, `ships:0`), `--screenshot <file.png> [--frame N]` saves the window at frame N (default 120) and exits. Nothing here is needed for
+//! tab is `3d`), `--map <id>` shows a map in the Maps tab (with `--tab playtest`, `--map` and `--ship` are the Play-test tab's choice) (`--tab map3d` opens it in the 3D view), `--select <array>:<index>` selects an entry there (e.g. `objects:0`, `ships:0`), `--screenshot <file.png> [--frame N]` saves the window at frame N (default 120) and exits. Nothing here is needed for
 //! normal use: the editor opens with no flags.
 
 use std::path::PathBuf;

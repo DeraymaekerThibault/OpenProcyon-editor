@@ -51,6 +51,12 @@ pub struct State {
     export_status: String,
     /// Ids of the player's other enabled mods (read once; "Read the mod list again" clears it).
     others: Option<(Vec<String>, Option<PathBuf>)>,
+    /// The mod the map and ship are for, and those of the other mods opened this session ([`remember_per_mod`]).
+    for_mod: Option<PathBuf>,
+    remembered: std::collections::HashMap<PathBuf, (String, String)>,
+    /// The kind of the chosen map, as the tab last drew it; `None` for a map the lists do not have, and after a play-test asked for
+    /// by another tab (that request says the whole play).
+    kind: Option<MapKind>,
 }
 
 /// `id (name)` of every enabled installed mod except the one in `mod_dir` (by folder, or by id when the folder is a copy of an
@@ -94,6 +100,9 @@ impl Default for State {
             confirmed: false,
             export_status: String::new(),
             others: None,
+            for_mod: None,
+            remembered: Default::default(),
+            kind: None,
         }
     }
 }
@@ -106,77 +115,393 @@ enum Action {
     Export,
 }
 
-/// Folder names under `<import>/<kind>/` that hold `<file>`: map ids (`maps`, `map.json`) or ship ids (`ships`, `ship.json`), sorted.
-pub fn ids_in(import: &Path, kind: &str, file: &str) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(import.join(kind)) else { return Vec::new() };
-    let mut ids: Vec<String> = rd.flatten().filter(|e| e.path().join(file).is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    ids.sort();
-    ids
+/// What sort of map a map is, for a play-test: what the game does with it and with the ship chosen here. Decided from the map's
+/// files as the rest of the editor reads them ([`map_kind`]); the order is the order the Map picker lists them in.
+///
+/// What the game does with each (PROVISIONAL: engine v0.3.1, read in its source, not played here):
+/// - a battle straight on the map (`--map`, no lobby) on any map that is not a mission: your ship (`--ship`, else the game's
+///   default ship) at the map's first player's start, the game's default enemy ships at the first player of another team
+///   (`scenario/spawn.rs` `spawn_skirmish`). The ships the map places for its players are not placed then;
+/// - a mission (`campaign::is_mission`: the map folder has `mission.json`): the mission places every ship, yours included
+///   (`campaign::spawn`); `--ship` is not read;
+/// - through the skirmish lobby (`--lobby`, a skirmish map only): an open map lets the players assemble fleets; any other skirmish
+///   map gives each player the ships it places for that player (`menu/skirmish.rs` `new_slots`, `ships_of`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MapKind {
+    /// A skirmish map whose players assemble their fleets (`"assemble": true`).
+    Open,
+    /// A skirmish map with its own fleets: the lobby gives each player the ships the map places.
+    Fleets,
+    /// Neither a skirmish map nor a mission: playable straight, not through the lobby.
+    Other,
+    /// A map folder with a mission file.
+    Mission,
 }
 
-/// Map ids under `<import>/maps/*/map.json`.
-pub fn map_ids(import: &Path) -> Vec<String> {
-    ids_in(import, "maps", "map.json")
-}
-
-/// Ship ids under `<import>/ships/*/ship.json`.
-pub fn ship_ids(import: &Path) -> Vec<String> {
-    ids_in(import, "ships", "ship.json")
-}
-
-/// Ship ids offered in the pickers: those of the root (the import, or the merged overlay of a mod over it) and the open mod's own
-/// folder, sorted and without duplicates. The overlay alone can miss a ship the mod gained since it was built.
-pub fn ship_ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>) -> Vec<String> {
-    ids_with_mod(root, mod_dir, ship_ids)
-}
-
-/// Map ids offered in the picker: those of the root and the open mod's own `maps/`, sorted and without duplicates (the same rule as
-/// [`ship_ids_with_mod`]: a map the mod gained since the overlay was built is still offered).
-pub fn map_ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>) -> Vec<String> {
-    ids_with_mod(root, mod_dir, map_ids)
-}
-
-/// The map and ship ids the tab's pickers offer ([`map_ids_with_mod`], [`ship_ids_with_mod`]) for the open project, else the
-/// import; memoised by the project's cache key, or by the import's path with no mod open ([`crate::memo`]).
-pub fn picker_ids(import: Option<&Path>, project: Option<&crate::project::Project>) -> (Vec<String>, Vec<String>) {
-    type Key = (Option<std::path::PathBuf>, Option<crate::project::CacheKey>);
-    thread_local! {
-        static MEMO: crate::memo::Memo<Key, (Vec<String>, Vec<String>)> = Default::default();
+impl MapKind {
+    /// The words beside the Map picker.
+    pub fn label(self) -> &'static str {
+        match self {
+            MapKind::Open => "Skirmish map, open: players bring their fleets",
+            MapKind::Fleets => "Skirmish map with its own fleets",
+            MapKind::Other => "Not a skirmish map",
+            MapKind::Mission => "Mission",
+        }
     }
-    // the mod's overlay holds the import plus the mod
-    let root = project.map(|p| p.root.clone()).or_else(|| import.map(Path::to_path_buf)).filter(|d| d.is_dir());
-    let mod_dir = project.map(|p| p.dir.as_path());
-    MEMO.with(|m| m.get((root.clone(), project.map(|p| p.cache_key())), || (map_ids_with_mod(root.as_deref(), mod_dir), ship_ids_with_mod(root.as_deref(), mod_dir))))
-}
 
-fn ids_with_mod(root: Option<&Path>, mod_dir: Option<&Path>, ids_of: fn(&Path) -> Vec<String>) -> Vec<String> {
-    let mut ids: Vec<String> = root.map(ids_of).unwrap_or_default();
-    ids.extend(mod_dir.map(ids_of).unwrap_or_default());
-    ids.sort();
-    ids.dedup();
-    ids
-}
-
-fn picker(ui: &mut egui::Ui, label: &str, value: &mut String, options: &[String]) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.text_edit_singleline(value);
-        egui::ComboBox::from_id_salt(label).selected_text("pick").show_ui(ui, |ui| {
-            for o in options {
-                ui.selectable_value(value, o.clone(), o);
+    /// How the kind was found, for the hover text of [`MapKind::label`].
+    pub fn how(self) -> &'static str {
+        match self {
+            MapKind::Open => "Its map.json has \"skirmish\": true and \"assemble\": true, and the folder has no mission.json.",
+            MapKind::Fleets => {
+                "Its map.json has \"skirmish\": true but not \"assemble\": true, and the folder has no mission.json: in the skirmish lobby each player gets the ships the map places for it."
             }
+            MapKind::Other => {
+                "Its folder has no mission.json and its map.json no \"skirmish\": true: the game plays a battle on it straight, but the skirmish lobby does not list it."
+            }
+            MapKind::Mission => "Its folder has a mission.json (in your game or in this mod): the game plays it as a mission.",
+        }
+    }
+}
+
+/// The kind of the map `map` (its merged `map.json`) whose folder has a mission file when `mission`: a mission first (the game
+/// checks that first), then the map's `skirmish` and `assemble` keys ([`crate::map::doc::skirmish`], [`crate::map::doc::assemble`]).
+pub fn map_kind(map: &serde_json::Value, mission: bool) -> MapKind {
+    use crate::map::doc;
+    match () {
+        _ if mission => MapKind::Mission,
+        _ if doc::skirmish(map) && doc::assemble(map) => MapKind::Open,
+        _ if doc::skirmish(map) => MapKind::Fleets,
+        _ => MapKind::Other,
+    }
+}
+
+/// One map or ship the tab's pickers offer: its id and how the open mod stands to it, in the words every list uses: "added" (only
+/// the mod has it), "changed" (the mod changes your game's) or "" (your game's, unchanged); a map's kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub tag: &'static str,
+    /// A map's kind; `None` for a ship.
+    pub kind: Option<MapKind>,
+}
+
+/// What the Map and Ship pickers offer: each list with the mod's own first, then by id (the Map picker groups the maps by kind).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub maps: Vec<Choice>,
+    pub ships: Vec<Choice>,
+}
+
+impl Choices {
+    pub fn map(&self, id: &str) -> Option<&Choice> {
+        self.maps.iter().find(|c| c.id == id)
+    }
+
+    pub fn ship(&self, id: &str) -> Option<&Choice> {
+        self.ships.iter().find(|c| c.id == id)
+    }
+}
+
+/// The mod's own first (added, then changed), then your game's; by id within each. The Map picker then orders its groups
+/// ([`map_rows`]), a stable sort that keeps this order inside each group.
+fn sort_mod_first(list: &mut [Choice]) {
+    list.sort_by(|a, b| (a.tag.is_empty(), a.tag != "added", &a.id).cmp(&(b.tag.is_empty(), b.tag != "added", &b.id)));
+}
+
+/// The map `id` as the game would read it: the open document, else the merged overlay, else the mod's own file.
+fn merged_map(project: &crate::project::Project, id: &str) -> serde_json::Value {
+    use openprocyon::authoring::read_merged;
+    let Ok(rel) = crate::map::project::map_rel(id) else { return serde_json::Value::Null };
+    project
+        .doc(&rel)
+        .filter(|d| !d.edited.is_null())
+        .map(|d| d.edited.clone())
+        .or_else(|| read_merged(&project.root, &rel).ok())
+        .or_else(|| read_merged(&project.dir, &rel).ok())
+        .unwrap_or_default()
+}
+
+/// The maps and ships of the open project for the pickers: the maps of the Maps tab's list ([`crate::map::project::list_maps`]) and
+/// the ships of the Ships tab's ([`crate::ships_panel::project_ship_ids`]), marked as those lists mark them. Memoised by the
+/// project's cache key ([`crate::memo`]). Empty without a project (the tab plays a mod, so it shows no pickers then).
+pub fn choices(project: Option<&crate::project::Project>) -> Choices {
+    let Some(project) = project else { return Choices::default() };
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Choices> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || choices_now(project)))
+}
+
+fn choices_now(project: &crate::project::Project) -> Choices {
+    // a mission is a map folder with mission.json (a skirmish map's script.json is no mission), as the Missions tab lists them
+    let missions: Vec<String> = crate::mission::project::list_missions(project).into_iter().filter(|e| !e.script).map(|e| e.id).collect();
+    let mut maps: Vec<Choice> = crate::map::project::list_maps(project)
+        .into_iter()
+        .map(|m| {
+            let tag = match (m.in_mod, m.in_import) {
+                (true, true) => "changed",
+                (true, false) => "added",
+                _ => "",
+            };
+            let kind = map_kind(&merged_map(project, &m.id), missions.contains(&m.id));
+            Choice { id: m.id, tag, kind: Some(kind) }
+        })
+        .collect();
+    let in_mod = crate::ships_panel::mod_ship_ids(project);
+    let (original, _) = crate::ships_panel::original_and_deletable(project);
+    let mut ships: Vec<Choice> = crate::ships_panel::project_ship_ids(project)
+        .into_iter()
+        .map(|id| {
+            let tag = match (in_mod.contains(&id), original.contains(&id)) {
+                (true, true) => "changed",
+                (true, false) => "added",
+                _ => "",
+            };
+            Choice { id, tag, kind: None }
+        })
+        .collect();
+    sort_mod_first(&mut maps);
+    sort_mod_first(&mut ships);
+    Choices { maps, ships }
+}
+
+/// The text of one row of a picker: the id, and its tag in brackets.
+pub fn row_text(c: &Choice) -> String {
+    if c.tag.is_empty() { c.id.clone() } else { format!("{} ({})", c.id, c.tag) }
+}
+
+/// The row of a picker that takes the typed text as it is, for an id the list does not have.
+pub fn use_typed_text(typed: &str) -> String {
+    format!("Use \"{}\" (not in the list)", typed.trim())
+}
+
+/// Whether `id` matches the filter `needle` (part of the id, case ignored).
+fn matches(id: &str, needle: &str) -> bool {
+    id.to_lowercase().contains(&needle.trim().to_lowercase())
+}
+
+/// The rows of a picker's list for `filter`: a group heading (in weak text) before the first row of each group, a row per choice,
+/// then the typed text as a row of its own when no id is exactly that (an id the game may still know: a script's, say). Enter
+/// takes the id equal to the typed text (case ignored), else the only match, else the typed text. Returns the pick.
+fn pick_rows(ui: &mut egui::Ui, current: &str, filter: &str, enter: bool, rows: &[(&str, &Choice)]) -> Option<String> {
+    let shown: Vec<&(&str, &Choice)> = rows.iter().filter(|(_, c)| matches(&c.id, filter)).collect();
+    let typed = filter.trim();
+    let mut chosen = None;
+    if enter && !typed.is_empty() {
+        let same = shown.iter().find(|(_, c)| c.id.eq_ignore_ascii_case(typed));
+        chosen = Some(match (same, shown.as_slice()) {
+            (Some((_, c)), _) | (None, [(_, c)]) => c.id.clone(),
+            _ => typed.to_string(),
         });
+    }
+    let mut group = None;
+    for (heading, c) in &shown {
+        if group != Some(*heading) {
+            ui.weak(*heading);
+            group = Some(*heading);
+        }
+        if ui.selectable_label(c.id == current, row_text(c)).clicked() {
+            chosen = Some(c.id.clone());
+        }
+    }
+    if !typed.is_empty() && !rows.iter().any(|(_, c)| c.id == typed) {
+        if shown.is_empty() {
+            ui.weak("Nothing in the list matches.");
+        }
+        if ui.selectable_label(false, use_typed_text(typed)).on_hover_text("For an id the list does not have (a script's, say): the game may not find it").clicked() {
+            chosen = Some(typed.to_string());
+        }
+    }
+    chosen
+}
+
+/// The heading of a ship in the Ship picker.
+fn ship_group(c: &Choice) -> &'static str {
+    if c.tag.is_empty() { "Your game's ships" } else { "Ships of this mod" }
+}
+
+/// The heading of a map in the Map picker: its kind, and whether the ship chosen here is used on it (through the lobby when `lobby`).
+pub fn map_group(kind: Option<MapKind>, lobby: bool) -> &'static str {
+    match (kind, lobby) {
+        (Some(MapKind::Open | MapKind::Fleets), false) => "Skirmish maps: your ship is used",
+        (Some(MapKind::Other), false) => "Other maps: your ship is used",
+        (Some(MapKind::Other), true) => "Other maps, not in the skirmish lobby: played straight, your ship is used",
+        (Some(MapKind::Mission), _) => "Missions: they place their own ships",
+        (Some(MapKind::Open), true) => OPEN_LOBBY_GROUP,
+        (Some(MapKind::Fleets), true) => "Skirmish maps with their own fleets: your ship is not used",
+        (None, _) => "Maps",
+    }
+}
+
+/// The Map picker's heading of open skirmish maps with the lobby ticked.
+pub const OPEN_LOBBY_GROUP: &str = "Skirmish maps, open: your ship is used";
+
+/// What a picker's button shows for `current`.
+fn button_text(current: &str, list: &[Choice], empty: &str) -> String {
+    let current = current.trim();
+    match list.iter().find(|c| c.id == current) {
+        _ if current.is_empty() => empty.to_string(),
+        Some(c) => row_text(c),
+        None => current.to_string(),
+    }
+}
+
+/// The warning under a picker whose id is not in its list, `None` when it is (or nothing is chosen).
+pub fn unknown_warning(what: &str, current: &str, list: &[Choice]) -> Option<String> {
+    let current = current.trim();
+    (!current.is_empty() && !list.iter().any(|c| c.id == current)).then(|| format!("\"{current}\" is not a {what} of your game or of this mod, so the game may not find it."))
+}
+
+/// Id of the Map picker (tests open it by its text).
+pub fn map_picker_id() -> egui::Id {
+    egui::Id::new("playtest map")
+}
+
+/// Id of the Ship picker.
+pub fn ship_picker_id() -> egui::Id {
+    egui::Id::new("playtest ship")
+}
+
+/// What the Ship picker's button reads with no ship chosen.
+pub const NO_SHIP: &str = "(no ship chosen)";
+/// What the Map picker's button reads with no map chosen.
+pub const NO_MAP: &str = "(choose a map)";
+
+/// The Map picker's rows: each map under its heading ([`map_group`]), the groups in kind order (open and fleet skirmish maps share
+/// one without the lobby), the mod's own first in each.
+pub fn map_rows(choices: &Choices, lobby: bool) -> Vec<(&'static str, &Choice)> {
+    let mut rows: Vec<(&str, &Choice)> = choices.maps.iter().map(|c| (map_group(c.kind, lobby), c)).collect();
+    rows.sort_by_key(|(_, c)| c.kind.map(|k| if !lobby && k == MapKind::Fleets { MapKind::Open } else { k }));
+    rows
+}
+
+/// The Map picker's row: the searchable list, then a warning for an id it does not have.
+fn map_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
+    ui.horizontal(|ui| {
+        ui.label("Map").on_hover_text("The map the game starts on (--map)");
+        let rows = map_rows(choices, st.lobby);
+        let current = st.map.trim().to_string();
+        let (_, picked) = crate::layout::search_combo(ui, map_picker_id(), button_text(&current, &choices.maps, NO_MAP), 220.0, "type to filter maps", |ui, f, enter| {
+            pick_rows(ui, &current, f, enter, &rows)
+        });
+        if let Some(m) = picked {
+            st.map = m;
+        }
+        if let Some(k) = choices.map(st.map.trim()).and_then(|c| c.kind) {
+            ui.weak(k.label()).on_hover_text(k.how());
+        }
     });
+    if let Some(w) = unknown_warning("map", &st.map, &choices.maps) {
+        ui.colored_label(ui.visuals().warn_fg_color, w);
+    }
+}
+
+/// The Ship picker's row: the searchable list (with "No ship" first), then a warning for an id it does not have.
+fn ship_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
+    let why_not = st.ship_why_not();
+    ui.horizontal(|ui| {
+        ui.label("Ship").on_hover_text("Your ship in a battle straight on the map (--ship)");
+        ui.add_enabled_ui(why_not.is_none(), |ui| ship_combo(ui, st, choices, why_not));
+    });
+    if let Some(w) = unknown_warning("ship", &st.ship, &choices.ships).filter(|_| why_not.is_none()) {
+        ui.colored_label(ui.visuals().warn_fg_color, w);
+    }
+}
+
+fn ship_combo(ui: &mut egui::Ui, st: &mut State, choices: &Choices, why_not: Option<&str>) {
+    let rows: Vec<(&str, &Choice)> = choices.ships.iter().map(|c| (ship_group(c), c)).collect();
+    let current = st.ship.trim().to_string();
+    let none = if st.lobby_used() && st.kind == Some(MapKind::Open) { "No ship: the lobby's Auto Assign builds your fleet" } else { "No ship: the game's default" };
+    let (r, picked) = crate::layout::search_combo(ui, ship_picker_id(), button_text(&current, &choices.ships, NO_SHIP), 220.0, "type to filter ships", |ui, f, enter| {
+        if f.trim().is_empty() && !current.is_empty() && ui.selectable_label(false, none).clicked() {
+            return Some(String::new());
+        }
+        pick_rows(ui, &current, f, enter, &rows)
+    });
+    if let Some(why) = why_not {
+        r.on_disabled_hover_text(why);
+    }
+    if let Some(s) = picked {
+        st.ship = s;
+    }
+}
+
+/// Why the Ship picker is greyed out: the game does not use a ship chosen here for this map.
+pub const SHIP_MISSION: &str = "A mission places its own ships, so the game ignores a ship chosen here.";
+/// Why the Ship picker is greyed out with the lobby ticked on a skirmish map with its own fleets.
+pub const SHIP_LOBBY: &str = "Through the lobby this map gives every player the fleet it places, so the ship is not used.";
+/// The hover text of the line for an open map through the lobby: what the game does with the ship there (PROVISIONAL: read in the
+/// engine's source, not played; see [`crate::launch::Lobby`]).
+pub const LOBBY_FLEET_HOVER: &str = "Sent as the lobby's fleet (--lobby \"...;fleet=<ship>\"). The game takes the ship as it is: Points, Fleet limit and the ship's own skirmish setting do not hold it back. A ship the game does not have ends the launch with a message. Points and Fleet limit are the computers' budget.";
+/// Why "Play through the skirmish lobby" is greyed out.
+pub const LOBBY_ONLY_SKIRMISH: &str = "Only a skirmish map can be played through the skirmish lobby.";
+
+/// What the game will do with the map and ship as chosen (PROVISIONAL: read in the engine's source, not played): one line in plain words, `None` when there is nothing to say (no map, or a
+/// map the lists do not have). `kind` is the map's, `lobby` whether the run goes through the skirmish lobby.
+pub fn what_happens(map: &str, ship: &str, kind: Option<MapKind>, lobby: bool) -> Option<String> {
+    let (map, ship) = (map.trim(), ship.trim());
+    let kind = kind.filter(|_| !map.is_empty())?;
+    let way_out = |how: &str| if ship.is_empty() { String::new() } else { format!(" {how} to play {ship}.") };
+    Some(match (kind, lobby) {
+        (MapKind::Mission, _) => format!("{SHIP_MISSION}{}", way_out(&format!("Choose a map from \"{}\"", map_group(Some(MapKind::Open), false)))),
+        (MapKind::Open, true) if ship.is_empty() => "Through the skirmish lobby: its Auto Assign builds your fleet; the computers assemble theirs.".to_string(),
+        (MapKind::Open, true) => format!("Through the skirmish lobby: {ship} is your fleet; the computers assemble theirs."),
+        (MapKind::Fleets, true) => format!(
+            "Through the skirmish lobby: every player gets the fleet {map} places for it{}.{}",
+            if ship.is_empty() { "" } else { ", so the ship is not used" },
+            way_out(&format!("Untick \"Play through the skirmish lobby\", or choose a map from \"{OPEN_LOBBY_GROUP}\",")),
+        ),
+        (_, _) => {
+            let yours =
+                if ship.is_empty() { format!("No ship chosen: the game uses its default ship, {}", openprocyon::ship::DEFAULT_SHIP) } else { format!("{ship} is your ship") };
+            let own = if kind == MapKind::Fleets { " The fleets the map places for its players are used only through the skirmish lobby." } else { "" };
+            format!("A battle straight on {map}: {yours}, against the game's default enemy ships.{own}")
+        }
+    })
+}
+
+/// Keeps the map and ship of each mod for the session: when the open mod `dir` is another than the last one seen, the last one's
+/// are put away and `dir`'s taken back (empty for a mod not played this session). The first mod seen keeps what the tab holds.
+/// Not saved on disk. The editor calls it every frame; [`show`] too.
+pub fn follow_mod(st: &mut State, dir: &Path) {
+    if st.for_mod.as_deref() == Some(dir) {
+        return;
+    }
+    if let Some(old) = st.for_mod.take() {
+        st.remembered.insert(old, (std::mem::take(&mut st.map), std::mem::take(&mut st.ship)));
+        (st.map, st.ship) = st.remembered.get(dir).cloned().unwrap_or_default();
+    }
+    st.for_mod = Some(dir.to_path_buf());
 }
 
 impl State {
+    /// The lobby is ticked and the map can be played through it (a skirmish map, or one the lists do not have).
+    fn lobby_used(&self) -> bool {
+        self.lobby && !matches!(self.kind, Some(MapKind::Mission | MapKind::Other))
+    }
+
+    /// Why the game does not use the ship chosen here, `None` when it does (or the map is not known).
+    fn ship_why_not(&self) -> Option<&'static str> {
+        if self.kind == Some(MapKind::Mission) {
+            Some(SHIP_MISSION)
+        } else if self.lobby_used() && self.kind == Some(MapKind::Fleets) {
+            Some(SHIP_LOBBY)
+        } else {
+            None
+        }
+    }
+
     fn launch(&self, dir: &Path, with_shot: bool) -> Launch {
         let mut l = Launch::new(dir, self.map.trim());
-        l.ship = Some(self.ship.trim().to_string()).filter(|s| !s.is_empty());
+        // a ship the game does not use is not sent (a preview never goes through the lobby); through the lobby it is the human's
+        // fleet, which the game reads on an open map only
+        let used = self.kind != Some(MapKind::Mission) && (with_shot || !self.lobby_used() || self.kind != Some(MapKind::Fleets));
+        l.ship = Some(self.ship.trim().to_string()).filter(|s| used && !s.is_empty());
         l.only_mod = self.only_mod;
         if with_shot {
             l.shot = Some(preview::shot(self.map.trim(), l.ship.as_deref(), self.frame.trim().parse().unwrap_or(300)));
-        } else if self.lobby {
+        } else if self.lobby_used() {
             l.lobby = Some(self.lobby_set.clone());
         }
         l
@@ -280,6 +605,7 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
     // the request says the whole play: no ship is no `--ship` (a mission places its own), not the one last typed in the tab. The
     // tab's own choices of how to run (only this mod, save first) are the user's and stay.
     st.ship = r.ship.unwrap_or_default();
+    st.kind = None;
     st.lobby = r.lobby.is_some();
     if let Some(l) = r.lobby {
         st.lobby_set = l;
@@ -289,17 +615,23 @@ pub fn play_from(st: &mut State, r: PlayRequest, unsaved: usize) -> Result<(), S
     Ok(())
 }
 
+/// Why the map or ship cannot go into `--lobby "key=value;..."`: an id with `;`, `=` or `,` would change the other settings.
+fn lobby_id_why(st: &State) -> Option<&'static str> {
+    let bad = |id: &str| id.contains([';', '=', ',']);
+    (st.lobby_used() && (bad(&st.map) || bad(&st.ship))).then_some("Through the skirmish lobby the map and ship ids cannot hold \";\", \"=\" or \",\": choose them from the lists.")
+}
+
 /// Why "Play-test" and "Preview screenshot" cannot start now (the first thing to do, in plain words), `None` when they can.
 fn blockers(st: &State) -> (Option<&'static str>, Option<&'static str>) {
     let no_game = matches!(&st.version, Some(Err(e)) if e == launch::GAME_NOT_FOUND);
     let common = if no_game {
         Some("Locate the game first: use \"Locate the game\" at the top of this tab.")
     } else if st.map.trim().is_empty() {
-        Some("Pick a map first: type its id next to Map, or choose one with \"pick\".")
+        Some("Pick a map first: choose one next to Map.")
     } else {
         None
     };
-    let play = common.or(if st.child.is_some() {
+    let play = common.or(lobby_id_why(st)).or(if st.child.is_some() {
         Some("A game started from here is still running: close it, or press Stop, before starting another.")
     } else if st.check_job.is_some() {
         Some("The mod is being checked; the game starts when that is done.")
@@ -308,6 +640,12 @@ fn blockers(st: &State) -> (Option<&'static str>, Option<&'static str>) {
     });
     let preview = common.or(st.preview.running().then_some("A preview is being taken; wait for it to finish."));
     (play, preview)
+}
+
+/// The launch the Play-test button would start now for the mod in `dir` (tests read its arguments; nothing is started).
+#[doc(hidden)]
+pub fn planned_launch(st: &State, dir: &Path) -> Launch {
+    st.launch(dir, false)
 }
 
 /// Takes `v` as what the game answered to `--version`, instead of asking it ("Check again" asks again). Tests have no game.
@@ -667,10 +1005,10 @@ pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: us
     }
 }
 
-/// Draws the tab. `mod_dir` is the open project's folder, `unsaved` its number of unsaved documents, `maps` and `ships` the ids
-/// offered in the pickers. Saving is the caller's: when `save_requested` is set after this returns, save the project (the action
-/// that asked for it starts on the next frame).
-pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, maps: &[String], ships: &[String]) {
+/// Draws the tab. `mod_dir` is the open project's folder, `unsaved` its number of unsaved documents, `choices` what the pickers
+/// offer ([`choices`]). Saving is the caller's: when `save_requested` is set after this returns, save the project (the action that
+/// asked for it starts on the next frame).
+pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: usize, choices: &Choices) {
     ui.heading("Play-test");
     // The game line comes first, before a mod is needed: the Start screen sends a player without a game here to locate it.
     game_line(ui, st);
@@ -692,11 +1030,30 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     }
     st.preview.poll();
 
-    picker(ui, "Map", &mut st.map, maps);
-    picker(ui, "Ship", &mut st.ship, ships);
-    ui.checkbox(&mut st.lobby, "Play through the skirmish lobby")
-        .on_hover_text("Runs the game with --lobby. The map must be a skirmish map. The ship above is not used: the lobby assigns the fleet. The game goes straight into the battle with these settings: the lobby screen itself is skipped.");
-    if st.lobby {
+    follow_mod(st, dir);
+    map_row(ui, st, choices);
+    st.kind = choices.map(st.map.trim()).and_then(|c| c.kind);
+    let lobby_why = matches!(st.kind, Some(MapKind::Mission | MapKind::Other)).then_some(LOBBY_ONLY_SKIRMISH);
+    // A map the lobby does not take unticks the box: greyed out and ticked, it could not be unticked.
+    if lobby_why.is_some() {
+        st.lobby = false;
+    }
+    ship_row(ui, st, choices);
+    ui.horizontal(|ui| {
+        crate::layout::add_unless(ui, lobby_why, egui::Checkbox::new(&mut st.lobby, "Play through the skirmish lobby")).on_hover_text(
+            "Runs the game with --lobby. The map must be a skirmish map. On an open map the ship above is your fleet (none chosen: the lobby's Auto Assign builds one) and the computers assemble theirs; on a map with its own fleets every player gets the fleet the map places. The game goes straight into the battle with these settings: the lobby screen itself is skipped.",
+        );
+        if let Some(why) = lobby_why {
+            ui.weak(why);
+        }
+    });
+    if let Some(line) = what_happens(&st.map, &st.ship, st.kind, st.lobby_used()) {
+        let r = ui.label(line);
+        if st.lobby_used() && st.kind == Some(MapKind::Open) && !st.ship.trim().is_empty() {
+            r.on_hover_text(LOBBY_FLEET_HOVER);
+        }
+    }
+    if st.lobby_used() {
         ui.horizontal(|ui| {
             ui.label("Computers");
             ui.add(egui::DragValue::new(&mut st.lobby_set.computers).update_while_editing(false).range(0..=7));
@@ -761,7 +1118,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     match &st.report {
         Some(Ok(Some(r))) if st.child.is_none() => crate::mission::report::draw(ui, r),
         Some(Ok(None)) if st.child.is_none() => {
-            ui.label(no_report_text(st.lobby));
+            ui.label(no_report_text(st.lobby_used()));
         }
         Some(Err(e)) => {
             ui.colored_label(ui.visuals().warn_fg_color, e);
@@ -889,52 +1246,31 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_the_sorted_folders_that_hold_the_file() {
-        let d = std::env::temp_dir().join(format!("procyon-editor-ids-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for (rel, f) in [("maps/b", "map.json"), ("maps/a", "map.json"), ("maps/empty", "other.json"), ("ships/s1", "ship.json")] {
-            std::fs::create_dir_all(d.join(rel)).unwrap();
-            std::fs::write(d.join(rel).join(f), "{}").unwrap();
-        }
-        std::fs::write(d.join("maps/loose.json"), "{}").unwrap();
-        assert_eq!(map_ids(&d), ["a", "b"]);
-        assert_eq!(ship_ids(&d), ["s1"]);
-        assert!(map_ids(&d.join("nowhere")).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
+    fn the_map_and_ship_are_kept_per_mod_for_the_session() {
+        let (a, b) = (Path::new("/mods/a"), Path::new("/mods/b"));
+        let mut st = State { map: "kept".into(), ..State::default() };
+        follow_mod(&mut st, a);
+        assert_eq!(st.map, "kept", "the first mod keeps what the tab holds (a play-test asked for before the tab was shown)");
+        st.ship = "Ship_A".into();
+        follow_mod(&mut st, b);
+        assert!(st.map.is_empty() && st.ship.is_empty(), "a mod not played yet starts empty");
+        st.map = "other".into();
+        follow_mod(&mut st, a);
+        assert_eq!((st.map.as_str(), st.ship.as_str()), ("kept", "Ship_A"));
+        follow_mod(&mut st, b);
+        assert_eq!(st.map, "other");
     }
 
     #[test]
-    fn the_ship_menu_lists_the_mods_own_ships_with_the_imports() {
-        let d = std::env::temp_dir().join(format!("procyon-editor-shipmenu-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for rel in ["import/ships/Ship_B", "import/ships/Ship_C", "mod/ships/Ship_A", "mod/ships/Ship_B"] {
-            std::fs::create_dir_all(d.join(rel)).unwrap();
-            std::fs::write(d.join(rel).join("ship.json"), "{}").unwrap();
-        }
-        let (imp, m) = (d.join("import"), d.join("mod"));
-        assert_eq!(ship_ids_with_mod(Some(&imp), Some(&m)), ["Ship_A", "Ship_B", "Ship_C"]);
-        assert_eq!(ship_ids_with_mod(Some(&imp), None), ["Ship_B", "Ship_C"]);
-        assert_eq!(ship_ids_with_mod(None, Some(&m)), ["Ship_A", "Ship_B"]);
-        assert!(ship_ids_with_mod(None, None).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn the_map_menu_lists_the_mods_own_maps_with_the_imports() {
-        let d = std::env::temp_dir().join(format!("procyon-editor-mapmenu-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        for rel in ["import/maps/red_rover", "import/maps/border", "mod/maps/my_map", "mod/maps/border"] {
-            std::fs::create_dir_all(d.join(rel)).unwrap();
-            std::fs::write(d.join(rel).join("map.json"), "{}").unwrap();
-        }
-        // a folder without map.json is not a map
-        std::fs::create_dir_all(d.join("mod/maps/notes")).unwrap();
-        let (imp, m) = (d.join("import"), d.join("mod"));
-        assert_eq!(map_ids_with_mod(Some(&imp), Some(&m)), ["border", "my_map", "red_rover"]);
-        assert_eq!(map_ids_with_mod(Some(&imp), None), ["border", "red_rover"]);
-        assert_eq!(map_ids_with_mod(None, Some(&m)), ["border", "my_map"]);
-        assert!(map_ids_with_mod(None, None).is_empty());
-        let _ = std::fs::remove_dir_all(&d);
+    fn an_id_the_list_does_not_have_is_warned_about_and_the_mods_own_come_first() {
+        let c = |id: &str, tag| Choice { id: id.into(), tag, kind: None };
+        let list = [c("a", ""), c("b", "added")];
+        assert!(unknown_warning("map", "", &list).is_none() && unknown_warning("map", " a ", &list).is_none());
+        assert_eq!(unknown_warning("map", "zz", &list).unwrap(), "\"zz\" is not a map of your game or of this mod, so the game may not find it.");
+        let mut l = vec![c("a", ""), c("z", "changed"), c("m", "added"), c("b", "added")];
+        sort_mod_first(&mut l);
+        assert_eq!(l.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "m", "z", "a"]);
+        assert_eq!((row_text(&l[0]), row_text(&l[3])), ("b (added)".to_string(), "a".to_string()));
     }
 
     #[test]
@@ -987,5 +1323,83 @@ mod tests {
         assert_eq!(l.ship.as_deref(), Some("Ship_X"));
         assert_eq!(l.shot.unwrap().frames, [300]);
         assert!(st.launch(Path::new("/mods/x"), false).shot.is_none());
+    }
+
+    #[test]
+    fn a_maps_kind_comes_from_its_mission_file_then_its_skirmish_and_assemble_keys() {
+        use serde_json::json;
+        assert_eq!(map_kind(&json!({"skirmish": true, "assemble": true}), true), MapKind::Mission, "a mission file wins, as in the game");
+        assert_eq!(map_kind(&json!({"skirmish": true, "assemble": true}), false), MapKind::Open);
+        assert_eq!(map_kind(&json!({"skirmish": true}), false), MapKind::Fleets);
+        assert_eq!(map_kind(&json!({"skirmish": true, "assemble": false}), false), MapKind::Fleets);
+        assert_eq!(map_kind(&json!({"assemble": true}), false), MapKind::Other);
+        assert_eq!(map_kind(&serde_json::Value::Null, false), MapKind::Other);
+    }
+
+    /// The arguments of the tab's own Play-test for the map of `kind` (and the lobby ticked when `lobby`), with Ship_X chosen.
+    fn args_for(kind: Option<MapKind>, lobby: bool) -> Vec<String> {
+        let st = State { map: "m".into(), ship: "Ship_X".into(), lobby, kind, ..State::default() };
+        st.launch(Path::new("/mods/x"), false).args().iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn the_ship_goes_to_the_game_only_where_it_uses_it() {
+        let has = |a: &[String], s: &str| a.iter().any(|x| x == s);
+        for kind in [None, Some(MapKind::Open), Some(MapKind::Fleets), Some(MapKind::Other)] {
+            let a = args_for(kind, false);
+            assert!(has(&a, "--map") && has(&a, "--ship") && has(&a, "Ship_X") && !has(&a, "--lobby"), "{kind:?}: {a:?}");
+        }
+        let a = args_for(Some(MapKind::Mission), false);
+        assert!(has(&a, "--map") && !has(&a, "--ship"), "a mission: no ship {a:?}");
+        // the lobby: only for a skirmish map (or one the lists do not have); a mission or another map is played straight
+        for kind in [None, Some(MapKind::Open), Some(MapKind::Fleets)] {
+            assert!(has(&args_for(kind, true), "--lobby") && !has(&args_for(kind, true), "--ship"), "{kind:?}");
+        }
+        // through the lobby the ship is the human's fleet, which the game reads on an open map only
+        let spec = |kind| args_for(kind, true).into_iter().find(|a| a.starts_with("map=")).unwrap();
+        assert!(spec(Some(MapKind::Open)).ends_with(";fleet=Ship_X") && spec(None).ends_with(";fleet=Ship_X"));
+        assert!(!spec(Some(MapKind::Fleets)).contains("fleet="));
+        assert!(!has(&args_for(Some(MapKind::Other), true), "--lobby") && has(&args_for(Some(MapKind::Other), true), "--ship"));
+        let a = args_for(Some(MapKind::Mission), true);
+        assert!(!has(&a, "--lobby") && !has(&a, "--ship"), "{a:?}");
+        // a preview never goes through the lobby, so it takes the ship; not on a mission
+        let st = State { map: "m".into(), ship: "Ship_X".into(), lobby: true, kind: Some(MapKind::Open), ..State::default() };
+        assert_eq!(st.launch(Path::new("/mods/x"), true).ship.as_deref(), Some("Ship_X"));
+        let st = State { kind: Some(MapKind::Mission), ..st };
+        assert!(st.launch(Path::new("/mods/x"), true).ship.is_none());
+    }
+
+    #[test]
+    fn the_map_groups_keep_the_mods_own_first_and_the_lobby_spec_takes_no_separators() {
+        let c = |id: &str, tag, kind| Choice { id: id.into(), tag, kind: Some(kind) };
+        let mut maps = vec![c("open_sea", "", MapKind::Open), c("mine2", "added", MapKind::Fleets), c("m01", "", MapKind::Mission), c("x", "", MapKind::Other)];
+        sort_mod_first(&mut maps);
+        let choices = Choices { maps, ships: vec![] };
+        let ids = |lobby| map_rows(&choices, lobby).iter().map(|(_, c)| c.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids(false), ["mine2", "open_sea", "x", "m01"], "one skirmish group, the mod's map first");
+        assert_eq!(ids(true), ["open_sea", "mine2", "x", "m01"]);
+        assert_eq!(what_happens("red", "", Some(MapKind::Fleets), true).unwrap(), "Through the skirmish lobby: every player gets the fleet red places for it.");
+        let st = State { map: "m".into(), ship: "Ship_X;points=9".into(), lobby: true, kind: Some(MapKind::Open), ..State::default() };
+        assert!(lobby_id_why(&st).is_some() && lobby_id_why(&State { lobby: false, ..st }).is_none());
+    }
+
+    #[test]
+    fn the_line_says_whether_the_chosen_ship_is_used_and_the_way_out_when_not() {
+        let w = |kind, lobby, ship| what_happens("red", ship, Some(kind), lobby).unwrap();
+        assert_eq!(w(MapKind::Open, false, "Ship_X"), "A battle straight on red: Ship_X is your ship, against the game's default enemy ships.");
+        assert!(w(MapKind::Other, false, "").contains(&format!("No ship chosen: the game uses its default ship, {}", openprocyon::ship::DEFAULT_SHIP)));
+        assert!(w(MapKind::Fleets, false, "Ship_X").contains("used only through the skirmish lobby"));
+        let m = w(MapKind::Mission, false, "Ship_X");
+        assert!(m.starts_with(SHIP_MISSION) && m.contains("Choose a map from \"Skirmish maps: your ship is used\" to play Ship_X."), "{m}");
+        assert_eq!(w(MapKind::Mission, false, ""), SHIP_MISSION, "no ship, no way out to name");
+        assert_eq!(w(MapKind::Open, true, "Ship_X"), "Through the skirmish lobby: Ship_X is your fleet; the computers assemble theirs.");
+        assert!(w(MapKind::Open, true, "").contains("Auto Assign builds your fleet"));
+        let l = w(MapKind::Fleets, true, "Ship_X");
+        assert!(
+            l.contains("so the ship is not used.")
+                && l.ends_with("Untick \"Play through the skirmish lobby\", or choose a map from \"Skirmish maps, open: your ship is used\", to play Ship_X."),
+            "{l}"
+        );
+        assert!(what_happens("red", "Ship_X", None, false).is_none() && what_happens(" ", "", Some(MapKind::Open), false).is_none());
     }
 }

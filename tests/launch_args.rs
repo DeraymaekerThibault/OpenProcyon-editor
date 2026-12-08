@@ -20,9 +20,11 @@ fn a_lobby_launch_has_the_spec_and_no_map_flag() {
     let mut l = Launch { only_mod: false, ..Launch::new(&abs("m/gates"), "red_rover") };
     l.lobby = Some(Lobby { computers: 3, ..Lobby::default() });
     assert_eq!(l.args(), os(&["--mod", "/m/gates", "--lobby", "map=red_rover;points=1000;limit=10;slots=human,3*computer"]));
-    // the ship shortcut does not apply to a lobby: Auto Assign picks the fleet
+    // the ship shortcut does not apply to a lobby: the ship is the human's fleet in the spec (without one, Auto Assign picks it)
     l.ship = Some("Ship_X".into());
     assert!(!l.args().contains(&"--ship".into()) && !l.args().contains(&"--map".into()));
+    assert_eq!(l.args()[3], OsString::from("map=red_rover;points=1000;limit=10;slots=human,3*computer;fleet=Ship_X"));
+    l.ship = None;
     l.lobby = Some(Lobby { points: 2000, limit: 5, computers: 0, seed: Some(7) });
     assert_eq!(l.args()[3], OsString::from("map=red_rover;points=2000;limit=5;slots=human;seed=7"));
 }

@@ -137,8 +137,14 @@ if you hit it, add the point again in the view instead.
 1. Open the "Play-test" tab. If it warns that your OpenProcyon game has another version than the editor needs, note both.
 2. "Leave out your other mods" is ticked by default (it runs the game with `--only-mod`): the game leaves your other enabled mods out, so the run tests your
    mod alone. If you untick it, the tab lists the other enabled mods the game will load too.
-3. Pick a Map and your Ship with the "pick" menus. The ship menu lists the import's ships and the open mod's own; you can
-   also type an id in the box.
+3. Pick a Map and your Ship: click the box next to each and choose from the list (typing part of a name shortens it). The
+   lists hold the import's and the open mod's own, the mod's first with "(added)" or "(changed)". Typing an id that is not
+   listed offers "Use "..." (not in the list)" and then warns that the game may not find it.
+   Choose a map under "Skirmish maps: your ship is used". Check the line under the pickers: "A battle straight on <map>: <your
+   ship> is your ship, ...". Then choose a map under "Missions": the Ship list greys out and the line says "A mission places its
+   own ships, so the game ignores a ship chosen here." Tick "Play through the skirmish lobby": on a map under "Skirmish maps,
+   open: your ship is used" the line says "<your ship> is your fleet"; on a map with its own fleets the Ship list greys out and
+   the line says to untick the box or choose an open map. Untick it and choose the skirmish map again before step 4.
 4. Keep "Save unsaved changes first" ticked. Click "Play-test": the game opens on your ship. Fire your gun.
 5. Click "Preview screenshot" (frame 300 by default). A picture appears below. It differs between runs (known engine issue).
 6. Do not post the picture or any game file if it shows retail art (see the end).

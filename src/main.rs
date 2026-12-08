@@ -108,6 +108,7 @@ fn apply_flags(
     mut view: ResMut<ShipView>,
     mut link: ResMut<ships_panel::Linked>,
     mut maps: ResMut<maps_panel::State>,
+    mut playtest: ResMut<playtest_panel::State>,
 ) {
     let f = &flags.0;
     // The recently opened mods (the Start screen). A screenshot run (CI, scripts) leaves the list alone.
@@ -144,6 +145,11 @@ fn apply_flags(
         && let Some(p) = &mut project.project
     {
         maps.show_map(p, id);
+    }
+    // the Play-test tab starts with them chosen too
+    if *tab == Tab::Playtest {
+        playtest.map = f.map.clone().unwrap_or_default();
+        playtest.ship = f.ship.clone().unwrap_or_default();
     }
     maps.select_at_start(&f.select);
     maps.t12.on = f.points; // T12
@@ -297,6 +303,10 @@ fn panel(
     project_panel::opening_window(ctx, &project);
     let mut root = egui::Ui::new(ctx.clone(), "root".into(), egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.viewport_rect()));
     let import = assets.dir.as_deref().filter(|d| d.is_dir());
+    // The Play-test tab's map and ship are kept per mod; first, so that a play-test asked for below is the open mod's.
+    if let Some(p) = project.project.as_ref() {
+        playtest_panel::follow_mod(&mut playtest, &p.dir);
+    }
     // Every play-test runs the Play-test tab's way: a tab that asks for one (Maps, Missions) is sent there.
     if let Some(r) = playtest_panel::take_request(ctx) {
         match playtest_panel::play_from(&mut playtest, r, project.unsaved()) {
@@ -452,9 +462,9 @@ fn panel(
             Tab::Ship3d => {}
             Tab::Playtest => {
                 // The mod's maps and ships too, when a mod is open.
-                let (maps, ships) = playtest_panel::picker_ids(assets.dir.as_deref(), project.project.as_ref());
+                let choices = playtest_panel::choices(project.project.as_ref());
                 let unsaved = project.project.as_ref().map_or(0, |p| p.dirty_rels().len());
-                playtest_panel::show(ui, &mut playtest, project.project.as_ref().map(|p| p.dir.as_path()), unsaved, &maps, &ships);
+                playtest_panel::show(ui, &mut playtest, project.project.as_ref().map(|p| p.dir.as_path()), unsaved, &choices);
             }
         });
     });

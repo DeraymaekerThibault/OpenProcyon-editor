@@ -629,8 +629,8 @@ fn a_greyed_out_play_test_says_why_in_sight_and_the_reason_goes_once_it_can_star
     let (root, _assets, m) = world("playtest-why");
     let mut st = playtest_panel::State::default();
     playtest_panel::set_game_version(&mut st, Err(launch::GAME_NOT_FOUND.into()));
-    let maps = vec!["red".to_string()];
-    let mut rig = Rig::new((1000.0, 700.0), st, move |ui, st| playtest_panel::show(ui, st, Some(&m), 0, &maps, &[]));
+    let choices = playtest_panel::Choices { maps: vec![playtest_panel::Choice { id: "red".into(), tag: "", kind: Some(playtest_panel::MapKind::Open) }], ships: vec![] };
+    let mut rig = Rig::new((1000.0, 700.0), st, move |ui, st| playtest_panel::show(ui, st, Some(&m), 0, &choices));
     let has = |t: &[String], needle: &str| t.iter().filter(|x| x.contains(needle)).count();
     const NO_GAME: &str = "Locate the game first";
     const NO_MAP: &str = "Pick a map first";
@@ -974,4 +974,113 @@ fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
     assert_eq!((v.pending.len(), v.selected.clone(), v.armed.is_none()), (1, Some((Kind::Gun, "Mount_2".into())), true), "one step, selected, placing stops");
     let t = texts_of(&rig);
     assert!(!t.iter().any(|x| x.starts_with("Required")), "nothing left to fill: {t:?}");
+}
+
+// ---- the Play-test tab: one searchable picker each for map and ship (editor issue #14) ----
+
+/// The Play-test tab over a mod with a map and a ship of its own and a changed retail ship; the game is "found".
+fn playtest_tab(name: &str, setup: impl FnOnce(&Path, &Path)) -> (Rig<'static, openprocyon_editor::playtest_panel::State>, PathBuf, PathBuf) {
+    use openprocyon_editor::playtest_panel;
+    let (root, assets, m) = world(name);
+    put(&m, "maps/mine/map.json", &json!({"name": "Mine", "world_half": 1000.0, "objects": []}));
+    put(&m, "ships/Ship_Mine/ship.json", &json!({"name": "Mine", "race": "Navy", "points": 5}));
+    put(&m, "ships/Ship_Retail/ship.json", &json!({"extends": "Ship_Retail", "points": 12}));
+    setup(&assets, &m);
+    let ps = open(&m, &assets);
+    let choices = playtest_panel::choices(ps.project.as_ref());
+    let mut st = playtest_panel::State::default();
+    playtest_panel::set_game_version(&mut st, Ok(openprocyon::authoring::ENGINE_VERSION.into()));
+    let dir = m.clone();
+    let rig = Rig::new((1000.0, 700.0), st, move |ui, st| playtest_panel::show(ui, st, Some(&dir), 0, &choices));
+    (rig, root, m)
+}
+
+#[test]
+fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with_a_warning() {
+    use openprocyon_editor::playtest_panel::{self, NO_MAP, NO_SHIP};
+    let (mut rig, root, m) = playtest_tab("pickers", |_, _| {});
+    // the map list: filtered by what is typed, the mod's own marked
+    rig.click_text(NO_MAP);
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "mine (added)") && t.iter().any(|x| x == "red"), "{t:?}");
+    rig.type_text("mi");
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "mine (added)") && !t.iter().any(|x| x == "red" || x == "blue"), "the filter: {t:?}");
+    rig.click_text("mine (added)");
+    assert_eq!(rig.state().map, "mine");
+    // the ship list: the mod's own first, an added and a changed one marked
+    rig.click_text(NO_SHIP);
+    let t = texts_of(&rig);
+    let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
+    assert!(at("Ship_Mine (added)") < at("Ship_Retail (changed)"), "{t:?}");
+    // an id the list does not have: taken as typed, warned about, and still launched
+    rig.type_text("Ship_Scripted");
+    rig.click_text("Use \"Ship_Scripted\" (not in the list)");
+    assert_eq!(rig.state().ship, "Ship_Scripted");
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "\"Ship_Scripted\" is not a ship of your game or of this mod, so the game may not find it."), "{t:?}");
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Scripted") && args.windows(2).any(|w| w[0] == "--map" && w[1] == "mine"), "{args:?}");
+    // Enter in the filter box takes the only match
+    rig.click_text("Ship_Scripted");
+    rig.type_text("retail");
+    rig.key(egui::Key::Enter);
+    assert_eq!(rig.state().ship, "Ship_Retail");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_the_reason_in_sight() {
+    use openprocyon_editor::playtest_panel::{self, LOBBY_ONLY_SKIRMISH, NO_MAP, SHIP_MISSION};
+    let (mut rig, root, m) = playtest_tab("kinds", |assets, _| {
+        put(assets, "maps/open_sea/map.json", &json!({"name": "Open", "world_half": 1500.0, "skirmish": true, "assemble": true, "objects": []}));
+        put(assets, "maps/mission01/map.json", &json!({"name": "M1", "world_half": 1500.0, "objects": []}));
+        put(assets, "maps/mission01/mission.json", &json!({"ships": [], "rules": []}));
+    });
+    rig.click_text(NO_MAP);
+    let t = texts_of(&rig);
+    let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
+    // the maps where your ship is used first; the missions last
+    assert!(at("Skirmish maps: your ship is used") < at("open_sea") && at("open_sea") < at("red"), "{t:?}");
+    assert!(at("red") < at("Other maps: your ship is used") && at("Other maps: your ship is used") < at("mine (added)"), "{t:?}");
+    assert!(at("mine (added)") < at("Missions: they place their own ships") && at("Missions: they place their own ships") < at("mission01"), "{t:?}");
+    rig.click_text("mission01");
+    rig.state_mut().ship = "Ship_Retail".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Mission"), "the kind beside the map: {t:?}");
+    assert!(t.iter().any(|x| x.starts_with(SHIP_MISSION) && x.contains("to play Ship_Retail")), "the reason, in sight: {t:?}");
+    assert!(t.iter().any(|x| x == LOBBY_ONLY_SKIRMISH), "{t:?}");
+    assert!(hovering(&mut rig, "Ship_Retail (changed)").iter().any(|x| x == SHIP_MISSION), "and on the greyed-out picker");
+    // greyed out: a click does not open the list
+    rig.click_text("Ship_Retail (changed)");
+    assert!(!texts_of(&rig).iter().any(|x| x == "Your game's ships"));
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(!args.iter().any(|a| a == "--ship") && args.iter().any(|a| a == "mission01"), "{args:?}");
+    // a skirmish map: the ship is used, and the line says so
+    rig.state_mut().map = "red".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Skirmish map with its own fleets"), "{t:?}");
+    assert!(t.iter().any(|x| x.starts_with("A battle straight on red: Ship_Retail is your ship")), "{t:?}");
+    assert!(!t.iter().any(|x| x == LOBBY_ONLY_SKIRMISH));
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Retail"), "{args:?}");
+    // the lobby on a map with its own fleets: the ship is not used, and the way out is named
+    rig.click_text("Play through the skirmish lobby");
+    let t = texts_of(&rig);
+    assert!(
+        t.iter().any(|x| x.contains("every player gets the fleet red places for it")
+            && x.ends_with("Untick \"Play through the skirmish lobby\", or choose a map from \"Skirmish maps, open: your ship is used\", to play Ship_Retail.")),
+        "{t:?}"
+    );
+    assert!(hovering(&mut rig, "Ship_Retail (changed)").iter().any(|x| x == playtest_panel::SHIP_LOBBY), "the ship is greyed out, with the reason");
+    // the lobby on an open map: the ship is your fleet, sent in the lobby's spec
+    rig.state_mut().map = "open_sea".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Through the skirmish lobby: Ship_Retail is your fleet; the computers assemble theirs."), "{t:?}");
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(args.iter().any(|a| a.to_string_lossy().starts_with("map=open_sea;") && a.to_string_lossy().ends_with(";fleet=Ship_Retail")), "{args:?}");
+    let _ = std::fs::remove_dir_all(&root);
 }
