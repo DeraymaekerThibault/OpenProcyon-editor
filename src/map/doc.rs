@@ -433,7 +433,7 @@ pub const SHIP_PLAYER_KEY: &str = "player";
 
 /// A new pre-placed ship of class `ty` for player `owner` at `pos` (engine `MapShipDoc`: `type`, `player`, `pos`; `id` is the
 /// project's to give). No `rot`: the engine turns a placed fleet to its player's `forward`, and no `name` or `primary`: the class's
-/// name pool and the map order stand in for them (v0.3.1 `menu/skirmish.rs` `placed_fleet`).
+/// name pool and the map order stand in for them (the pinned engine's `menu/skirmish.rs` `placed_fleet`).
 pub fn new_ship(ty: &str, owner: usize, pos: [f64; 3]) -> Value {
     serde_json::json!({"type": ty, SHIP_PLAYER_KEY: owner, "pos": pos})
 }

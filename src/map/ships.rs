@@ -3,7 +3,7 @@
 //! of your game or the mod, the list the Missions tab offers) before it places one; the plan shows each with its owner, and it is
 //! selected, moved and deleted like any other entry ([`super::view2d`], [`super::project`]). Names no map key: that is [`super::doc`].
 //!
-//! What the engine does with them (v0.3.1, `menu/skirmish.rs` `new_slots` and `placed_fleet`, `scenario/spawn.rs`): a historical
+//! What the engine does with them (the pinned engine, `menu/skirmish.rs` `new_slots` and `placed_fleet`, `scenario/spawn.rs`): a historical
 //! map's slot gets the ships whose `player` is its index, placed at their `pos` and turned to the player's `forward`; a class the
 //! game does not have is dropped. A mission's ships are in its `mission.json` (`campaign.rs`), never the map's: a map with a mission
 //! refuses "Add ship" here.
