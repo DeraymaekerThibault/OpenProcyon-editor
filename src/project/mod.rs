@@ -226,6 +226,8 @@ pub struct NewMod {
     pub author: String,
     /// Folders to make, relative to the mod (the parents of the file the first change writes).
     pub folders: Vec<String>,
+    /// `mod.json` `category`; empty: "Other".
+    pub category: String,
 }
 
 /// What [`Project::cache_key`] gives: the project's scratch name, its revision and its open document count.
@@ -335,7 +337,8 @@ impl Project {
         let id = new.id.as_deref().map(str::trim).filter(|i| !i.is_empty()).map(str::to_string).unwrap_or(folder_name);
         guard::create_dir_all(&dir, imp)?;
         if created {
-            let meta = json!({"id": id, "name": id, "version": "0.1.0", "description": "", "category": "Other", "format": 1, "game_version": ENGINE_VERSION});
+            let category = Some(new.category.trim()).filter(|c| !c.is_empty()).unwrap_or("Other");
+            let meta = json!({"id": id, "name": id, "version": "0.1.0", "description": "", "category": category, "format": 1, "game_version": ENGINE_VERSION});
             guard::write(&path, to_json_string(&meta), imp)?;
         }
         let licence = dir.join("LICENSE");
@@ -1021,8 +1024,13 @@ mod tests {
     fn a_new_mod_has_the_chosen_licence_an_id_and_the_folders_the_first_change_needs_and_no_retail_file() {
         let (root, assets, _) = setup("complete");
         let dir = root.join("folder");
-        let new =
-            NewMod { id: Some(" cool-mod ".into()), licence: licence::Licence::Gpl3OrLater, author: "Ada".into(), folders: vec!["ships/Ship_X".into(), "data/weapons".into()] };
+        let new = NewMod {
+            id: Some(" cool-mod ".into()),
+            licence: licence::Licence::Gpl3OrLater,
+            author: "Ada".into(),
+            folders: vec!["ships/Ship_X".into(), "data/weapons".into()],
+            category: String::new(),
+        };
         let (p, created) = Project::create_with(&dir, Some(assets.clone()), &new).unwrap();
         assert!(created);
         assert_eq!(p.name(), "cool-mod");

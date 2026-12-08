@@ -31,7 +31,8 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 2. The status line says "Made a new mod in <folder>/<id>." (that new folder has `mod.json` and `LICENSE`; nothing else is written
    in the folder you chose). An Id whose folder already holds files is refused with the reason under "Create mod"; "Open mod..."
    on a folder without `mod.json` says it "is not a mod" and writes nothing. The Mod tab shows the mod's
-   details (`mod.json`) as a form, and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
+   details (`mod.json`) as a form ("Category" is a drop-down of suggested categories with "Custom..." for your own text, the same
+   list as in the "New mod" window; a category of your own shows as "Custom..." with its text and is kept), and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
    The problems drawer at the bottom opens by itself when a check finds problems and is closed while there are none; click the
    counts to open or close it.
 3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."

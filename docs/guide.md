@@ -127,7 +127,9 @@ This makes a mod that changes one number on an original ship, then plays it.
    no spaces): it names that new folder, and the window shows it ("The mod will be made in ..."). "Create mod" stays greyed out,
    with the reason under it, while the id is missing or not allowed, a folder of that name already holds files, or the place is
    inside your game's import or cannot be written to. The next "New mod..." starts in the same place (until you quit).
-3. Type your name in "Author" and choose a "Licence" (CC-BY-4.0 is the default).
+3. Type your name in "Author", pick a "Category" (where the game's Mods screen lists the mod: Ships, Weapons, Maps, Missions,
+   Campaign, Gameplay, Visuals, Sound or Other; "Custom..." takes your own word) and choose a "Licence" (CC-BY-4.0 is the
+   default). The Mod tab's "Category" field offers the same list later.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.

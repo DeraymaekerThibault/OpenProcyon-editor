@@ -211,7 +211,7 @@ impl State {
     /// [`State::make_new`] on a worker thread, as [`State::open_in_background`]; the form closes once the mod is made.
     pub fn make_new_in_background(&mut self, form: &crate::new_mod::NewForm, import: Option<PathBuf>) {
         let Some(dir) = self.new_mod_target(form, import.as_deref()) else { return };
-        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
+        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new(), category: form.category.clone() };
         let d = dir.clone();
         self.spawn_open(&dir, true, move || Project::create_with(&d, import, &new));
     }
@@ -266,7 +266,7 @@ impl State {
     /// chosen) and opens it, like [`State::open`] with `create`. The form stays open when it fails, so another place can be tried.
     pub fn make_new(&mut self, form: &crate::new_mod::NewForm, import: Option<PathBuf>) {
         let Some(dir) = self.new_mod_target(form, import.as_deref()) else { return };
-        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new() };
+        let new = NewMod { id: Some(form.id.clone()), licence: form.licence, author: form.author.clone(), folders: Vec::new(), category: form.category.clone() };
         match Project::create_with(&dir, import, &new) {
             Ok((p, created)) => {
                 let status = opened_status(&dir, created);
@@ -1149,9 +1149,12 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
     }
 }
 
-/// The engine's schema of `mod.json` (`authoring::schemas`).
+/// The engine's schema of `mod.json` (`authoring::schemas`), with the editor's PROVISIONAL suggested categories
+/// ([`crate::form::examples::MOD`]) where the engine gives none.
 pub fn mod_schema() -> serde_json::Value {
-    schema_named("mod.schema.json")
+    let mut s = schema_named("mod.schema.json");
+    crate::form::examples::annotate(&mut s, crate::form::examples::MOD);
+    s
 }
 
 /// One of the engine's schemas by file name (`ship.schema.json`, `guns.schema.json`, ...); `Null` when the engine has no such schema.
@@ -1236,7 +1239,7 @@ mod tests {
             v
         };
         let mut st = State::default();
-        let mut form = NewForm { location: Some(place.clone()), id: "  ".into(), licence: Licence::Cc0, author: "Ada".into() };
+        let mut form = NewForm { location: Some(place.clone()), id: "  ".into(), licence: Licence::Cc0, author: "Ada".into(), category: "Ships".into(), ..Default::default() };
         st.new_form = Some(form.clone());
         st.make_new(&form, None);
         assert!(st.project.is_none() && st.new_form.is_some(), "an id with spaces is refused");
@@ -1257,10 +1260,33 @@ mod tests {
         assert_eq!(listing(&place.join("gates2")), ["LICENSE", "mod.json"]);
         let licence = std::fs::read_to_string(place.join("gates2/LICENSE")).unwrap();
         assert!(licence.contains("CC0-1.0") && licence.contains("Ada"), "{licence}");
-        assert!(std::fs::read_to_string(place.join("gates2/mod.json")).unwrap().contains("\"gates2\""));
+        let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(place.join("gates2/mod.json")).unwrap()).unwrap();
+        assert_eq!((meta["id"].as_str(), meta["category"].as_str()), (Some("gates2"), Some("Ships")), "the id and the category chosen");
         assert_eq!(st.new_location, Some(place.clone()), "the next new mod starts in the same place");
         drop(st);
         let _ = std::fs::remove_dir_all(&place);
+    }
+
+    #[test]
+    fn a_category_outside_the_list_survives_opening_drawing_and_saving() {
+        let dir = std::env::temp_dir().join(format!("procyon-editor-category-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = r#"{"id": "m", "name": "M", "category": "Fan art", "format": 1}"#;
+        std::fs::write(dir.join("mod.json"), text).unwrap();
+        let mut st = State::default();
+        st.open(&dir, None, false);
+        assert!(st.project.is_some(), "{}", st.status);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1000.0, 900.0)).build_ui_state(|ui, st: &mut State| tab(ui, st), st);
+        for _ in 0..3 {
+            h.run();
+        }
+        assert_eq!(h.state().unsaved(), 0, "drawing the custom category changes nothing");
+        h.state_mut().save();
+        assert_eq!(h.state().status, "Nothing to save.");
+        assert_eq!(std::fs::read_to_string(dir.join("mod.json")).unwrap(), text);
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

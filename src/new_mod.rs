@@ -20,6 +20,10 @@ pub struct NewForm {
     pub id: String,
     pub licence: Licence,
     pub author: String,
+    /// `mod.json` `category`: one of the Mod tab's suggested categories, or the user's own text (empty: "Other").
+    pub category: String,
+    /// "Custom..." was chosen for the category: its text box shows.
+    pub custom_category: bool,
 }
 
 /// Why `id` cannot name the mod's folder, `None` when it can. The id must be a plain folder name on Windows and Linux alike:
@@ -50,7 +54,7 @@ pub fn id_problem(id: &str) -> Option<String> {
 impl NewForm {
     /// A form that keeps the mod in `location` (the last place used this session), the rest empty.
     pub fn at(location: Option<PathBuf>) -> NewForm {
-        NewForm { location, ..NewForm::default() }
+        NewForm { location, category: "Other".into(), ..NewForm::default() }
     }
 
     /// The folder the mod will be made in: `location/id`. `None` until a place is chosen and the id is valid.
@@ -121,6 +125,7 @@ pub fn new_form_fields(ui: &mut egui::Ui, f: &mut NewForm, salt: &str) {
         ui.label("Author");
         ui.text_edit_singleline(&mut f.author);
     });
+    ui.horizontal(|ui| category_field(ui, f, salt));
     ui.horizontal(|ui| {
         ui.label("Licence");
         egui::ComboBox::from_id_salt(salt).selected_text(f.licence.label()).show_ui(ui, |ui| {
@@ -130,6 +135,37 @@ pub fn new_form_fields(ui: &mut egui::Ui, f: &mut NewForm, salt: &str) {
         });
     });
     ui.weak("LICENSE is a notice, not the full text: replace it before you share the mod (PROVISIONAL).");
+}
+
+/// The category: the Mod tab's drop-down of suggested categories (the mod schema's `examples`), then "Custom..." and a text box.
+fn category_field(ui: &mut egui::Ui, f: &mut NewForm, salt: &str) {
+    use crate::form::widgets::CUSTOM;
+    let schema = crate::project_panel::mod_schema();
+    let node = crate::form::model::Node::from_schema(&schema);
+    let examples = node.child("category").map(|n| n.examples.clone()).unwrap_or_default();
+    ui.label("Category").on_hover_text("Where the game's Mods screen lists the mod (mod.json \"category\")");
+    let custom = f.custom_category || !(f.category.is_empty() || examples.contains(&f.category));
+    let shown = if custom {
+        CUSTOM.to_string()
+    } else if f.category.is_empty() {
+        "Other".to_string()
+    } else {
+        f.category.clone()
+    };
+    egui::ComboBox::from_id_salt((salt, "category")).selected_text(shown).show_ui(ui, |ui| {
+        for e in &examples {
+            if ui.selectable_label(!custom && *e == f.category, e).clicked() {
+                f.category = e.clone();
+                f.custom_category = false;
+            }
+        }
+        if ui.selectable_label(custom, CUSTOM).clicked() {
+            f.custom_category = true;
+        }
+    });
+    if custom {
+        ui.add(egui::TextEdit::singleline(&mut f.category).desired_width(120.0).hint_text("your own"));
+    }
 }
 
 #[cfg(test)]
