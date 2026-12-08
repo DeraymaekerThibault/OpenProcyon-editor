@@ -779,16 +779,72 @@ pub fn read_only_bar(ui: &mut egui::Ui, st: &mut State, what: &str) {
     });
 }
 
+/// Where the Start screen sends a player whose game is not imported: the engine README's "Download and play" section (download the
+/// game, start it once, its first run imports the player's own copy).
+/// PROVISIONAL: the engine library exposes no download address of its own (`openprocyon::update` builds release pages only from the
+/// repository a package's release file names, and the editor's file names the editor's repository), so this is the README heading
+/// "Download and play", present in the README at the pinned tag (v0.3.1) and on the default branch. The link follows the default
+/// branch, not the pinned tag: a renamed heading breaks the anchor (the page still opens).
+pub const GAME_DOWNLOAD_HELP: &str = "https://github.com/DeraymaekerThibault/OpenProcyon#download-and-play";
+
+/// What a setup line, or the Setup section, asks the caller to do (the Start screen does not own the game's state or the import).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupAction {
+    /// "Locate the game...": the Play-test tab's pick (`playtest_panel::locate`).
+    LocateGame,
+    /// "Check again": look for the import and the game again, without a restart.
+    CheckAgain,
+}
+
 /// One line of the Start screen's setup checks: what is ready and what is not, with what to do about it.
 pub struct SetupCheck {
     pub ok: bool,
+    /// One short sentence: what is wrong and what to do first (or that it is ready).
     pub text: String,
-    /// A page that says how to fix it.
-    pub link: Option<&'static str>,
+    /// The detail (paths, environment variables): a weaker line under a line that is not ok, the hover text of one that is.
+    pub detail: String,
+    /// A page that says more: its link text and address.
+    pub link: Option<(&'static str, &'static str)>,
+    /// A button on the line.
+    pub action: Option<SetupAction>,
+}
+
+/// The setup line of the imported assets in `dir` (`None`: the system has no per-user folder), whose state is `status`. The
+/// editor never imports or writes to the import: the engine's first run does the import.
+pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported) -> SetupCheck {
+    use openprocyon::authoring::ENGINE_VERSION;
+    use openprocyon::setup::Imported;
+    let dir = dir.map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
+    let link = Some(("Download OpenProcyon", GAME_DOWNLOAD_HELP));
+    let elsewhere = "Imported somewhere else? Set PROCYON_ASSETS to that folder.";
+    match status {
+        Imported::Ready => {
+            SetupCheck { ok: true, text: "Your game is imported.".into(), detail: format!("Imported assets: {dir}. The editor only reads them."), link: None, action: None }
+        }
+        Imported::Outdated { version, .. } => SetupCheck {
+            ok: false,
+            text: format!(
+                "Your game was imported by {}; this editor needs an import by OpenProcyon {ENGINE_VERSION}. Start OpenProcyon {ENGINE_VERSION} once: it offers to import your game again.",
+                version.as_deref().map_or("an older OpenProcyon".into(), |v| format!("OpenProcyon {v}"))
+            ),
+            detail: format!("Imported assets: {dir}. The editor never imports or changes them itself. {elsewhere}"),
+            link,
+            action: None,
+        },
+        Imported::Missing => SetupCheck {
+            ok: false,
+            text: format!("Your game is not imported yet. Install OpenProcyon {ENGINE_VERSION} and start it once: its first run imports your own copy of the game."),
+            detail: format!("The editor reads the import from {dir} and never changes it. {elsewhere}"),
+            link,
+            action: None,
+        },
+    }
 }
 
 /// The Mod tab with no mod open: the setup checks, New mod / Open mod, the recently opened mods and the steps of making a mod.
-pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, checks: &[SetupCheck]) {
+/// Returns the setup action clicked, for the caller to carry out.
+pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, checks: &[SetupCheck]) -> Option<SetupAction> {
+    let mut action = None;
     ui.heading("Start");
     ui.add_space(4.0);
     ui.strong("Setup");
@@ -799,11 +855,26 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
             } else {
                 ui.colored_label(crate::theme::WARNING, crate::theme::WARNING_MARK);
             }
-            ui.label(&c.text);
-            if let Some(link) = c.link {
-                ui.hyperlink_to("How to fix", link);
+            let line = ui.label(&c.text);
+            if c.ok && !c.detail.is_empty() {
+                line.on_hover_text(&c.detail);
+            }
+            if c.action == Some(SetupAction::LocateGame)
+                && ui.button("Locate the game...").on_hover_text("Pick the OpenProcyon game program; the Play-test tab uses it too").clicked()
+            {
+                action = Some(SetupAction::LocateGame);
+            }
+            if let Some((text, url)) = c.link {
+                ui.hyperlink_to(text, url);
             }
         });
+        if !c.ok && !c.detail.is_empty() {
+            ui.weak(&c.detail);
+        }
+        ui.add_space(4.0);
+    }
+    if checks.iter().any(|c| !c.ok) && ui.small_button("Check again").on_hover_text("Looks for the imported game and the OpenProcyon game again (after an import, say)").clicked() {
+        action = Some(SetupAction::CheckAgain);
     }
     update_option(ui, st);
     ui.add_space(8.0);
@@ -856,6 +927,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
     ui.label("3. Build a map or a mission.");
     ui.label("4. Test it on the \"Play-test\" tab, then export it from the Mod tab.");
     ui.weak("Without a mod the Ships and Weapons tabs show the game's own files, read-only.");
+    action
 }
 
 /// The "Mod" tab with a mod open: files changed on disk, notices, Layers and `mod.json` (with no mod, [`start_screen`]).

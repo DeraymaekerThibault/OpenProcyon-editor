@@ -15,9 +15,9 @@ The editor is a download of its own, beside the game's: on the
    of the game into the per-user folder, `%APPDATA%\openprocyon\assets` on Windows and `~/.local/share/openprocyon/assets` on
    Linux. The editor reads that same folder (it never writes to it); set `PROCYON_ASSETS` if you imported somewhere else.
 2. For play-tests the editor starts the game. It finds `openprocyon` next to the editor or on your `PATH`; otherwise press
-   **Locate the game** in the Play-test tab and pick `openprocyon.exe` (`openprocyon` on Linux). The editor keeps that path in
-   its per-user folder (`%APPDATA%\openprocyon\editor\game.json`). `PROCYON_GAME_BIN`, from the environment or a `.env` file in the
-   folder you start the editor from, still wins over all of these.
+   **Locate the game** on the Start screen or in the Play-test tab and pick `openprocyon.exe` (`openprocyon` on Linux). The editor
+   keeps that path in its per-user folder (`%APPDATA%\openprocyon\editor\game.json`). `PROCYON_GAME_BIN`, from the environment or
+   a `.env` file in the folder you start the editor from, still wins over all of these.
 3. Start `procyon-editor`.
 
 A downloaded editor asks GitHub once at start whether a newer release exists; the status bar then links to it. The request

@@ -11,7 +11,6 @@ use std::path::PathBuf;
 
 /// The engine release the editor links; an import is stamped with the version that made it (`setup::imported`).
 use openprocyon::authoring::ENGINE_VERSION;
-const IMPORT_HELP: &str = "https://github.com/DeraymaekerThibault/OpenProcyon#getting-started-from-source";
 
 #[derive(Resource)]
 struct Assets {
@@ -240,55 +239,23 @@ fn tab_shortcut(ctx: &egui::Context) -> Option<Tab> {
 
 /// The Start screen's setup checks: the imported assets and the game binary (for play-testing).
 fn setup_checks(assets: &Assets, playtest: &mut playtest_panel::State) -> Vec<project_panel::SetupCheck> {
-    use project_panel::SetupCheck;
-    let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
-    let import = match &assets.status {
-        Imported::Ready => SetupCheck { ok: true, text: format!("Imported assets: {dir}"), link: None },
-        Imported::Outdated { version, .. } => SetupCheck {
-            ok: false,
-            text: format!(
-                "The imported assets in {dir} were made by engine version {}; this editor links {ENGINE_VERSION}. Import again with the matching engine.",
-                version.as_deref().unwrap_or("unknown")
-            ),
-            link: Some(IMPORT_HELP),
-        },
-        Imported::Missing => SetupCheck {
-            ok: false,
-            text: format!("No imported assets in {dir}. Import your own copy of the game with the engine (or set PROCYON_ASSETS)."),
-            link: Some(IMPORT_HELP),
-        },
-    };
-    let game = match playtest_panel::game_version(playtest) {
-        Ok(v) if v == ENGINE_VERSION => SetupCheck { ok: true, text: format!("Game {v}: play-testing works"), link: None },
-        Ok(v) => SetupCheck { ok: false, text: format!("The game binary is version {v}; this editor links {ENGINE_VERSION}. Files may not mean the same."), link: None },
-        Err(e) => SetupCheck { ok: false, text: e, link: None },
-    };
-    vec![import, game]
+    vec![project_panel::import_check(assets.dir.as_deref(), &assets.status), playtest_panel::setup_check(playtest)]
 }
 
 /// The Mod tab's first lines: where the imported assets are and whether they can be used.
+/// The same words as the Start screen's import line ([`project_panel::import_check`]).
 fn import_status(ui: &mut egui::Ui, assets: &Assets) {
-    let dir = assets.dir.as_ref().map_or("(no per-user folder on this system)".into(), |d| d.display().to_string());
-    match &assets.status {
-        Imported::Ready => {
-            ui.weak(format!("Imported assets: {dir}"));
-        }
-        Imported::Outdated { version, .. } => {
-            ui.colored_label(
-                openprocyon_editor::theme::WARNING,
-                format!(
-                    "⚑ The imported assets in {dir} were made by engine version {}; this editor links {ENGINE_VERSION}. Import again with the matching engine.",
-                    version.as_deref().unwrap_or("unknown")
-                ),
-            );
-        }
-        Imported::Missing => {
-            ui.colored_label(
-                openprocyon_editor::theme::WARNING,
-                format!("⚑ No imported assets in {dir}. Import your own copy of the game with the engine first (or set PROCYON_ASSETS):"),
-            );
-            ui.hyperlink(IMPORT_HELP);
-        }
+    let c = project_panel::import_check(assets.dir.as_deref(), &assets.status);
+    if c.ok {
+        ui.weak(&c.detail);
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(openprocyon_editor::theme::WARNING, format!("{} {}", openprocyon_editor::theme::WARNING_MARK, c.text));
+            if let Some((text, url)) = c.link {
+                ui.hyperlink_to(text, url);
+            }
+        });
+        ui.weak(&c.detail);
     }
     ui.add_space(4.0);
 }
@@ -296,7 +263,7 @@ fn import_status(ui: &mut egui::Ui, assets: &Assets) {
 #[allow(clippy::too_many_arguments)] // a Bevy system takes one parameter per resource it draws
 fn panel(
     mut contexts: EguiContexts,
-    assets: Res<Assets>,
+    mut assets: ResMut<Assets>,
     mut tab: ResMut<Tab>,
     mut map: ResMut<maps_panel::State>,
     mut project: ResMut<project_panel::State>,
@@ -452,8 +419,17 @@ fn panel(
     egui::CentralPanel::default().show(&mut root, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| match *tab {
             Tab::Mod if project.project.is_none() => {
+                playtest_panel::poll_locate(ui.ctx(), &mut playtest);
                 let checks = setup_checks(&assets, &mut playtest);
-                project_panel::start_screen(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()), &checks);
+                match project_panel::start_screen(ui, &mut project, assets.dir.as_deref().filter(|d| d.is_dir()), &checks) {
+                    Some(project_panel::SetupAction::LocateGame) => playtest_panel::locate(&mut playtest),
+                    Some(project_panel::SetupAction::CheckAgain) => {
+                        // the import may have been made since the start (the game's first run): the same lookup as at start
+                        *assets = find_assets();
+                        playtest_panel::recheck(&mut playtest);
+                    }
+                    None => {}
+                }
             }
             Tab::Mod => {
                 import_status(ui, &assets);

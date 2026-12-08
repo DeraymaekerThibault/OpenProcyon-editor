@@ -291,10 +291,7 @@ pub const LOCATE_HINT: &str = "use \"Locate the game\" in the Play-test tab to p
 
 /// The game this tab runs: its path and where it was found, or that it is missing, with a button to pick it; and the version check.
 fn game_line(ui: &mut egui::Ui, st: &mut State) {
-    poll_pick(st);
-    if st.pick_job.is_some() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-    }
+    poll_locate(ui.ctx(), st);
     let (bin, source) = crate::game_path::current();
     let version = st.version.get_or_insert_with(launch::game_version).clone();
     let found = !matches!(&version, Err(e) if e == launch::GAME_NOT_FOUND);
@@ -342,29 +339,109 @@ fn game_line(ui: &mut egui::Ui, st: &mut State) {
         );
     }
     if locate {
-        let mut dialog = rfd::FileDialog::new().set_title("Locate the OpenProcyon game");
-        if cfg!(windows) {
-            dialog = dialog.add_filter("OpenProcyon game", &["exe"]);
-        }
-        if let Some(dir) = bin.parent().filter(|d| d.is_dir()) {
-            dialog = dialog.set_directory(dir);
-        }
-        if let Some(picked) = dialog.pick_file() {
-            st.game_pick = None;
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(check_pick(&picked).map(|()| picked));
-            });
-            st.pick_job = Some(std::sync::Mutex::new(rx));
-        }
+        self::locate(st);
     }
     if let Some(Err(e)) = &st.game_pick {
         ui.colored_label(ui.visuals().warn_fg_color, e);
     }
 }
 
+/// "Locate the game" (the Play-test tab, the Start screen): the file dialog, then the check of the picked program off the UI thread
+/// ([`poll_locate`] takes its result). Does nothing while a pick is being checked.
+pub fn locate(st: &mut State) {
+    if st.pick_job.is_some() {
+        return;
+    }
+    let (bin, _) = crate::game_path::current();
+    let mut dialog = rfd::FileDialog::new().set_title("Locate the OpenProcyon game");
+    if cfg!(windows) {
+        dialog = dialog.add_filter("OpenProcyon game", &["exe"]);
+    }
+    if let Some(dir) = bin.parent().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(picked) = dialog.pick_file() {
+        st.game_pick = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(check_pick(&picked).map(|()| picked));
+        });
+        st.pick_job = Some(std::sync::Mutex::new(rx));
+    }
+}
+
+/// Takes the result of a [`locate`] pick once it is in (and keeps the frames coming while it is not); call it each frame the game's
+/// line is drawn.
+pub fn poll_locate(ctx: &egui::Context, st: &mut State) {
+    poll_pick(st);
+    if st.pick_job.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+}
+
+/// The Start screen's setup line for the game ([`game_check`] on what this state knows).
+pub fn setup_check(st: &mut State) -> crate::project_panel::SetupCheck {
+    let version = game_version(st);
+    let (bin, source) = crate::game_path::current();
+    let pick_error = match &st.game_pick {
+        Some(Err(e)) => Some(e.as_str()),
+        _ => None,
+    };
+    game_check(&version, &bin, source, st.pick_job.is_some(), pick_error, crate::game_path::env_ignored().as_deref())
+}
+
+/// The setup line for the game binary `bin` (found by `source`) that answered `version` (`--version`); `picking`: a picked program
+/// is being checked; `pick_error`: why the last pick was refused; `env_ignored`: a `PROCYON_GAME_BIN` that names nothing.
+pub fn game_check(
+    version: &Result<String, String>,
+    bin: &Path,
+    source: crate::game_path::Source,
+    picking: bool,
+    pick_error: Option<&str>,
+    env_ignored: Option<&Path>,
+) -> crate::project_panel::SetupCheck {
+    use crate::project_panel::{SetupAction, SetupCheck};
+    use openprocyon::authoring::ENGINE_VERSION;
+    let exe = crate::game_path::exe_name();
+    let in_use = format!("In use: {} ({}).", bin.display(), source.describe());
+    let mut c = match version {
+        _ if picking => SetupCheck { ok: false, text: "Checking the program you picked…".into(), detail: String::new(), link: None, action: None },
+        Ok(v) if v == ENGINE_VERSION => SetupCheck { ok: true, text: format!("The OpenProcyon game {v} is found: play-testing works."), detail: in_use, link: None, action: None },
+        Ok(v) => SetupCheck {
+            ok: false,
+            text: format!("Your OpenProcyon game is version {v}; this editor needs {ENGINE_VERSION}. Locate the matching game."),
+            detail: format!("{in_use} With another version, mod files may not mean the same."),
+            link: None,
+            action: Some(SetupAction::LocateGame),
+        },
+        Err(e) if e == launch::GAME_NOT_FOUND => SetupCheck {
+            ok: false,
+            text: "The OpenProcyon game was not found, so you cannot play-test yet. Show the editor where it is.".into(),
+            detail: format!(
+                "Pick {exe} in the folder you unpacked the game into. A game next to the editor or on your PATH is found without it; PROCYON_GAME_BIN (.env or environment) wins over all."
+            ),
+            link: None,
+            action: Some(SetupAction::LocateGame),
+        },
+        Err(e) => SetupCheck {
+            ok: false,
+            text: "The OpenProcyon game could not be checked. Locate it again.".into(),
+            detail: format!("{in_use} {e}"),
+            link: None,
+            action: Some(SetupAction::LocateGame),
+        },
+    };
+    if let Some(v) = env_ignored {
+        c.detail = format!("{} PROCYON_GAME_BIN is set to {}, which does not exist, so it is ignored.", c.detail, v.display()).trim_start().to_string();
+    }
+    if let Some(e) = pick_error {
+        c.detail = format!("{e} {}", c.detail).trim_end().to_string();
+    }
+    c
+}
+
 /// Forgets what was found about the game, so the next frame looks again (and asks its version again).
-fn recheck(st: &mut State) {
+pub fn recheck(st: &mut State) {
     crate::game_path::refresh();
     st.version = None;
     st.others = None;
