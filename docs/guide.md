@@ -450,10 +450,12 @@ the tab says what is saved and what cannot be changed that way.
   the Ship list is greyed out: "A mission places its own ships, so the game ignores a ship chosen here.", and the line names the
   way out (choose a map from "Skirmish maps: your ship is used").
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
-  ship on the map. An open map's players assemble their fleets; a map with its own fleets gives every player the fleet it places.
-  The "Ship" is greyed out then ("The skirmish lobby builds the fleets, so the ship is not used."); the line says to untick the
-  box to play your ship. On a mission or another map the box is greyed out: "Only a skirmish map can be played through the
-  skirmish lobby."
+  ship on the map. The Map list then puts the open maps first, under "Skirmish maps, open: your ship is used". On an open map
+  your chosen ship is your fleet: "Through the skirmish lobby: <ship> is your fleet; the computers assemble theirs." (with no
+  ship, the lobby's Auto Assign builds one). The game takes the ship as it is: Points and Fleet limit are the computers' budget,
+  not yours. A map with its own fleets gives every player the fleet it places, so the "Ship" is greyed out there and the line
+  names the way out: untick the box, or choose an open map. On a mission or another map the box is greyed out: "Only a skirmish
+  map can be played through the skirmish lobby."
 - "Leave out your other mods" (ticked by default): the game loads this mod alone, without the other mods you have enabled in it.
   Untick it to test this mod together with them; the tab then lists which.
 - "Save unsaved changes first" (ticked by default): the game reads your saved files, so this saves before starting.

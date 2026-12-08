@@ -142,7 +142,9 @@ if you hit it, add the point again in the view instead.
    listed offers "Use "..." (not in the list)" and then warns that the game may not find it.
    Choose a map under "Skirmish maps: your ship is used". Check the line under the pickers: "A battle straight on <map>: <your
    ship> is your ship, ...". Then choose a map under "Missions": the Ship list greys out and the line says "A mission places its
-   own ships, so the game ignores a ship chosen here." Choose the skirmish map again before step 4.
+   own ships, so the game ignores a ship chosen here." Tick "Play through the skirmish lobby": on a map under "Skirmish maps,
+   open: your ship is used" the line says "<your ship> is your fleet"; on a map with its own fleets the Ship list greys out and
+   the line says to untick the box or choose an open map. Untick it and choose the skirmish map again before step 4.
 4. Keep "Save unsaved changes first" ticked. Click "Play-test": the game opens on your ship. Fire your gun.
 5. Click "Preview screenshot" (frame 300 by default). A picture appears below. It differs between runs (known engine issue).
 6. Do not post the picture or any game file if it shows retail art (see the end).

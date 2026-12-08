@@ -24,8 +24,13 @@ pub struct Shot {
     pub pitch: Option<f32>,
 }
 
-/// A skirmish set up through the lobby (`--lobby "map=<id>;points=P;limit=L;slots=human,N*computer[;seed=S]"`, the engine's
-/// `menu/lobby_scenario.rs`). The map must be a skirmish map (`"skirmish": true`), else the game says "no skirmish map".
+/// A skirmish set up through the lobby (`--lobby "map=<id>;points=P;limit=L;slots=human,N*computer[;seed=S][;fleet=<ship>]"`, the
+/// engine's `menu/lobby_scenario.rs`). The map must be a skirmish map (`"skirmish": true`), else the game says "no skirmish map".
+///
+/// `fleet` (engine v0.3.1, `LobbyScenario::apply` and `Skirmish::plan`, read, not played): on an open map (`"assemble": true`) the
+/// human's fleet is exactly those classes instead of Auto Assign's; the game exits with "no ship class" for a class it does not have,
+/// and holds the fleet to neither Points nor the fleet limit nor the ship's race or skirmish setting. On any other skirmish map it
+/// is not read: every player gets the ships the map places for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lobby {
     /// Victory points (`points`); the engine takes 1000 upward in its own steps and refuses other values.
@@ -44,14 +49,18 @@ impl Default for Lobby {
 }
 
 impl Lobby {
-    /// The `--lobby` value for `map`. The ranges are the engine's to check; it exits with a message on a bad spec.
-    pub fn spec(&self, map: &str) -> String {
+    /// The `--lobby` value for `map`, with `fleet` as the human's fleet when given. The ranges are the engine's to check; it exits
+    /// with a message on a bad spec.
+    pub fn spec(&self, map: &str, fleet: Option<&str>) -> String {
         let mut s = format!("map={map};points={};limit={};slots=human", self.points, self.limit);
         if self.computers > 0 {
             s.push_str(&format!(",{}*computer", self.computers));
         }
         if let Some(seed) = self.seed {
             s.push_str(&format!(";seed={seed}"));
+        }
+        if let Some(f) = fleet {
+            s.push_str(&format!(";fleet={f}"));
         }
         s
     }
@@ -111,14 +120,14 @@ impl Launch {
     /// [--fire-rule <rule>]... [--start-at X,Y] [--rule-trace] [--rule-report <abs>] [--script mission]`, with `--mission N` in place of `--map <id>` when
     /// `mission` is set (the environment of an autoplay run is in [`Launch::envs`]), or, for a
     /// lobby launch, `--mod <abs> [--only-mod] --lobby <spec>` (no `--map`: with it the game skips the lobby; no `--ship`: the
-    /// lobby's Auto Assign picks the fleet).
+    /// ship is the spec's `fleet`, see [`Lobby`]; without one the lobby's Auto Assign picks the fleet).
     pub fn args(&self) -> Vec<OsString> {
         let mut a: Vec<OsString> = vec!["--mod".into(), self.mod_dir.clone().into()];
         if self.only_mod {
             a.push(openprocyon::modding::ONLY_MOD.into());
         }
         if let Some(lobby) = &self.lobby {
-            a.extend(["--lobby".into(), lobby.spec(&self.map).into()]);
+            a.extend(["--lobby".into(), lobby.spec(&self.map, self.ship.as_deref()).into()]);
         } else if let Some(n) = self.mission {
             a.extend(["--mission".into(), n.to_string().into()]);
         } else {
@@ -581,6 +590,13 @@ mod tests {
         let m_gates = abs_str("m/gates");
         let l = plain(&abs("m/gates"), "gate_ambush");
         assert_eq!(l.args(), ["--mod", m_gates.as_str(), "--map", "gate_ambush"].map(OsString::from));
+    }
+
+    #[test]
+    fn the_lobby_spec_ends_with_the_humans_fleet_when_a_ship_is_given() {
+        let l = Lobby { points: 500, limit: 3, computers: 2, seed: Some(4) };
+        assert_eq!(l.spec("open_sea", None), "map=open_sea;points=500;limit=3;slots=human,2*computer;seed=4");
+        assert_eq!(l.spec("open_sea", Some("Ship_X")), "map=open_sea;points=500;limit=3;slots=human,2*computer;seed=4;fleet=Ship_X");
     }
 
     #[test]

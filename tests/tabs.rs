@@ -1070,8 +1070,17 @@ fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_
     rig.click_text("Play through the skirmish lobby");
     let t = texts_of(&rig);
     assert!(
-        t.iter().any(|x| x.contains("every player gets the fleet red places for it") && x.ends_with("Untick \"Play through the skirmish lobby\" to play Ship_Retail.")),
+        t.iter().any(|x| x.contains("every player gets the fleet red places for it")
+            && x.ends_with("Untick \"Play through the skirmish lobby\", or choose a map from \"Skirmish maps, open: your ship is used\", to play Ship_Retail.")),
         "{t:?}"
     );
+    assert!(hovering(&mut rig, "Ship_Retail (changed)").iter().any(|x| x == playtest_panel::SHIP_LOBBY), "the ship is greyed out, with the reason");
+    // the lobby on an open map: the ship is your fleet, sent in the lobby's spec
+    rig.state_mut().map = "open_sea".into();
+    rig.settle();
+    let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "Through the skirmish lobby: Ship_Retail is your fleet; the computers assemble theirs."), "{t:?}");
+    let args = playtest_panel::planned_launch(rig.state(), &m).args();
+    assert!(args.iter().any(|a| a.to_string_lossy().starts_with("map=open_sea;") && a.to_string_lossy().ends_with(";fleet=Ship_Retail")), "{args:?}");
     let _ = std::fs::remove_dir_all(&root);
 }

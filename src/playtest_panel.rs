@@ -330,7 +330,7 @@ pub fn map_group(kind: Option<MapKind>, lobby: bool) -> &'static str {
 }
 
 /// The Map picker's heading of open skirmish maps with the lobby ticked.
-pub const OPEN_LOBBY_GROUP: &str = "Skirmish maps, open: the lobby builds your fleet";
+pub const OPEN_LOBBY_GROUP: &str = "Skirmish maps, open: your ship is used";
 
 /// What a picker's button shows for `current`.
 fn button_text(current: &str, list: &[Choice], empty: &str) -> String {
@@ -416,8 +416,10 @@ fn ship_combo(ui: &mut egui::Ui, st: &mut State, choices: &Choices, why_not: Opt
 
 /// Why the Ship picker is greyed out: the game does not use a ship chosen here for this map.
 pub const SHIP_MISSION: &str = "A mission places its own ships, so the game ignores a ship chosen here.";
-/// Why the Ship picker is greyed out with the lobby ticked.
-pub const SHIP_LOBBY: &str = "The skirmish lobby builds the fleets, so the ship is not used.";
+/// Why the Ship picker is greyed out with the lobby ticked on a skirmish map with its own fleets.
+pub const SHIP_LOBBY: &str = "Through the lobby this map gives every player the fleet it places, so the ship is not used.";
+/// The hover text of the line for an open map through the lobby: what the game does with the ship there.
+pub const LOBBY_FLEET_HOVER: &str = "Sent as the lobby's fleet (--lobby \"...;fleet=<ship>\"). The game takes the ship as it is: Points, Fleet limit and the ship's own skirmish setting do not hold it back. A ship the game does not have ends the launch with a message. Points and Fleet limit are the computers' budget.";
 /// Why "Play through the skirmish lobby" is greyed out.
 pub const LOBBY_ONLY_SKIRMISH: &str = "Only a skirmish map can be played through the skirmish lobby.";
 
@@ -427,11 +429,14 @@ pub fn what_happens(map: &str, ship: &str, kind: Option<MapKind>, lobby: bool) -
     let (map, ship) = (map.trim(), ship.trim());
     let kind = kind.filter(|_| !map.is_empty())?;
     let way_out = |how: &str| if ship.is_empty() { String::new() } else { format!(" {how} to play {ship}.") };
-    let untick = || way_out("Untick \"Play through the skirmish lobby\"");
     Some(match (kind, lobby) {
         (MapKind::Mission, _) => format!("{SHIP_MISSION}{}", way_out(&format!("Choose a map from \"{}\"", map_group(Some(MapKind::Open), false)))),
-        (MapKind::Open, true) => format!("Through the skirmish lobby: its Auto Assign builds your fleet and the computers assemble theirs. {SHIP_LOBBY}{}", untick()),
-        (MapKind::Fleets, true) => format!("Through the skirmish lobby: every player gets the fleet {map} places for it. {SHIP_LOBBY}{}", untick()),
+        (MapKind::Open, true) if ship.is_empty() => "Through the skirmish lobby: its Auto Assign builds your fleet; the computers assemble theirs.".to_string(),
+        (MapKind::Open, true) => format!("Through the skirmish lobby: {ship} is your fleet; the computers assemble theirs."),
+        (MapKind::Fleets, true) => format!(
+            "Through the skirmish lobby: every player gets the fleet {map} places for it, so the ship is not used.{}",
+            way_out(&format!("Untick \"Play through the skirmish lobby\", or choose a map from \"{OPEN_LOBBY_GROUP}\",")),
+        ),
         (_, _) => {
             let yours =
                 if ship.is_empty() { format!("No ship chosen: the game uses its default ship, {}", openprocyon::ship::DEFAULT_SHIP) } else { format!("{ship} is your ship") };
@@ -465,7 +470,7 @@ impl State {
     fn ship_why_not(&self) -> Option<&'static str> {
         if self.kind == Some(MapKind::Mission) {
             Some(SHIP_MISSION)
-        } else if self.lobby_used() {
+        } else if self.lobby_used() && self.kind == Some(MapKind::Fleets) {
             Some(SHIP_LOBBY)
         } else {
             None
@@ -474,8 +479,9 @@ impl State {
 
     fn launch(&self, dir: &Path, with_shot: bool) -> Launch {
         let mut l = Launch::new(dir, self.map.trim());
-        // a ship the game does not use is not sent (a preview never goes through the lobby)
-        let used = self.kind != Some(MapKind::Mission) && (with_shot || !self.lobby_used());
+        // a ship the game does not use is not sent (a preview never goes through the lobby); through the lobby it is the human's
+        // fleet, which the game reads on an open map only
+        let used = self.kind != Some(MapKind::Mission) && (with_shot || !self.lobby_used() || self.kind != Some(MapKind::Fleets));
         l.ship = Some(self.ship.trim().to_string()).filter(|s| used && !s.is_empty());
         l.only_mod = self.only_mod;
         if with_shot {
@@ -1010,14 +1016,17 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
     let lobby_why = matches!(st.kind, Some(MapKind::Mission | MapKind::Other)).then_some(LOBBY_ONLY_SKIRMISH);
     ui.horizontal(|ui| {
         crate::layout::add_unless(ui, lobby_why, egui::Checkbox::new(&mut st.lobby, "Play through the skirmish lobby")).on_hover_text(
-            "Runs the game with --lobby. The map must be a skirmish map. The lobby assigns the fleets, so the ship above is not used. The game goes straight into the battle with these settings: the lobby screen itself is skipped.",
+            "Runs the game with --lobby. The map must be a skirmish map. On an open map the ship above is your fleet (none chosen: the lobby's Auto Assign builds one) and the computers assemble theirs; on a map with its own fleets every player gets the fleet the map places. The game goes straight into the battle with these settings: the lobby screen itself is skipped.",
         );
         if let Some(why) = lobby_why {
             ui.weak(why);
         }
     });
     if let Some(line) = what_happens(&st.map, &st.ship, st.kind, st.lobby_used()) {
-        ui.label(line);
+        let r = ui.label(line);
+        if st.lobby_used() && st.kind == Some(MapKind::Open) && !st.ship.trim().is_empty() {
+            r.on_hover_text(LOBBY_FLEET_HOVER);
+        }
     }
     if st.lobby_used() {
         ui.horizontal(|ui| {
@@ -1319,8 +1328,12 @@ mod tests {
         assert!(has(&a, "--map") && !has(&a, "--ship"), "a mission: no ship {a:?}");
         // the lobby: only for a skirmish map (or one the lists do not have); a mission or another map is played straight
         for kind in [None, Some(MapKind::Open), Some(MapKind::Fleets)] {
-            assert!(has(&args_for(kind, true), "--lobby"), "{kind:?}");
+            assert!(has(&args_for(kind, true), "--lobby") && !has(&args_for(kind, true), "--ship"), "{kind:?}");
         }
+        // through the lobby the ship is the human's fleet, which the game reads on an open map only
+        let spec = |kind| args_for(kind, true).into_iter().find(|a| a.starts_with("map=")).unwrap();
+        assert!(spec(Some(MapKind::Open)).ends_with(";fleet=Ship_X") && spec(None).ends_with(";fleet=Ship_X"));
+        assert!(!spec(Some(MapKind::Fleets)).contains("fleet="));
         assert!(!has(&args_for(Some(MapKind::Other), true), "--lobby") && has(&args_for(Some(MapKind::Other), true), "--ship"));
         let a = args_for(Some(MapKind::Mission), true);
         assert!(!has(&a, "--lobby") && !has(&a, "--ship"), "{a:?}");
@@ -1340,10 +1353,14 @@ mod tests {
         let m = w(MapKind::Mission, false, "Ship_X");
         assert!(m.starts_with(SHIP_MISSION) && m.contains("Choose a map from \"Skirmish maps: your ship is used\" to play Ship_X."), "{m}");
         assert_eq!(w(MapKind::Mission, false, ""), SHIP_MISSION, "no ship, no way out to name");
-        for kind in [MapKind::Open, MapKind::Fleets] {
-            let l = w(kind, true, "Ship_X");
-            assert!(l.contains(SHIP_LOBBY) && l.ends_with("Untick \"Play through the skirmish lobby\" to play Ship_X."), "{l}");
-        }
+        assert_eq!(w(MapKind::Open, true, "Ship_X"), "Through the skirmish lobby: Ship_X is your fleet; the computers assemble theirs.");
+        assert!(w(MapKind::Open, true, "").contains("Auto Assign builds your fleet"));
+        let l = w(MapKind::Fleets, true, "Ship_X");
+        assert!(
+            l.contains("so the ship is not used.")
+                && l.ends_with("Untick \"Play through the skirmish lobby\", or choose a map from \"Skirmish maps, open: your ship is used\", to play Ship_X."),
+            "{l}"
+        );
         assert!(what_happens("red", "Ship_X", None, false).is_none() && what_happens(" ", "", Some(MapKind::Open), false).is_none());
     }
 }
