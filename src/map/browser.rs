@@ -223,10 +223,9 @@ impl Previews {
             std::fs::read_to_string(root.join("data/scenery.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     }
 
+    /// Forgets everything read. A fresh inbox: a read started before still delivers to the old one, which nobody reads.
     pub fn reset(&mut self) {
-        let inbox = self.inbox.clone();
-        inbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *self = Previews { inbox, ..Previews::default() };
+        *self = Previews::default();
     }
 
     /// Starts reading the footprint of `t` when nobody has.

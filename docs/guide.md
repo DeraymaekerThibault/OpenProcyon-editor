@@ -304,10 +304,12 @@ You can also click an original map and change it; your mod then saves only what 
    it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
 6. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
 
-"Selected" at the top of the right column says what is selected. With one base selected (a `Base_...` type) it has "Belongs
-to": choose the player whose side the base fights for, or "nobody" (a base of nobody never fires). The list is the map's players;
-on a mission's map it is the mission's players. The plan writes the owner after the base's name. A player who owns a base cannot
-be deleted until the base is given to someone else.
+"Selected" at the top of the right column says what is selected. With one base selected (a `Base_...` type, or an armed
+asteroid, `Asteroid_..._Armed`) it has "Belongs to": choose the player whose side the base fights for, or "nobody" (a base of
+nobody never fires). The list is the map's players; on a mission's map it is the mission's players. The plan writes the owner
+after the base's name. A player who owns a base cannot be deleted, here or in the Missions tab, until the base is given to
+someone else. (PROVISIONAL: which types take an owner, and what the game does with it, are read in the engine's source, not
+yet played.)
 
 ### Players and starts
 
