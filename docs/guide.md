@@ -159,12 +159,15 @@ even if you changed it.
 1. Open or make a mod (chapter 3, steps 1 to 4).
 2. Click the "Ships" tab, then open "New ship..." under the list.
 3. Type the new ship's id in "Id", for example `Ship_Test`.
-4. Click "New ship from your own model (.glb)..." and pick your model. The bottom line says "Copied the model into the mod; set
-   the ship's values and save." The new ship is selected and tagged "[added]".
-5. Fill in the fields marked `*` under "Required". Hover a label to read what it is. Some sections, such as "Physics *", hold
-   required fields of their own and open by themselves.
-6. Click "Check" at the top right. The Problems drawer lists what is still missing; each message also shows under its field.
-7. Set values until the ship has no errors, then click "Save".
+4. Pick the ship's "Race": Navy, Pirate or Procyon. It picks the crew's faces and voices, outfits, sails and trails. The next
+   button stays greyed out until you pick one.
+5. Click "New ship from your own model (.glb)..." and pick your model. The bottom line says "Copied the model into the mod; set
+   the ship's values and save." The new ship is selected and tagged "[added]". It passes the check as it is: every field marked
+   `*` under "Required" starts filled in, the core's hit points with the value the game works out from your model and the physics
+   with the engine's default numbers.
+6. Change the values you want. Hover a label to read what it is.
+7. Click "Check" at the top right. The Problems drawer lists anything still wrong; each message also shows under its field.
+8. Click "Save".
 
 To make a ship from an existing one instead, open "New ship...", type the "Id", choose the ship under "Based on" and click
 "Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
