@@ -373,7 +373,7 @@ the tab says what is saved and what cannot be changed that way.
 
 ### The Play-test tab
 
-- The first line names the game it runs ("Game: OpenProcyon ...") with "Change…" to pick another and "Check again".
+- The first line names the game it runs ("Game: OpenProcyon ...") with "Change..." to pick another and "Check again".
 - "Map" and "Ship": type an id or choose one with "pick". The lists hold your game's maps and ships and your mod's own.
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
   ship on the map. The "Ship" is not used then.
@@ -417,7 +417,7 @@ The line at the bottom of the window shows the last message, cut short when long
 | --- | --- |
 | "Your game is not imported yet ..." (Start screen), "⚑ Your game is not imported" (top bar) | Install OpenProcyon and start it once; then "Check again" on the Start screen. |
 | "Your game was imported by ...; this editor needs an import by OpenProcyon ..." | Start the OpenProcyon version it names; it offers to import again. Then "Check again". |
-| "The OpenProcyon game was not found ..." or "Play-testing needs the OpenProcyon game, and it was not found." | "Locate the game..." (Start screen) or "Locate the game (...)…" (Play-test tab), and pick `openprocyon.exe` (`openprocyon` on Linux). |
+| "The OpenProcyon game was not found ..." or "Play-testing needs the OpenProcyon game, and it was not found." | "Locate the game..." (Start screen) or "Locate the game (...)..." (Play-test tab), and pick `openprocyon.exe` (`openprocyon` on Linux). |
 | "... is not the OpenProcyon game. Pick ..." | You picked another program. Pick the OpenProcyon game itself. |
 | "Your OpenProcyon game is version ...; this editor needs ..." | Locate the OpenProcyon of the version the editor needs. With another version, mod files may not mean the same. |
 | "A setting names this game, so a game picked here is not used." | A setting outside the editor chooses the game (see chapter 12). |
