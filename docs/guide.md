@@ -334,7 +334,7 @@ A new map already has two playable players on two teams. To add another:
 
 1. In the "Add" group, click "Player", then click the plan where that player's start goes. The new player is playable and on a
    team of its own, made in the same step (one undo takes both back). On an original map you change, whose teams cannot be added
-   to, it goes on the first team instead.
+   to, it goes on the first team instead (on a map with no team, on none, and not playable).
 2. On the right, open "Players and teams". Select a player in the list to change its "Team", "Playable" and the rest.
 3. For each team, choose a race in its "race: ..." list. The game's own check reports a team without a race as an error.
 4. "Set start on plan" moves the selected player's start; you can also drag a start on the plan.

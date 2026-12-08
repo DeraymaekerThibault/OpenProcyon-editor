@@ -128,7 +128,7 @@ pub fn new_open_map(id: &str) -> Value {
         let race = default_team_race(i);
         teams.push(doc::new_team_of(&format!("Team {}", i + 1), race));
         let mut p = playable_player(&format!("Player {}", i + 1), i as i64, [side * half, 0.0, 0.0], race);
-        p["forward"] = json!([-side, 0.0, 0.0]);
+        p[doc::PLAYER_FORWARD_KEY] = json!([-side, 0.0, 0.0]);
         players.push(p);
     }
     map[doc::KEY_SKIRMISH] = json!(true);
@@ -140,14 +140,13 @@ pub fn new_open_map(id: &str) -> Value {
 
 /// Adds a playable player named `name` (a free "Player N" for `None`) with its start at `at` (the world centre for `None`), as one
 /// undo step; returns its index. It gets a team of its own, added in the same step (its race [`default_team_race`]), so it has
-/// an opponent; on a map that extends another, whose `teams` cannot grow ([`refusals`]), it goes on the first team (none when
-/// there is none) and takes that team's race.
+/// an opponent; on a map that extends another, whose `teams` cannot grow ([`refusals`]) or are merged by a key a team made here
+/// lacks, it goes on the first team and takes that team's race (with no team, on none and not playable).
 pub fn add_player(project: &mut Project, id: &str, name: Option<&str>, at: Option<[f32; 2]>) -> Result<usize, String> {
     let rel = rel_of(id)?;
     // the player list must take an entry whichever team it goes on; on an extending map its key (`name`) must be new
     let player_key = maps::check_add_delete(project, &rel, Array::Players)?;
     let team_key = maps::check_add_delete(project, &rel, Array::Teams);
-    let own_team = team_key.is_ok();
     let map = map_of(project, id)?;
     let name = match name {
         Some(n) if !n.trim().is_empty() => n.trim().to_string(),
@@ -156,19 +155,22 @@ pub fn add_player(project: &mut Project, id: &str, name: Option<&str>, at: Optio
     let at = at.unwrap_or([0.0, 0.0]);
     let start = [super::view2d::short_f64(f64::from(at[0])), super::view2d::short_f64(f64::from(at[1])), 0.0];
     let teams = doc::teams(map);
+    let race = default_team_race(teams.len());
+    let team = doc::new_team_of(&unique_team_id(map), race);
+    // the teams can take the new team: they can grow and, when merged by a key, the new team has a new one (a team made here has
+    // only `name_id` and `race`)
+    let own_team = team_key.is_ok_and(|k| k.is_none_or(|field| maps::check_key(&team, teams, &field, Array::Teams).is_ok()));
     if !own_team {
         let team = if teams.is_empty() { -1 } else { 0 };
         // A player on a team takes the team's race (the lobby would do so for an open one, but the form then shows what the slot is).
         let race = teams.first().and_then(doc::team_race).unwrap_or(doc::OPEN_RACE);
-        return maps::add_entry(project, id, Array::Players, playable_player(&name, team, start, race));
+        // playable only on a team: a lobby row on no team would be an opponent nobody asked for
+        let player = if team < 0 { doc::new_player_of(&name, team, start, race) } else { playable_player(&name, team, start, race) };
+        return maps::add_entry(project, id, Array::Players, player);
     }
-    let race = default_team_race(teams.len());
-    let team = doc::new_team_of(&unique_team_id(map), race);
     let player = playable_player(&name, teams.len() as i64, start, race);
-    for (entry, which, field) in [(&team, Array::Teams, team_key.ok().flatten()), (&player, Array::Players, player_key)] {
-        if let Some(field) = field {
-            maps::check_key(entry, doc::array_entries(map, which), &field, which)?;
-        }
+    if let Some(field) = player_key {
+        maps::check_key(&player, doc::players(map), &field, Array::Players)?;
     }
     let index = doc::players(map).len();
     let edits = vec![maps::append_edit(map, Array::Teams, team), maps::append_edit(map, Array::Players, player)];
@@ -782,14 +784,14 @@ mod tests {
         assert_eq!((doc::team_ids(map(&p, "mine"))[2], doc::player_race(n)), ("Team 1", Some(default_team_race(2))), "on a team of its own");
         assert_eq!(p.undo_label(), Some("Add player Player 1 on a new team"));
         set_field(&mut p, "mine", 3, PlayerField::Name, json!("Zed")).unwrap();
-        set_field(&mut p, "mine", 3, PlayerField::Playable, json!(true)).unwrap();
+        set_field(&mut p, "mine", 3, PlayerField::Playable, json!(false)).unwrap();
         set_field(&mut p, "mine", 3, PlayerField::Race, json!(2)).unwrap();
         set_field(&mut p, "mine", 3, PlayerField::Formation, json!(6)).unwrap();
         set_field(&mut p, "mine", 3, PlayerField::Team, json!(1)).unwrap();
         let n = &doc::players(map(&p, "mine"))[3];
         assert_eq!(
             (doc::player_name(n), doc::player_playable(n), doc::player_race(n), doc::player_formation(n), doc::player_team(n)),
-            (Some("Zed"), true, Some(2), Some(6), Some(1))
+            (Some("Zed"), false, Some(2), Some(6), Some(1))
         );
         let before = p.undo_label().map(str::to_string);
         set_field(&mut p, "mine", 3, PlayerField::Team, json!(1)).unwrap();
@@ -797,10 +799,12 @@ mod tests {
         assert!(set_field(&mut p, "mine", 3, PlayerField::Name, json!("A")).unwrap_err().contains("already"));
         assert!(set_field(&mut p, "mine", 3, PlayerField::Name, json!("  ")).is_err());
         assert!(set_field(&mut p, "mine", 9, PlayerField::Race, json!(0)).is_err());
-        for _ in 0..6 {
+        for _ in 0..5 {
             p.undo();
         }
-        assert_eq!((doc::players(map(&p, "mine")).len(), doc::teams(map(&p, "mine")).len()), (3, 2), "every edit was one undo step");
+        assert_eq!((doc::players(map(&p, "mine")).len(), doc::teams(map(&p, "mine")).len()), (4, 3), "every set was one undo step");
+        p.undo();
+        assert_eq!((doc::players(map(&p, "mine")).len(), doc::teams(map(&p, "mine")).len()), (3, 2), "the player and its team: one step");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -849,6 +853,32 @@ mod tests {
         assert!(p.undo_label().is_none(), "a refusal changes nothing");
         add_player(&mut p, "red", Some("Fresh"), None).unwrap();
         assert_eq!(p.undo_label(), Some("Add player Fresh on a new team"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_team_without_the_teams_merge_key_is_not_made_and_the_player_goes_on_the_first_team() {
+        let (root, mut p) = setup("teamidkey");
+        // merged by `id`, which a team made here does not have: the player goes on the first team as on teams that cannot grow
+        let i = p.docs.iter().position(|d| d.rel == "maps/red/map.json").unwrap();
+        p.docs[i].own["merge"] = json!({"/teams": "id"});
+        let i = add_player(&mut p, "red", Some("Fresh"), None).unwrap();
+        let n = &doc::players(map(&p, "red"))[i];
+        assert_eq!((doc::player_team(n), doc::player_playable(n)), (Some(0), true));
+        assert_eq!(doc::teams(map(&p, "red")).len(), 2, "no team added");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_player_added_to_an_extending_map_with_no_teams_is_not_a_lobby_row() {
+        let (root, mut p) = setup("noteams");
+        let mut blue = red();
+        blue.as_object_mut().unwrap().remove("teams");
+        put(&root.join("assets"), "maps/blue/map.json", &blue);
+        open_map(&mut p, "blue").unwrap();
+        let i = add_player(&mut p, "blue", Some("Fresh"), None).unwrap();
+        let n = &doc::players(map(&p, "blue"))[i];
+        assert_eq!((doc::player_team(n), doc::player_playable(n)), (Some(-1), false), "on no team, so not playable");
         let _ = std::fs::remove_dir_all(&root);
     }
 
