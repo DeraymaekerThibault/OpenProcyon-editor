@@ -785,7 +785,7 @@ fn snap_row(ui: &mut egui::Ui, snap: &mut SnapSettings) {
 }
 
 /// The scenery browser's window and what it asks for: a type picked arms placing (and stops the other placing tools).
-fn browser_window(ctx: &egui::Context, st: &mut State, project: &Project) {
+fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
     st.browser.previews.set_root(&project.root);
     st.browser.previews.pump();
     let cat = st.catalogue(project, false).clone();
@@ -803,8 +803,21 @@ fn browser_window(ctx: &egui::Context, st: &mut State, project: &Project) {
             st.cat = None;
             st.browser.previews.reset();
         }
+        Some(crate::map::browser::Act::Import(file)) => import_scenery(st, project, &file),
         None => {}
     }
+}
+
+/// "Add a scenery model...": copies `file` into the mod, scans again and shows the new type in the browser (or says why not there).
+fn import_scenery(st: &mut State, project: &mut Project, file: &std::path::Path) {
+    let r = crate::map::browser::import_model(project, file);
+    if let Ok(name) = &r {
+        st.cat = None;
+        st.browser.previews.reset();
+        st.browser.shown = Some(name.clone());
+        st.browser.filter.clear();
+    }
+    st.browser.note = Some(r);
 }
 
 /// The scene names of the mod's own scenery models: under the mod's `models/`, not under your game's.
@@ -1171,6 +1184,28 @@ mod tests {
         let m = rig.map();
         let new = &doc::objects(&m)[2];
         assert_eq!((doc::kind(new), doc::scene(new)), (Some("Own_Isle"), Some("Own_Isle")), "{:?}", rig.st.error);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_scenery_model_added_from_the_browser_is_shown_and_offered_as_a_type() {
+        let (root, mut rig) = Rig::new("import");
+        rig.open_red();
+        rig.st.browser.toggle();
+        rig.frame(vec![]);
+        let f = root.join("src/Own_Rock.glb");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, crate::map::glb::fixtures::cube([0.0; 3], [1.0; 4])).unwrap();
+        import_scenery(&mut rig.st, rig.ps.project.as_mut().unwrap(), &f);
+        assert_eq!(rig.st.browser.note, Some(Ok("Own_Rock".into())));
+        assert_eq!(rig.st.browser.shown.as_deref(), Some("Own_Rock"));
+        assert!(root.join("mod/models/scenery/Own_Rock.glb").is_file());
+        rig.frame(vec![]);
+        let t = rig.st.cat.as_ref().unwrap().1.find("Own_Rock").cloned().expect("scanned again");
+        assert!(own_scenes(rig.project()).contains("Own_Rock") && t.uses == 0);
+        // the same name again is refused, the reason kept for the window
+        import_scenery(&mut rig.st, rig.ps.project.as_mut().unwrap(), &f);
+        assert!(matches!(&rig.st.browser.note, Some(Err(e)) if e.contains("already a name of the mod's scenery")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
