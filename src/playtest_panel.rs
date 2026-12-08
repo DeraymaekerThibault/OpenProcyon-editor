@@ -953,9 +953,19 @@ fn export_preview(ui: &mut egui::Ui, plan: &ExportPlan) {
 }
 
 /// The Mod tab's Export section: plan the zip (saving first), read its warnings, choose where it goes. Saving is the caller's, as
-/// for [`show`].
-pub fn export_section(ui: &mut egui::Ui, st: &mut State, dir: &Path, unsaved: usize) {
+/// for [`show`]. It also says what the last mod check found ([`crate::project_panel::State::last_check`]), with its Check button;
+/// errors do not hold the export back.
+pub fn export_section(ui: &mut egui::Ui, st: &mut State, project: &mut crate::project_panel::State) {
+    let Some(dir) = project.project.as_ref().map(|p| p.dir.clone()) else { return };
+    let (dir, unsaved) = (dir.as_path(), project.unsaved());
     ui.heading("Export");
+    ui.horizontal(|ui| {
+        ui.label(project.last_check());
+        let why = project.checking().then_some("A check is running: wait for it to finish.");
+        if crate::layout::add_unless(ui, why, egui::Button::new("Check")).on_hover_text("Check the mod again").clicked() {
+            project.check();
+        }
+    });
     // The zip holds the files on disk: unsaved edits are saved first, always, and a plan made before an edit is dropped.
     if unsaved > 0 && !st.save_requested {
         st.plan = None;
@@ -1220,6 +1230,43 @@ fn inherited_group(ui: &mut egui::Ui, c: &ModCheck) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_export_says_what_the_last_mod_check_found() {
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::temp_dir().join(format!("procyon-editor-exportcheck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut project = crate::project_panel::State::default();
+        project.open(&dir.join("m"), None, true);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 400.0))
+            .build_ui_state(|ui, (st, project): &mut (State, crate::project_panel::State)| export_section(ui, st, project), (State::default(), project));
+        h.run();
+        assert!(h.query_by_label("Checking the mod...").is_some(), "the check opening the mod starts");
+        h.state_mut().1.cancel_check();
+        h.run();
+        assert!(h.query_by_label("Not checked yet.").is_some());
+        // a broken file in the mod: the check finds an error in it
+        std::fs::create_dir_all(dir.join("m/ships")).unwrap();
+        std::fs::write(dir.join("m/ships/Broken.json"), "{ not json").unwrap();
+        h.get_by_label("Check").click();
+        h.run();
+        assert!(h.state().1.checking(), "the Check button beside the line starts a check");
+        let t = std::time::Instant::now();
+        while h.state().1.checking() && t.elapsed().as_secs() < 60 {
+            h.state_mut().1.tick(0.0);
+            h.run();
+        }
+        let line = h.state().1.last_check();
+        assert!(line.starts_with("Last check: ") && !line.starts_with("Last check: 0 errors"), "{line}");
+        assert!(h.query_by_label(&line).is_some(), "shown in the export section");
+        let edit = crate::edit::Edit::set("/description", serde_json::json!("changed"));
+        h.state_mut().1.project.as_mut().unwrap().apply_form("mod.json", "Edit mod.json", vec![edit], false).unwrap();
+        h.run();
+        assert!(h.query_by_label("Not checked since the last change.").is_some());
+        drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_play_test_asked_for_elsewhere_is_set_up_and_queued_like_the_tabs_own() {

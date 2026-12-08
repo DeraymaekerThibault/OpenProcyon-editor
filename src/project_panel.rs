@@ -79,6 +79,10 @@ pub struct State {
     checker: Checker,
     /// The latest `check_mod` result, errors first.
     pub findings: Vec<Finding>,
+    /// [`Project::revision`] when the check under way started, and when the check `findings` come from started (`None`: no check
+    /// of this mod has finished yet). A different revision now means the mod changed since ([`State::last_check`]).
+    check_rev: Option<u64>,
+    checked_rev: Option<u64>,
     notices: Vec<Notice>,
     pub(crate) status: String,
     seconds: f32,
@@ -137,6 +141,7 @@ impl State {
         // a check of the closed mod may still be running: its findings must not come back with no mod open
         self.checker.cancel();
         self.findings.clear();
+        self.checked_rev = None;
         self.notices.clear();
         self.opened += 1;
     }
@@ -291,6 +296,7 @@ impl State {
         self.project = Some(project);
         self.notices.clear();
         self.findings.clear();
+        self.checked_rev = None;
         self.problems_hidden = true; // until the check finds something
         self.check();
     }
@@ -300,15 +306,39 @@ impl State {
         if let Some(p) = &mut self.project {
             // Unsaved documents are part of the check (the engine reads a scratch copy that has them written), not only the folder.
             match p.check_dir() {
-                Ok(dir) => self.checker.start(dir, p.import.clone()),
+                Ok(dir) => {
+                    self.check_rev = Some(p.revision());
+                    self.checker.start(dir, p.import.clone());
+                }
                 Err(e) => self.status = format!("cannot prepare the check: {e}"),
             }
         }
     }
 
+    /// Drops the check under way: its findings are not taken in (tests).
+    #[cfg(test)]
+    pub fn cancel_check(&mut self) {
+        self.checker.cancel();
+    }
+
     /// A check of the mod is under way.
     pub fn checking(&self) -> bool {
         self.checker.running()
+    }
+
+    /// What the last finished mod check found, for the export: its error and warning counts ([`problems::counts`]), or that the
+    /// mod changed since, or that it was not checked yet. Informational: the export does not wait for it.
+    pub fn last_check(&self) -> String {
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        match (self.checked_rev, self.project.as_ref().map(Project::revision)) {
+            _ if self.checker.running() => "Checking the mod...".into(),
+            (None, _) => "Not checked yet.".into(),
+            (Some(at), Some(now)) if at != now => "Not checked since the last change.".into(),
+            _ => {
+                let (errors, warnings) = problems::counts(&self.findings);
+                format!("Last check: {errors} error{}, {warnings} warning{}.", s(errors), s(warnings))
+            }
+        }
     }
 
     /// Saves every changed document and checks again.
@@ -337,6 +367,7 @@ impl State {
             };
             self.problems_hidden = problems::drawer_closed_after_check(self.problems_hidden, total(&self.findings), total(&found));
             self.findings = found;
+            self.checked_rev = self.check_rev;
         }
         self.seconds += dt;
         if self.seconds < 1.0 {
