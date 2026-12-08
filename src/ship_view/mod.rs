@@ -73,12 +73,12 @@ impl ShipView {
 
     /// Places a point of `kind` at `pos` (game axes, on the hull where the click hit) under a free name, as one undo step, selects it
     /// and stops placing. A gun mount gets the gun and the firing arc chosen in the panel while "Add gun" was armed
-    /// ([`ShipView::new_gun`], [`ShipView::new_arc`]). A refusal goes to the status line.
+    /// ([`ShipView::new_gun`], [`ShipView::new_arc`]); without a gun it is refused. A refusal goes to the status line.
     pub fn place_at(&mut self, kind: Kind, pos: [f64; 3]) {
         let label = place::free_name(&self.ship, self.facts.as_ref(), kind);
         let undo = format!("Add {} {label}", kind.title());
         let edits = match kind {
-            Kind::Gun => Ok(place::add_gun(&label, pos, Some(self.new_gun.as_str()).filter(|g| !g.is_empty()), Some(self.new_arc))),
+            Kind::Gun => place::add_gun(&self.ship, &label, pos, &self.new_gun, self.new_arc),
             _ => place::add_point(&self.ship, self.facts.as_ref(), kind, &label, pos),
         };
         match edits.and_then(|e| self.commit(undo, e)) {
@@ -145,7 +145,7 @@ pub struct ShipView {
     pub load_id: Option<String>,
     pub status: String,
     pub armed: Option<Armed>,
-    /// The gun the next mount placed with "Add gun" carries (empty: none yet, the mount's details then ask for it).
+    /// The gun the next mount placed with "Add gun" carries (empty: none yet, and "Add gun" is refused until one is picked).
     pub new_gun: String,
     /// The firing arc, in degrees, of the next mount placed with "Add gun".
     pub new_arc: f64,
@@ -269,6 +269,7 @@ impl ShipView {
         self.hovered_point = None;
         self.armed = None;
         self.placed_mount = false;
+        self.new_arc = place::default_arc(&self.ship);
         self.pending.clear();
         self.generation += 1;
     }
@@ -454,6 +455,18 @@ mod tests {
         let before = v.ship.clone();
         assert!(v.commit("x", vec![Edit::set("/homing", json!(1)), Edit::set("/homing/x/y", json!(1))]).is_err());
         assert_eq!((v.ship, v.pending.len()), (before, 1));
+    }
+
+    #[test]
+    fn placing_a_mount_without_a_gun_picked_is_refused_and_with_one_is_complete() {
+        let mut v = ShipView { ship: json!({}), ..Default::default() };
+        v.arm(Some(Kind::Gun));
+        v.place_at(Kind::Gun, [1.0, 2.0, 3.0]);
+        assert_eq!((v.status.as_str(), v.pending.len(), v.ship.get("guns")), (place::NO_GUN, 0, None), "nothing written");
+        v.new_gun = "Gun_T".into();
+        v.place_at(Kind::Gun, [1.0, 2.0, 3.0]);
+        assert_eq!(v.pending.len(), 1);
+        assert_eq!(v.ship["guns"]["Mount_1"], json!({"gun": "Gun_T", "arc_deg": 90.0, "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0]}));
     }
 
     #[test]

@@ -122,11 +122,15 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     ui.label("Orbit: right or middle drag. Zoom: wheel. Click a point to select it.");
     ui.separator();
     ui.label(format!("Ship {}", if view.ship_id.is_empty() { "(none)" } else { &view.ship_id }));
+    // The gun and arc of a new mount, picked before "Add gun" (which is refused until a gun is picked).
+    if !view.ship_id.is_empty() {
+        new_mount(ui, view);
+    }
     // An Add button arms a click on the hull; the new point gets a free name (renamed afterwards in its details below).
     ui.horizontal_wrapped(|ui| {
         for (kind, text) in ADDABLE {
             let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
-            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind);
+            let refusal = add_refusal(&view.ship, view.facts.as_ref(), kind, &view.new_gun);
             let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
             if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, format!("Add {text}"))).on_hover_text(hover).clicked() {
                 view.arm((!armed).then_some(kind));
@@ -149,9 +153,6 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
             view.arm((!armed).then_some(Kind::Crew(view.crew_kind)));
         }
     });
-    if view.armed.as_ref().is_some_and(|a| a.kind == Kind::Gun) {
-        new_mount(ui, view);
-    }
     ui.separator();
     let points = view.points();
     let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).cloned();
@@ -204,18 +205,15 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     }
 }
 
-/// While "Add gun" is armed: the gun and the firing arc the new mount gets, so it is placed complete. The gun may stay unchosen
-/// (the mount's details then ask for it).
+/// The gun and the firing arc the next mount placed with "Add gun" gets, so it is placed complete: "Add gun" stays off until a gun
+/// is picked.
 fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.label("The new mount gets:");
+        ui.label("A new mount (Add gun) gets:");
         ui.horizontal(|ui| {
-            ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Leave it unchosen to pick it later in the mount's details.");
+            ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Pick one before \"Add gun\": the game refuses a mount without a gun.");
             if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &view.new_gun, &view.guns, &view.guns_base) {
                 view.new_gun = g;
-            }
-            if !view.new_gun.is_empty() && ui.small_button("Clear").on_hover_text("Place the mount without a gun").clicked() {
-                view.new_gun.clear();
             }
         });
         if !view.new_gun.is_empty() {

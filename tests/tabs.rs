@@ -658,14 +658,15 @@ fn a_greyed_out_play_test_says_why_in_sight_and_the_reason_goes_once_it_can_star
 #[test]
 fn the_ship_view_add_buttons_work_without_a_name_and_say_what_a_click_does() {
     use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
-    let view = ShipView { ship: json!({"guns": {"Mount_1": {"gun": "G", "arc_deg": 90, "pos": [0, 0, 0], "rot": [0, 0, 0]}}}), ..ShipView::default() };
+    let ship = json!({"guns": {"Mount_1": {"gun": "G", "arc_deg": 90, "pos": [0, 0, 0], "rot": [0, 0, 0]}}});
+    let view = ShipView { ship_id: "Ship_T".into(), ship, new_gun: "G".into(), ..ShipView::default() };
     let mut rig = Rig::new((360.0, 700.0), view, panel::controls);
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "ship id or file to load"), "{t:?}");
     assert!(!t.iter().any(|x| x.contains("name for the Add buttons")), "no name box to fill first: {t:?}");
     rig.click_text("Add gun");
     assert_eq!(rig.state().armed.as_ref().map(|a| a.kind), Some(Kind::Gun), "the button works at once");
-    let line = "Click the hull to place a gun mount (named Mount_2, rename it after). Esc stops.";
+    let line = "Click the hull to place a gun mount with G (named Mount_2, rename it after). Esc stops.";
     assert!(texts_of(&rig).iter().any(|x| x == line), "the mode line names the free name: {:?}", texts_of(&rig));
     rig.click_text("Add gun");
     assert!(rig.state().armed.is_none(), "a second click stops placing");
@@ -958,16 +959,20 @@ fn the_problems_drawer_is_closed_at_no_problem_opens_when_problems_appear_and_st
 #[test]
 fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
     use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
-    let mut view = ShipView { ship: json!({"guns": {"Mount_1": {"gun": "Gun_M", "arc_deg": 45, "pos": [0, 0, 0], "rot": [0, 0, 0]}}}), ..ShipView::default() };
+    let ship = json!({"guns": {"Mount_1": {"gun": "Gun_M", "arc_deg": 45, "pos": [0, 0, 0], "rot": [0, 0, 0]}}});
+    let mut view = ShipView { ship_id: "Ship_T".into(), ship, ..ShipView::default() };
     view.set_guns(json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_H": {"Mount Type": "Heavy Mount"}}), None);
     let mut rig = Rig::new((420.0, 900.0), view, panel::controls);
-    assert!(!texts_of(&rig).iter().any(|x| x == "The new mount gets:"), "only while Add gun is armed");
+    assert!(texts_of(&rig).iter().any(|x| x == "A new mount (Add gun) gets:"), "the gun is picked before Add gun");
+    // no gun picked: "Add gun" is greyed out with the reason, and a click arms nothing
     rig.click_text("Add gun");
-    let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "The new mount gets:") && t.iter().any(|x| x == "45"), "the arc of the last mount: {t:?}");
+    assert!(rig.state().armed.is_none(), "refused without a gun");
+    assert!(hovering(&mut rig, "Add gun").iter().any(|x| x.contains("Pick the new mount's gun first")), "the reason on hover");
     rig.click_text("(pick a gun)");
     rig.click_text("Gun_H");
+    rig.click_text("Add gun");
     let t = texts_of(&rig);
+    assert!(t.iter().any(|x| x == "45"), "the arc of the last mount: {t:?}");
     assert!(t.iter().any(|x| x == "Click the hull to place a gun mount with Gun_H (named Mount_2, rename it after). Esc stops."), "{t:?}");
     assert!(t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
     // what a click on the hull does (the 3D scene calls this with the point it hit)
