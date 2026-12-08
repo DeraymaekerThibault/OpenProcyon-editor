@@ -291,13 +291,18 @@ You can also click an original map and change it; your mod then saves only what 
 
 ### Place scenery
 
-1. In the "Add" group, click "Scenery..." and choose a type (type in its filter box to find one). The button now reads
-   "Placing ...".
-2. Click the plan where it goes. Hold Shift while clicking to place more than one; Esc stops.
-3. Click a thing to select it, or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
-4. Drag a selected thing to move it. Drag the orange handle above it to turn it, or use "Turn" with the number of degrees next to
+1. In the "Add" group, click "Scenery...". The "Scenery" window opens over the plan and stays open while you work. Its list is
+   in groups: "Your mod's models" first, then "Bases", "Islands", "Asteroids", "Wrecks" and "Other" (the group comes from the
+   type's name). Type in "search" to find a type. Next to each name: how many of your maps use it, whether it has dock points,
+   and "no collision" when ships would sail through it.
+2. Click a name. The window shows the model from above at true size (lighter is higher), with its size in units; the cross is the
+   point that lands where you click.
+3. Move the pointer over the plan: the type's outline follows it, at true size, where a click would put it. Click to place it.
+   Hold Shift while clicking to place more than one; Esc stops. Click the name again to place another.
+4. Click a thing to select it, or drag a box around several (Shift adds to the selection, Ctrl adds or removes one).
+5. Drag a selected thing to move it. Drag the orange handle above it to turn it, or use "Turn" with the number of degrees next to
    it. "Duplicate" copies the selection a little to the side; "Delete" (or the Delete key) removes it.
-5. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
+6. In "Snap", untick "Grid", "Angle" or "Objects" to stop moved things landing on the grid, on round angles or on each other.
 
 "Selected" at the top of the right column says what is selected. With one base selected (a `Base_...` type) it has "Belongs
 to": choose the player whose side the base fights for, or "nobody" (a base of nobody never fires). The list is the map's players;

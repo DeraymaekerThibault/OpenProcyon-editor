@@ -3,6 +3,7 @@
 //! v0.3 freeze; a format change then touches `doc.rs` only.
 //!
 //! - [`doc`]: accessors over a `map.json` held as a `serde_json::Value`.
+//! - [`browser`]: the scenery browser window (groups, search, a top-down preview) and the ghost under the cursor while placing.
 //! - [`catalogue`]: scenery types, scenes and skies found by scanning an overlay folder.
 //! - [`project`]: maps as project documents: list, open (merged over the import), new, move, add, delete.
 //! - [`settings`]: the map settings form (name, description, `world_half`, sky, lighting, backdrop) and the edits it writes.
@@ -15,6 +16,7 @@
 //! - [`legend`]: the plan's legend, each symbol drawn by the plan's own painters.
 //! - [`view2d`]: what the Maps tab's plan view shows and what its drags, turns, placements and deletes write (no drawing).
 
+pub mod browser;
 pub mod catalogue;
 pub mod doc;
 pub mod docks; // T12

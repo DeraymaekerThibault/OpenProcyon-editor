@@ -41,9 +41,8 @@ pub struct State {
     /// What to select once the next scene is built (the entries an add just made).
     select_next: Vec<Ref>,
     new_id: String,
-    filter: String,
-    /// Whether the "Place" list was open last frame (its filter takes the focus when it opens).
-    placer_open: bool,
+    /// The scenery browser: the window "Scenery..." opens, its search, its preview and the footprints read for the ghost.
+    pub browser: crate::map::browser::Browser,
     /// The scenery type being placed: the next click on empty space adds one.
     place: Option<String>,
     cat: Option<(PathBuf, Catalogue)>,
@@ -95,8 +94,7 @@ impl Default for State {
             shape: [0; 4],
             select_next: vec![],
             new_id: String::new(),
-            filter: String::new(),
-            placer_open: false,
+            browser: Default::default(),
             place: None,
             cat: None,
             turn_deg: 15.0,
@@ -328,9 +326,11 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     crate::layout::group_row(ui, "Add", "Put something new on the map: choose what, then click the plan", |ui| {
         let in_3d = st.v3.on;
         ui.add_enabled_ui(!in_3d, |ui| {
-            if placer(ui, st, project) {
-                st.t8.stop();
-                st.players.armed = None;
+            let r = ui
+                .add(egui::Button::new("Scenery...").selected(st.browser.open))
+                .on_hover_text("Open the scenery list: pick an island, a base or a rock, see it, then click the plan");
+            if r.clicked() {
+                st.browser.toggle();
             }
             // T8
             if crate::map_edit::t8_tools::add_tools(ui, &mut st.t8, project, &id) {
@@ -350,6 +350,9 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         .response
         .on_disabled_hover_text("Switch to the 2D plan to place things");
     });
+    if st.browser.open && !st.v3.on {
+        browser_window(ui.ctx(), st, project);
+    }
     crate::map::docks::ensure_open(project, st.t12.on); // T12: opens the data files the scenery-points mode reads, before the map is borrowed
     let Some(map) = maps::merged_view(project, &id) else {
         st.map = None;
@@ -490,6 +493,10 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     let mut turn = None;
     if let Some(c) = centre.filter(|_| out.moving.is_none()) {
         turn = turn_handle(ui, st, rect, c);
+    }
+    // While placing scenery: its footprint at true size under the cursor, where a click would put it.
+    if let (Some(ty), Some(cursor), None) = (st.place.clone(), out.cursor_world, out.hovered) {
+        ghost(ui, st, project, &scene, &ty, cursor, rect);
     }
     let (typing, hovering) = (ui.ctx().egui_wants_keyboard_input(), out.response.hovered());
     let (delete_key, escape) = ui.input(|i| (i.key_pressed(egui::Key::Delete), i.key_pressed(egui::Key::Escape)));
@@ -777,64 +784,58 @@ fn snap_row(ui: &mut egui::Ui, snap: &mut SnapSettings) {
     opt_step(ui, "Objects", "A moved or placed thing lands on another one within this many units (before the grid)", &mut snap.object_radius, 12.0, 1.0..=200.0);
 }
 
-/// The "Scenery..." chooser: scenery types of the catalogue with a filter. Choosing one arms the plan: the next click on empty space
-/// adds an object (shift keeps it armed). Returns whether a type was chosen.
-fn placer(ui: &mut egui::Ui, st: &mut State, project: &Project) -> bool {
-    let text = match &st.place {
-        Some(t) => format!("Placing {t}"),
-        None => "Scenery...".into(),
-    };
-    let mut chosen = None;
-    let mut rescan = false;
-    let filter = &mut st.filter;
-    let opening = !st.placer_open;
-    // The catalogue is scanned when the list is first opened; the closure cannot borrow `st` twice, so it is taken out for it.
-    let cat_now = st.cat.take();
-    let mut cat = cat_now.filter(|(root, _)| *root == project.root);
-    // The filter box and "Rescan" are inside the popup: the default `CloseOnClick` would close it on a click in the box. A pick closes
-    // it by `ui.close()` below; a click outside or Esc closes it too.
-    let shown = crate::layout::fixed_width(ui, 140.0, |ui| {
-        egui::ComboBox::from_id_salt("place-picker").selected_text(text).width(140.0).truncate().close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(
-            ui,
-            |ui| {
-                let (_, c) = cat.get_or_insert_with(|| (project.root.clone(), catalogue::scan(&project.root)));
-                ui.horizontal(|ui| {
-                    let r = ui.add(egui::TextEdit::singleline(filter).hint_text("filter").desired_width(120.0));
-                    if opening {
-                        r.request_focus();
-                    }
-                    if ui.small_button("Rescan").on_hover_text("Read the types of the maps again").clicked() {
-                        rescan = true;
-                    }
-                });
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    for t in view2d::filtered_types(c, filter) {
-                        let note = match (t.scene(), t.uses) {
-                            (None, _) => " (no scene known)",
-                            (Some(_), 0) => " (a model no map uses yet)",
-                            _ => "",
-                        };
-                        if ui.selectable_label(false, format!("{}{note}", t.name)).clicked() {
-                            chosen = Some(t.name.clone());
-                            ui.close();
-                        }
-                    }
-                    if c.scenery.is_empty() {
-                        ui.label("No scenery found: the types come from your game's maps and from the mod's own scenery models.")
-                            .on_hover_text("The maps of the import hold the types; models/scenery/ holds the mod's own models");
-                    }
-                });
-            },
-        )
-    });
-    shown.response.on_hover_text("Place an island, a rock or other scenery: pick its type, then click the plan");
-    st.placer_open = shown.inner.is_some();
-    st.cat = if rescan { None } else { cat };
-    let Some(t) = chosen else { return false };
-    st.error = None;
-    st.info.clear(); // what a click does now is on the mode line
-    st.place = Some(t);
-    true
+/// The scenery browser's window and what it asks for: a type picked arms placing (and stops the other placing tools).
+fn browser_window(ctx: &egui::Context, st: &mut State, project: &Project) {
+    st.browser.previews.set_root(&project.root);
+    st.browser.previews.pump();
+    let cat = st.catalogue(project, false).clone();
+    let own = own_scenes(project);
+    let plan = if st.rect.is_positive() { st.rect } else { ctx.content_rect() };
+    match crate::map::browser::window(ctx, &mut st.browser, &cat, &own, st.place.as_deref(), plan) {
+        Some(crate::map::browser::Act::Pick(t)) => {
+            st.t8.stop();
+            st.players.armed = None;
+            st.error = None;
+            st.info.clear(); // what a click does now is on the mode line
+            st.place = Some(t);
+        }
+        Some(crate::map::browser::Act::Rescan) => {
+            st.cat = None;
+            st.browser.previews.reset();
+        }
+        None => {}
+    }
+}
+
+/// The scene names of the mod's own scenery models: under the mod's `models/`, not under your game's.
+fn own_scenes(project: &Project) -> std::collections::BTreeSet<String> {
+    thread_local! {
+        static OWN: crate::memo::Memo<crate::project::CacheKey, std::collections::BTreeSet<String>> = Default::default();
+    }
+    OWN.with(|m| {
+        m.get(project.cache_key(), || {
+            let game = project.import.as_deref().map(catalogue::scene_files_in).unwrap_or_default();
+            catalogue::scene_files_in(&project.dir).into_iter().filter(|s| !game.contains(s)).collect()
+        })
+    })
+}
+
+/// The footprint of the type being placed, under the cursor at the place a click would put it; a ring while its model is read.
+fn ghost(ui: &egui::Ui, st: &mut State, project: &Project, scene: &Scene, ty: &str, cursor: [f32; 2], rect: Rect) {
+    st.browser.previews.set_root(&project.root);
+    st.browser.previews.pump();
+    let Some(t) = st.catalogue(project, false).find(ty).cloned() else { return };
+    st.browser.previews.want(&t);
+    let at = view2d::placement_pos(cursor, scene, &st.view.snap);
+    let p = ui.painter_at(rect);
+    let view = &st.view;
+    match st.browser.previews.ready(ty) {
+        Some(fp) => crate::map::browser::paint_ghost(&p, fp, at, |w| view.to_screen(rect, w)),
+        None => {
+            p.circle_stroke(view.to_screen(rect, at), 8.0, egui::Stroke::new(1.0, Color32::from_rgb(120, 200, 255)));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
 }
 
 /// Draws the handle and returns the turn to apply when it was just released.

@@ -119,6 +119,13 @@ fn sorted_entries(dir: &Path) -> Vec<std::path::PathBuf> {
     v
 }
 
+/// The scene names (`*.glb` stems under a `scenery` folder below `models/`) of one folder: the mod's own, or the import's.
+pub fn scene_files_in(root: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    glb_under_scenery(&root.join("models"), false, &mut out);
+    out
+}
+
 /// Collects `*.glb` stems in every folder named `scenery` (any depth) below `dir`.
 fn glb_under_scenery(dir: &Path, inside: bool, out: &mut BTreeSet<String>) {
     for p in sorted_entries(dir) {
