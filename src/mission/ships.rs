@@ -81,6 +81,10 @@ pub fn human_ship(mission: &Value) -> HumanShip {
     let Some(player) = mdoc::player_start_name(mission) else { return HumanShip::NoStart };
     let all = mdoc::ships(mission);
     let mut ships: Vec<Value> = all.iter().filter(|s| s[mdoc::SHIP_ID].as_i64().is_some()).cloned().collect();
+    // no ship of the player: the stand-in, decided here because the engine logs a warning each time it places one (every repaint)
+    if !ships.iter().any(|s| mdoc::ship_group(s) == Some(player)) {
+        return HumanShip::StandIn;
+    }
     let n = ships.len();
     let id = openprocyon::campaign::human_ship(&mut ships, &mission[mdoc::KEY_PLAYER_START], None);
     if ships.len() > n {

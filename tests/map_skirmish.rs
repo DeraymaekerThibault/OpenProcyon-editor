@@ -114,6 +114,7 @@ fn the_checklist_says_why_a_map_does_not_list() {
     let failing = |m: &Value| sk::checklist(m).into_iter().filter(|c| !c.ok).map(|c| c.text).collect::<Vec<_>>();
     assert!(list.iter().any(|c| !c.ok && c.text.contains("skirmish")));
     assert!(!sk::lists_and_starts(&map));
+    assert!(failing(&map).iter().any(|t| t.contains("no players")), "said before the map is listed too: {:?}", failing(&map));
     map["skirmish"] = json!(true);
     assert!(failing(&map).iter().any(|t| t.contains("no players")), "{:?}", failing(&map));
     map["players"] = json!([doc::new_player("A", 0, [0.0, 0.0, 0.0])]);

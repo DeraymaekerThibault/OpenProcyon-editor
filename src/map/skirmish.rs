@@ -158,9 +158,15 @@ fn check(ok: bool, blocking: bool, text: impl Into<String>, hint: &str) -> Check
 /// answer (`authoring::lobby_check`, its messages as they are); the lines marked "the editor's help" below are no rule of the
 /// engine's and never block.
 pub fn checklist(map: &Value) -> Vec<Check> {
-    let lobby = openprocyon::authoring::lobby_check(map);
-    let mut out = vec![check(lobby.listed, true, "\"skirmish\" is on", "turn on \"Skirmish map\" above: the lobby lists only maps with it")];
-    if lobby.listed && lobby.problems.is_empty() {
+    let listed = openprocyon::authoring::lobby_check(map).listed;
+    // what would stop it once listed is said up front too: the engine answers that only for a listed map, so ask it about one
+    let mut as_listed = map.clone();
+    if let Some(m) = as_listed.as_object_mut() {
+        m.insert("skirmish".into(), Value::Bool(true));
+    }
+    let lobby = openprocyon::authoring::lobby_check(&as_listed);
+    let mut out = vec![check(listed, true, "\"skirmish\" is on", "turn on \"Skirmish map\" above: the lobby lists only maps with it")];
+    if listed && lobby.problems.is_empty() {
         out.push(check(true, true, format!("the lobby can start it ({} playable, an opponent)", lobby.rows.len()), ""));
     }
     out.extend(lobby.problems.into_iter().map(|(_, message)| Check { ok: false, blocking: true, text: message, hint: String::new() }));
@@ -168,10 +174,16 @@ pub fn checklist(map: &Value) -> Vec<Check> {
     if doc::assemble(map) {
         out.push(Check { ok: true, blocking: false, text: "open map: the players assemble their fleets in the lobby".into(), hint: String::new() });
     }
-    // the editor's help (PROVISIONAL: the engine's reading of a missing start is not checked here): a playable player's start
+    // the editor's help: a playable player's start. The lobby does not refuse a missing one; the battle then forms that fleet at the
+    // map's origin (PROVISIONAL: read in the engine's `spawn.rs`, not played here)
     let players = doc::players(map);
     let no_start: Vec<String> = lobby.rows.iter().filter(|&&i| players.get(i).is_some_and(|p| doc::player_start(p).is_none())).map(usize::to_string).collect();
-    out.push(check(no_start.is_empty(), false, "every playable player has a start", &format!("players {} have no start: place one on the plan", no_start.join(", "))));
+    out.push(check(
+        no_start.is_empty(),
+        false,
+        "every playable player has a start",
+        &format!("players {} have no start: place one on the plan (the game would form their fleets at the map's origin)", no_start.join(", ")),
+    ));
     // the editor's help: the lobby row shows the name
     out.push(check(doc::name(map).is_some_and(|n| !n.trim().is_empty()), false, "the map has a name (the lobby row shows it)", "set the name in Map settings"));
     out

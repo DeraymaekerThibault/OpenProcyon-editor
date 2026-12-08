@@ -12,16 +12,16 @@
 //! - `game/src/campaign.rs` (missions): a `Base_` object no "Setup Island" rule sets up belongs to `players[player]` of the
 //!   mission's `mission.json` (a list of names), nobody without one.
 //!
-//! Which types take an owner is the engine's `authoring::takes_owner`. PROVISIONAL: a map with a `mission.json` is taken to be a
-//! mission map (its owners are the mission's players).
+//! Which types take an owner is the engine's `authoring::takes_owner` (PROVISIONAL in the engine: read from the retail naming of the
+//! types). PROVISIONAL: a map with a `mission.json` is taken to be a mission map (its owners are the mission's players).
 
 use super::doc;
 use crate::edit::{Edit, pointer};
 use crate::project::Project;
 use serde_json::{Value, json};
 
-/// What a scenery type is (the engine's `authoring::SceneryKind`, read from the type's name as the spawner reads it): the browser's
-/// groups and the plan's outline colours; and whether an object of a type takes an owner (`authoring::takes_owner`).
+/// What a scenery type is (the engine's `authoring::SceneryKind`, read from the type's name as the spawner reads it; PROVISIONAL in the
+/// engine, the retail naming): the browser's groups and the plan's outline colours; and whether an object of a type takes an owner (`authoring::takes_owner`).
 pub use openprocyon::authoring::{SceneryKind as Kind, scenery_kind as kind_of, takes_owner};
 
 /// Every kind, in the scenery browser's order.

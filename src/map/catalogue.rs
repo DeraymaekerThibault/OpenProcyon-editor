@@ -72,7 +72,7 @@ pub fn scan(root: &Path) -> Catalogue {
     for map_dir in sorted_entries(&root.join("maps")).into_iter().filter(|p| p.is_dir()) {
         read_json(root, &map_dir.join(doc::MAP_FILE), &mut problems);
     }
-    for rel in ["data/collision.json", "data/docks.json"] {
+    for rel in ["data/collision.json", "data/docks.json", "data/scenery.json"] {
         read_json(root, &root.join(rel), &mut problems);
     }
     let keys = |rel: &str, problems: &mut Vec<String>| -> BTreeSet<String> {

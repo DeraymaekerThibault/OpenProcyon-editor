@@ -418,7 +418,10 @@ pub fn can_delete_mission(project: &Project, id: &str) -> bool {
 pub fn mission_files(project: &Project, id: &str) -> Result<Vec<String>, String> {
     let (rel, script) = (mission_rel(id)?, script_rel(id)?);
     let dir = std::path::Path::new(&rel).parent().map(|d| project.root.join(d)).unwrap_or_default();
-    let unsaved = (!dir.join(doc::SCRIPT_FILE).is_file() && exists(project, &script)).then(|| scratch_with_script(project, id)).flatten();
+    let unsaved = match !dir.join(doc::SCRIPT_FILE).is_file() && exists(project, &script) {
+        true => Some(scratch_with_script(project, id).ok_or_else(|| format!("{script}: could not read the mission's files (no scratch folder)"))?),
+        false => None,
+    };
     let names = openprocyon::authoring::mission_files(unsaved.as_deref().unwrap_or(&dir));
     let folder = rel.rsplit_once('/').map_or(String::new(), |(f, _)| format!("{f}/"));
     Ok(names.into_iter().map(|n| format!("{folder}{n}")).collect())

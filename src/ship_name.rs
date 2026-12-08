@@ -39,8 +39,10 @@ pub fn current(project: &mut Project, id: &str) -> Option<String> {
 /// The name the game's menus show for ship `id` (the engine's [`shown_ship_name`]): [`current`], else the id made readable.
 pub fn shown(project: &mut Project, id: &str) -> String {
     let key = project.open_doc(&ship_rel(id)).ok().and_then(|i| project.docs[i].edited.get("display_name").and_then(Value::as_str).map(String::from));
-    let strings = project.open_doc(STRINGS_REL).ok().map(|i| project.docs[i].edited.clone()).unwrap_or_default();
-    shown_ship_name(id, key.as_deref(), &strings)
+    match project.open_doc(STRINGS_REL) {
+        Ok(i) => shown_ship_name(id, key.as_deref(), &project.docs[i].edited),
+        Err(_) => shown_ship_name(id, key.as_deref(), &Value::Null),
+    }
 }
 
 /// The id the name is written under: the ship's own `display_name` when the mod gave it (not inherited from the ship below, not one
@@ -55,8 +57,21 @@ fn key_for(project: &mut Project, id: &str) -> Result<String, String> {
     let retail = |k: &str| k.starts_with(RETAIL_STRING_PREFIX) || project.docs[strings].base.get(k).is_some();
     Ok(match own {
         Some(k) if !k.is_empty() && !retail(&k) && !another_ships_key(&k, &mod_id, id) => k,
-        _ => derived_key(&mod_id, id),
+        _ => {
+            let key = derived_key(&mod_id, id);
+            // two ids that differ only in case or punctuation (`Ship-A`, `Ship_A`) give the same id: the second keeps its own
+            if used_by_another(project, &mod_id, &key, id) { format!("{OLD_PREFIX}{id}_NAME") } else { key }
+        }
     })
+}
+
+/// Whether a ship other than `id` (of the merged view or open unsaved) already has `key` as its `display_name`.
+fn used_by_another(project: &mut Project, mod_id: &str, key: &str, id: &str) -> bool {
+    let on_disk = std::fs::read_dir(project.root.join("ships")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
+    let open = project.docs.iter().filter_map(|d| d.rel.strip_prefix("ships/")?.strip_suffix("/ship.json").map(str::to_string));
+    let mut others: Vec<String> = on_disk.chain(open).filter(|o| o != id && derived_key(mod_id, o) == key).collect();
+    others.dedup();
+    others.into_iter().any(|o| project.open_doc(&ship_rel(&o)).is_ok_and(|i| project.docs[i].edited.get("display_name").and_then(Value::as_str) == Some(key)))
 }
 
 /// Whether `key` is the id [`derived_key`] (or an earlier editor, `MODSHIP_<ship>_NAME`) gives a ship other than `id` (a
@@ -139,6 +154,18 @@ mod tests {
         assert!(strings.get("IDGS_A").is_none(), "the mod's table holds only its own ids: {strings}");
         let errors: Vec<_> = check_mod(&m, Some(&assets)).into_iter().filter(|f| f.level == Level::Error).collect();
         assert!(errors.is_empty(), "{errors:#?}");
+        drop(p);
+
+        // `Ship-A` gives the same derived id as `Ship_A`, which already holds it: it gets an id of its own
+        write(&m, "ships/Ship-A/ship.json", &json!({"race": "Navy", "points": 3}));
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        assert_eq!(derived_key("t", "Ship-A"), derived_key("t", "Ship_A"));
+        set(&mut p, "Ship-A", "Dash").unwrap();
+        assert_eq!(current(&mut p, "Ship-A").as_deref(), Some("Dash"));
+        assert_eq!(current(&mut p, "Ship_A").as_deref(), Some("Alpha Prime"), "the other ship keeps its name");
+        set(&mut p, "Ship-A", "Dash II").unwrap();
+        assert_eq!(current(&mut p, "Ship_A").as_deref(), Some("Alpha Prime"), "and a second rename keeps it apart");
+        drop(p);
         let _ = std::fs::remove_dir_all(&root);
     }
 

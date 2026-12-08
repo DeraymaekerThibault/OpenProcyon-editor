@@ -760,7 +760,7 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
     let ty = doc::kind(object).unwrap_or_default();
     if !owner::takes_owner(ty) {
         ui.weak("Islands, rocks and other scenery belong to nobody: only a base has an owner.")
-            .on_hover_text("The game gives an owner to Base_... types and to armed asteroids (Asteroid_..._Armed) only.");
+            .on_hover_text("The game gives an owner to Base_... types and to armed asteroids (Asteroid_..._Armed) only (PROVISIONAL: the engine reads it from the retail naming).");
         return placed;
     }
     let names = owners.names();
