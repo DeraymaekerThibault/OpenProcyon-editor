@@ -555,6 +555,8 @@ pub struct State {
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
     pub released: Option<String>,
+    /// The "Name in game" box while it is typed in: the ship and the text, written when the box is left ([`crate::ship_name::set`]).
+    name_edit: Option<(String, String)>,
 }
 
 impl State {
@@ -565,6 +567,7 @@ impl State {
         self.status.clear();
         self.compare_with.clear();
         self.confirm = None;
+        self.name_edit = None;
     }
 
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
@@ -740,6 +743,8 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut ask_delete = false;
     let deletable = can_delete(project, &id);
     let below = below(project, &project.docs[i]);
+    let name = crate::ship_name::current(project, &id);
+    let mut name_commit = None;
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
@@ -766,6 +771,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 }
             });
         }
+        name_commit = name_ui(ui, st, &id, name.as_deref());
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
         fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
@@ -788,6 +794,11 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     {
         st.status = e;
     }
+    if let Some(text) = name_commit
+        && let Err(e) = crate::ship_name::set(project, &id, &text)
+    {
+        st.status = e;
+    }
     // `below`, not `revert_file`: a ship based on another keeps the parent's model
     let label = if project.docs[i].is_retail_layer() { format!("Revert {rel} to the original") } else { format!("Revert {rel} to its parent") };
     if revert && let Err(e) = project.do_step(&rel, &label, vec![crate::edit::Edit::set("", below)]) {
@@ -796,6 +807,28 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     if ask_delete {
         st.confirm = Some((id.clone(), delete_confirm(project, &id)));
     }
+}
+
+/// The "Name in game" box: shows the ship's name as the game shows it; returns the text to write once the box is left changed.
+fn name_ui(ui: &mut egui::Ui, st: &mut State, id: &str, name: Option<&str>) -> Option<String> {
+    let mut commit = None;
+    ui.horizontal(|ui| {
+        ui.label("Name in game").on_hover_text("The name the game's menus show. Writes the ship's display_name and its text in the mod's menu/strings.json (one undo step)");
+        let mut text = match &st.name_edit {
+            Some((at, t)) if at == id => t.clone(),
+            _ => name.unwrap_or_default().to_string(),
+        };
+        let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text("not set"));
+        if r.has_focus() {
+            st.name_edit = Some((id.to_string(), text));
+        } else if r.lost_focus() {
+            st.name_edit = None;
+            if text.trim() != name.unwrap_or_default() {
+                commit = Some(text);
+            }
+        }
+    });
+    commit
 }
 
 /// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch that puts them back in the form.

@@ -1,0 +1,116 @@
+//! A ship's name in game, as one field: the ship's `display_name` (a string id) and that id's text in the mod's
+//! `menu/strings.json`, written together as one undo step. The engine's rule (docs/modding.md "Strings and names"): the string table
+//! is one flat object, id to text, that a mod's file merges into key by key; the menus show the text of the ship's `display_name`.
+
+use serde_json::Value;
+
+use crate::edit::{Edit, pointer};
+use crate::project::Project;
+use crate::ships_panel::ship_rel;
+
+/// The string table a ship's `display_name` is looked up in.
+pub const STRINGS_REL: &str = "menu/strings.json";
+
+/// The string id the editor gives a ship's name. PROVISIONAL: the engine asks for "a prefix no retail id has" and names none; this
+/// one is the editor's choice.
+pub fn derived_key(id: &str) -> String {
+    format!("MODSHIP_{id}_NAME")
+}
+
+/// The ship's name as the game shows it: the text of its `display_name` in the string table as edited (the game's table merged with
+/// the mod's). `None`: no `display_name`, or no text for it.
+pub fn current(project: &mut Project, id: &str) -> Option<String> {
+    let ship = project.open_doc(&ship_rel(id)).ok()?;
+    let key = project.docs[ship].edited.get("display_name")?.as_str()?.to_string();
+    let strings = project.open_doc(STRINGS_REL).ok()?;
+    project.docs[strings].edited.get(&key)?.as_str().map(String::from)
+}
+
+/// The id the name is written under: the ship's own `display_name` when the mod gave it (not inherited from the ship below, not one
+/// of the game's ids, whose text other screens may share), else [`derived_key`].
+fn key_for(project: &mut Project, id: &str) -> Result<String, String> {
+    let ship = project.open_doc(&ship_rel(id))?;
+    let doc = &project.docs[ship];
+    let own = doc.edited.get("display_name").and_then(Value::as_str).filter(|k| doc.base.get("display_name").and_then(Value::as_str) != Some(k)).map(String::from);
+    let strings = project.open_doc(STRINGS_REL)?;
+    let retail = |k: &str| project.docs[strings].base.get(k).is_some();
+    Ok(match own {
+        Some(k) if !k.is_empty() && !retail(&k) => k,
+        _ => derived_key(id),
+    })
+}
+
+/// Sets the ship's name in game to `text`: its `display_name` and the text in the mod's string table, as one undo step.
+pub fn set(project: &mut Project, id: &str, text: &str) -> Result<(), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("A ship's name cannot be empty.".into());
+    }
+    let key = key_for(project, id)?;
+    let rel = ship_rel(id);
+    let i = project.open_doc(&rel)?;
+    let ship_edits = match project.docs[i].edited.get("display_name").and_then(Value::as_str) == Some(key.as_str()) {
+        true => vec![],
+        false => vec![Edit::set("/display_name", Value::String(key.clone()))],
+    };
+    project.do_group(&format!("Name {id}"), vec![(rel, ship_edits), (STRINGS_REL.to_string(), vec![Edit::set(pointer(&[&key]), Value::String(text.to_string()))])])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openprocyon::authoring::{Level, check_mod, read_merged};
+    use serde_json::json;
+    use std::path::Path;
+
+    fn write(dir: &Path, rel: &str, v: &Value) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, serde_json::to_string_pretty(v).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_name_writes_display_name_and_its_string_in_one_step_and_the_mod_checks_clean() {
+        let root = std::env::temp_dir().join(format!("procyon-editor-shipname-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (assets, m) = (root.join("assets"), root.join("mod"));
+        // synthetic import: one ship named through a game id, one with no name
+        write(&assets, "ships/Ship_A/ship.json", &json!({"race": "Navy", "points": 10, "display_name": "IDGS_A"}));
+        write(&assets, "ships/Ship_B/ship.json", &json!({"race": "Navy", "points": 5}));
+        write(&assets, STRINGS_REL, &json!({"IDGS_A": "Alpha"}));
+        for id in ["Ship_A", "Ship_B"] {
+            std::fs::write(assets.join(format!("ships/{id}/model.glb")), crate::ship_view::test_glb::synthetic()).unwrap();
+        }
+        write(&m, "mod.json", &json!({"id": "t", "name": "T", "format": 1}));
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        assert_eq!(current(&mut p, "Ship_A").as_deref(), Some("Alpha"), "an original ship shows the game's text");
+        assert_eq!(current(&mut p, "Ship_B"), None);
+
+        // an original ship named through a game id gets an id of its own: the game's text is not changed
+        set(&mut p, "Ship_A", "Alpha Prime").unwrap();
+        assert_eq!(current(&mut p, "Ship_A").as_deref(), Some("Alpha Prime"));
+        assert_eq!(p.undo_label(), Some("Name Ship_A"));
+        p.undo();
+        assert_eq!(current(&mut p, "Ship_A").as_deref(), Some("Alpha"), "one undo takes back both files");
+        assert!(p.dirty_rels().is_empty(), "{:?}", p.dirty_rels());
+        p.redo();
+        set(&mut p, "Ship_B", "Bravo").unwrap();
+        // a second name keeps the id the mod gave
+        set(&mut p, "Ship_B", "Bravo II").unwrap();
+        assert!(set(&mut p, "Ship_B", "  ").is_err());
+        let report = p.save();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+        let strings = read_merged(&m, STRINGS_REL).unwrap();
+        for (id, text) in [("Ship_A", "Alpha Prime"), ("Ship_B", "Bravo II")] {
+            let ship = read_merged(&p.root, &ship_rel(id)).unwrap();
+            let key = ship["display_name"].as_str().unwrap();
+            assert_eq!(key, derived_key(id));
+            assert_eq!(strings[key], text, "ship.json and strings.json agree for {id}");
+        }
+        assert!(strings.get("IDGS_A").is_none(), "the mod's table holds only its own ids: {strings}");
+        let errors: Vec<_> = check_mod(&m, Some(&assets)).into_iter().filter(|f| f.level == Level::Error).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
