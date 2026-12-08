@@ -133,7 +133,7 @@ This makes a mod that changes one number on an original ship, then plays it.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
-7. Change one number whose effect you can see, for example "Core HP" (the ship's hit points). The field now says "changed", the
+7. Change one number whose effect you can see, for example "Core hit points". The field now says "changed", the
    ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
    says "⏺ 1 unsaved".
 8. Click "Save". The bottom line says "Saved 1 file.", and the "⏺" goes. The mod is checked again; the
@@ -270,7 +270,7 @@ would carry the game's own data. The editor warns you when you do it.
 1. Click "Guns" at the top of the Weapons tab.
 2. Type a name in the "New gun" box, for example `Gun_Test`, and click "New gun from scratch".
 3. At the top of the gun's form, "Bullet" is a list of the bullets: choose yours.
-4. Fill in every field marked `*`. Gun fields use the game's own names (for example "MuzzleSpeed"); hover them for what they mean
+4. Fill in every field marked `*`. Gun fields have plain names (for example "Muzzle speed" for `MuzzleSpeed`); hover them for what they mean
    where the game's description has it.
 5. Click "Save".
 
