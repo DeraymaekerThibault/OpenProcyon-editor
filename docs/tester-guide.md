@@ -86,8 +86,8 @@ Place the points in 3D:
    twice, check the points went back, redo.
 6. Save again.
 
-Boarding points cannot be placed (the view says so). Moving an engine or wake that only the model has is refused with a message:
-if you hit it, add the point again in the view instead.
+Boarding points cannot be placed (the view says so). Moving an engine, wake or flag that only the model has writes the model's
+list of them into the ship's file, with the moved one at its new place.
 
 ## 3. New bullet, then new gun
 

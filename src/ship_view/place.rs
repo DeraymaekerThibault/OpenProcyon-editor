@@ -28,9 +28,6 @@ pub fn move_point(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: 
 
 /// A point only the model has: write the `ship.json` entry that wins over the node.
 fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64; 3], (gun, arc_deg): (&str, f64)) -> Result<Vec<Edit>, String> {
-    let key = |k: &str| {
-        format!("the model's {k} points cannot be moved one by one: the ship's {k} list (in ship.json) would replace all of them, and it needs values only the engine works out")
-    };
     match hp.kind {
         Kind::Gun => {
             // The entry the move writes is a whole mount (the game refuses one without `gun` and `arc_deg`): what an entry of this
@@ -63,12 +60,13 @@ fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64
         }
         Kind::Homing => Ok(vec![Edit::set("/homing", pos_value(new_pos))]),
         Kind::TowTower | Kind::TowTowee => Ok(vec![tow(ship, facts, hp.kind, new_pos)?]),
-        Kind::Flag => {
-            // Flags need only label and pos, so the whole array can be written from the nodes.
-            let mut list = flags_from_model(facts);
-            let at = list.iter().position(|e| e["label"] == hp.label.as_str()).ok_or_else(|| format!("flag {} is not in the model", hp.label))?;
+        Kind::Flag | Kind::Wake => {
+            // Flags and wakes need only label and pos (the engine gives a wake without `fx` its hull size's effect), so the whole
+            // array can be written from the nodes.
+            let (mut list, what) = if hp.kind == Kind::Flag { (flags_from_model(facts), "flag") } else { (wakes_from_model(facts), "wake") };
+            let at = list.iter().position(|e| e["label"] == hp.label.as_str()).ok_or_else(|| format!("{what} {} is not in the model", hp.label))?;
             list[at]["pos"] = pos_value(new_pos);
-            Ok(vec![Edit::set("/flags", Value::Array(list))])
+            Ok(vec![Edit::set(if hp.kind == Kind::Flag { "/flags" } else { "/wakes" }, Value::Array(list))])
         }
         Kind::Engine => {
             // The engine fills an engines entry's missing pos, rot and fx from the model node of the same label (game/src/data/ships/derive.rs:316-324),
@@ -78,7 +76,6 @@ fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64
             list[at]["pos"] = pos_value(new_pos);
             Ok(vec![Edit::set("/engines", Value::Array(list))])
         }
-        Kind::Wake => Err(key("wake")),
         Kind::Boarding => {
             Err("boarding points come only from the model: the ship's file has no place for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
         }
@@ -103,7 +100,16 @@ pub fn add_refusal(ship: &Value, facts: Option<&Facts>, kind: Kind, gun: &str) -
 }
 
 fn flags_from_model(facts: Option<&Facts>) -> Vec<Value> {
-    facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == "FlagAttachmentPoint").map(|p| json!({"label": p.name, "pos": pos_value(p.pos)})).collect()
+    nodes_from_model(facts, "FlagAttachmentPoint")
+}
+
+/// One `{"label", "pos"}` entry per model wake node: the engine gives an entry without `fx` the effect of the hull's size.
+fn wakes_from_model(facts: Option<&Facts>) -> Vec<Value> {
+    nodes_from_model(facts, "WakePlacement")
+}
+
+fn nodes_from_model(facts: Option<&Facts>, kind: &str) -> Vec<Value> {
+    facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == kind).map(|p| json!({"label": p.name, "pos": pos_value(p.pos)})).collect()
 }
 
 /// The `/tow` edit that sets one end; the other end is the ship's `tow`, else the model's node, else the edit is refused (the hull ends
@@ -285,8 +291,8 @@ fn index_of(ptr: &str) -> Option<usize> {
 }
 
 /// The edits that delete `hp` (one undo step), or why it cannot be deleted. Consistent with [`move_point`]: a point only the model
-/// has is taken out by writing the ship's list without it where the list can be written from the model (engines, flags), and is
-/// refused where it cannot (a wake needs an fx; a gun mount, tow end or homing point of the model has no list to leave it out of).
+/// has is taken out by writing the ship's list without it where the list can be written from the model (engines, flags, wakes), and
+/// is refused where it cannot (a gun mount, tow end or homing point of the model has no list to leave it out of).
 pub fn delete_point(ship: &Value, base: &Value, facts: Option<&Facts>, hp: &Hardpoint) -> Result<Vec<Edit>, String> {
     let model_only = |n: &str| format!("It is the model's own point {n}: the ship's file cannot take it away (remove it from the model instead).");
     match (&hp.source, hp.kind) {
@@ -318,7 +324,10 @@ pub fn delete_point(ship: &Value, base: &Value, facts: Option<&Facts>, hp: &Hard
             let list: Vec<Value> = flags_from_model(facts).into_iter().filter(|e| e["label"] != n.as_str()).collect();
             Ok(vec![Edit::set("/flags", Value::Array(list))])
         }
-        (Source::Model(_), Kind::Wake) => Err("The model's wake points cannot be taken away one by one: the ship's wakes list (in its file) would replace all of them, and each needs an effect only the engine works out.".into()),
+        (Source::Model(n), Kind::Wake) => {
+            let list: Vec<Value> = wakes_from_model(facts).into_iter().filter(|e| e["label"] != n.as_str()).collect();
+            Ok(vec![Edit::set("/wakes", Value::Array(list))])
+        }
         (Source::Model(n), _) => Err(model_only(n)),
     }
 }
@@ -330,6 +339,7 @@ pub fn delete_hover(hp: &Hardpoint) -> String {
         (_, Kind::Homing) => "Takes the homing point out of the ship's file: the model's point (or the hull's centre) applies again. One step for Undo.".into(),
         (Source::Model(_), Kind::Engine) => "The model's engines are written into the ship's file without this one. One step for Undo.".into(),
         (Source::Model(_), Kind::Flag) => "The model's flags are written into the ship's file without this one. One step for Undo.".into(),
+        (Source::Model(_), Kind::Wake) => "The model's wakes are written into the ship's file without this one. One step for Undo.".into(),
         (Source::Json(_), Kind::Gun) => "Takes the mount out of the ship's file (a model point of the same name stays). One step for Undo.".into(),
         _ => "Takes the point out of the ship's file. One step for Undo.".into(),
     }
@@ -387,12 +397,9 @@ pub fn add_gun(ship: &Value, label: &str, pos: [f64; 3], gun: &str, arc_deg: f64
     Ok(vec![Edit::set(format!("/guns/{}", escape(label)), entry)])
 }
 
-/// Why a wake cannot be added: its entry needs an fx the editor has no source for.
-fn no_wake_fx(key: &str) -> String {
-    format!(
-        "the {key} entries need an fx (the engine derives it from the hull size, which the editor does not know) and no existing {key} entry has one to copy; ship.json's {key} array replaces the model's nodes (PROVISIONAL, engine requirement: wake entries that fill pos and fx from the node, as engines do)"
-    )
-}
+/// Why a wake cannot be added to a ship with no model: the engine gives a wake without `fx` the effect of the hull's size, and a ship
+/// without a model gets no wake for such an entry.
+const NO_WAKE_FX: &str = "this ship has no model, so a new wake needs an effect (fx) and no wake of the list has one to copy";
 
 /// The edits that add a point of `kind` at `pos` (game axes) as the entry `label` (for a crew place the whole node name, see
 /// [`crew_name`]; ignored for tow ends and homing).
@@ -412,32 +419,31 @@ pub fn add_point(ship: &Value, facts: Option<&Facts>, kind: Kind, label: &str, p
             let mut entry = json!({"label": label, "pos": pos_value(pos)});
             let has_array = ship.get(key).is_some_and(Value::is_array);
             let model_nodes = facts.is_some_and(|f| f.points.iter().any(|p| p.kind == model_kind));
-            match (has_array, model_nodes, kind) {
-                // The engine's WakeDoc requires pos and fx and has no node lookup: a wake appended to a list borrows the fx of the last
-                // entry that has one; with none to copy the add is refused (PROVISIONAL: the best fx may differ by position or hull size).
-                (true, _, Kind::Wake) => {
-                    let list = ship.get(key).and_then(Value::as_array);
-                    let fx = list.and_then(|a| a.iter().rev().find_map(|w| w.get("fx").and_then(Value::as_str).filter(|f| !f.is_empty())));
-                    let Some(fx) = fx else { return Err(no_wake_fx(key)) };
-                    entry["fx"] = json!(fx);
-                    Ok(vec![Edit::set(format!("/{key}/-"), entry)])
+            if kind == Kind::Wake {
+                // A wake with no `fx` gets the hull size's effect from the engine (from the model; none without a model). A wake
+                // appended to a list still borrows the fx of the last entry that has one, so it looks like its neighbours.
+                let list = ship.get(key).and_then(Value::as_array);
+                let fx = list.and_then(|a| a.iter().rev().find_map(|w| w.get("fx").and_then(Value::as_str).filter(|f| !f.is_empty())));
+                match fx {
+                    Some(fx) => entry["fx"] = json!(fx),
+                    None if facts.is_none() => return Err(NO_WAKE_FX.into()),
+                    None => {}
                 }
+            }
+            match (has_array, model_nodes, kind) {
                 (true, _, _) => Ok(vec![Edit::set(format!("/{key}/-"), entry)]),
-                // A wake entry needs pos and fx and has no node lookup (ships.rs WakeDoc); the fx comes from the hull size, unknown here.
-                (false, _, Kind::Wake) => Err(no_wake_fx(key)),
                 (false, false, _) => Ok(vec![Edit::set(format!("/{key}"), Value::Array(vec![entry]))]),
-                (false, true, Kind::Flag) => {
-                    let mut list = flags_from_model(facts);
+                (false, true, _) if kind != Kind::Engine => {
+                    let mut list = if kind == Kind::Flag { flags_from_model(facts) } else { wakes_from_model(facts) };
                     list.push(entry);
-                    Ok(vec![Edit::set("/flags", Value::Array(list))])
+                    Ok(vec![Edit::set(format!("/{key}"), Value::Array(list))])
                 }
                 // The engine fills an entry's pos, rot and fx from the model node of the same label, so the nodes can be listed by label.
-                (false, true, Kind::Engine) => {
+                (false, true, _) => {
                     let mut list = engines_from_model(facts);
                     list.push(entry);
                     Ok(vec![Edit::set("/engines", Value::Array(list))])
                 }
-                (false, true, _) => Err(no_wake_fx(key)),
             }
         }
         Kind::Crew(k) => {
@@ -588,13 +594,13 @@ mod tests {
     }
 
     #[test]
-    fn model_only_wakes_and_boarding_are_refused_with_a_reason() {
+    fn a_model_wake_moves_as_the_model_list_and_boarding_is_refused_with_a_reason() {
         let f = facts();
-        for (kind, label) in [(Kind::Wake, "Wake_1"), (Kind::Boarding, "Boarding_1")] {
-            let hp = pick(&json!({}), Some(&f), kind, label);
-            let err = move_point(&json!({}), Some(&f), &hp, [1.0, 1.0, 1.0], PICK).unwrap_err();
-            assert!(err.contains("wake") || err.contains("boarding"), "{err}");
-        }
+        let hp = pick(&json!({}), Some(&f), Kind::Boarding, "Boarding_1");
+        assert!(move_point(&json!({}), Some(&f), &hp, [1.0, 1.0, 1.0], PICK).unwrap_err().contains("boarding"));
+        // the engine gives a wake without fx the hull size's effect, so the model's wakes are written as label and pos
+        let out = moved_only(&json!({}), Some(&f), Kind::Wake, "Wake_1", [1.0, 1.0, 1.0]);
+        assert_eq!(out["wakes"], json!([{"label": "Wake_1", "pos": [1.0, 1.0, 1.0]}]));
         let hp = pick(&json!({}), Some(&f), Kind::Wake, "Wake_1");
         assert!(move_point(&json!({}), Some(&f), &hp, [f64::NAN, 0.0, 0.0], PICK).is_err());
     }
@@ -639,10 +645,11 @@ mod tests {
         assert_eq!(out["engines"][1], json!({"label": "E2", "pos": [1.0, 1.0, 1.0]}));
         assert_eq!(out["engines"][0], ship["engines"][0]);
         // no array and model nodes: engines list the nodes by label (the engine fills the rest from the node of that name), wakes
-        // refuse, flags restate the nodes
+        // and flags restate the nodes
         let out = run(&json!({}), &add_point(&json!({}), Some(&f), Kind::Engine, "E2", [1.0, 1.0, 1.0]).unwrap());
         assert_eq!(out["engines"], json!([{"label": "Engine_1"}, {"label": "E2", "pos": [1.0, 1.0, 1.0]}]));
-        assert!(add_point(&json!({}), Some(&f), Kind::Wake, "W2", [0.0; 3]).is_err());
+        let out = run(&json!({}), &add_point(&json!({}), Some(&f), Kind::Wake, "W2", [0.0; 3]).unwrap());
+        assert_eq!(out["wakes"].as_array().unwrap().last(), Some(&json!({"label": "W2", "pos": [0.0, 0.0, 0.0]})));
         let out = run(&json!({}), &add_point(&json!({}), Some(&f), Kind::Flag, "Flag_Mid", [0.0, 0.0, 8.0]).unwrap());
         assert_eq!(out["flags"].as_array().unwrap().len(), 3);
         // no array and no model nodes: a new array of one, except for wakes (no fx to give)
@@ -655,12 +662,12 @@ mod tests {
     fn a_refusal_is_known_before_the_click() {
         let f = facts();
         let ship = json!({});
-        assert!(add_refusal(&ship, Some(&f), Kind::Wake, "").is_some_and(|m| m.contains("wakes")));
+        assert_eq!(add_refusal(&ship, Some(&f), Kind::Wake, ""), None, "the engine fills a model ship's wake fx");
         assert_eq!(add_refusal(&ship, Some(&f), Kind::Engine, ""), None);
         assert_eq!(add_refusal(&ship, Some(&f), Kind::Gun, "G"), None);
         assert!(add_refusal(&ship, None, Kind::Wake, "").is_some_and(|m| m.contains("fx")), "no list, no model nodes: no fx to give");
         assert_eq!(add_refusal(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), Some(&f), Kind::Wake, ""), None, "an array with an fx to copy: append");
-        assert!(add_refusal(&json!({"wakes": []}), Some(&f), Kind::Wake, "").is_some_and(|m| m.contains("fx")), "an empty array: no fx to copy");
+        assert!(add_refusal(&json!({"wakes": []}), None, Kind::Wake, "").is_some_and(|m| m.contains("fx")), "no model and no fx to copy");
         assert!(add_refusal(&ship, None, Kind::TowTower, "").is_some(), "a tow end needs the other end");
     }
 
@@ -749,11 +756,11 @@ mod tests {
         assert!(run(&ship, &delete_point(&ship, &Value::Null, Some(&f), &h).unwrap()).get("homing").is_none());
         let c = pick(&ship, Some(&f), Kind::Crew(CrewKind::Walk), "Crew_Walk_P_0");
         assert_eq!(run(&ship, &delete_point(&ship, &Value::Null, Some(&f), &c).unwrap())["crew_nodes"], json!([]));
-        // a model engine is left out of the list written from the model; a model wake is refused, as a move is
+        // a model engine or wake is left out of the list written from the model
         let e = pick(&json!({}), Some(&f), Kind::Engine, "Engine_1");
         assert_eq!(delete_point(&json!({}), &Value::Null, Some(&f), &e).unwrap(), vec![Edit::set("/engines", json!([]))]);
         let w = pick(&json!({}), Some(&f), Kind::Wake, "Wake_1");
-        assert!(delete_point(&json!({}), &Value::Null, Some(&f), &w).is_err());
+        assert_eq!(delete_point(&json!({}), &Value::Null, Some(&f), &w).unwrap(), vec![Edit::set("/wakes", json!([]))]);
         let fl = pick(&json!({}), Some(&f), Kind::Flag, "Flag_Top");
         assert_eq!(run(&json!({}), &delete_point(&json!({}), &Value::Null, Some(&f), &fl).unwrap())["flags"].as_array().unwrap().len(), 1);
     }
@@ -795,7 +802,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wake_added_to_a_list_copies_the_last_fx_and_is_refused_without_one() {
+    fn a_wake_added_to_a_list_copies_the_last_fx_and_without_a_model_is_refused_without_one() {
         let ship = json!({"wakes": [{"pos": [0, 0, 0], "fx": "Wake_A"}, {"pos": [1, 0, 0]}, {"pos": [2, 0, 0], "fx": "Wake_B"}, {"pos": [3, 0, 0]}]});
         let edits = add_point(&ship, None, Kind::Wake, "W", [4.0, 5.0, 6.0]).unwrap();
         assert_eq!(edits, vec![Edit::set("/wakes/-", json!({"label": "W", "pos": [4.0, 5.0, 6.0], "fx": "Wake_B"}))]);
@@ -806,9 +813,9 @@ mod tests {
             assert!(err.contains("fx"), "{err}");
             assert_eq!(add_refusal(&ship, None, Kind::Wake, ""), Some(err));
         }
-        // the model's own wake nodes and no list: the same reason
+        // with a model the engine gives the hull size's effect: no fx needed
         let f = facts();
-        assert_eq!(add_refusal(&json!({}), Some(&f), Kind::Wake, ""), add_refusal(&json!({"wakes": []}), None, Kind::Wake, ""));
+        assert_eq!(add_refusal(&json!({"wakes": []}), Some(&f), Kind::Wake, ""), None);
         // engines are unchanged: no fx is invented
         let e = add_point(&json!({"engines": [{"label": "E", "pos": [0, 0, 0], "fx": "X"}]}), None, Kind::Engine, "E2", [0.0; 3]).unwrap();
         assert_eq!(e, vec![Edit::set("/engines/-", json!({"label": "E2", "pos": [0.0, 0.0, 0.0]}))]);
@@ -877,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_loads_a_ship_with_the_added_wake_and_rejects_one_without_fx() {
+    fn the_engine_loads_a_ship_with_the_added_wake_and_one_without_fx() {
         let ship_with = |wakes: Value| {
             json!({"race": "Navy", "core_hp": 10, "points": 5, "wakes": wakes,
                 "physics": {"Mass": 1, "MaxThrust": 1, "MaxSpeed": 1, "RotationalFriction": 1, "MaxAngularAcceleration": 1}})
@@ -886,10 +893,9 @@ mod tests {
         assert_eq!(engine_errors(&ship), Vec::<String>::new());
         let added = run(&ship, &add_point(&ship, None, Kind::Wake, "W", [1.0, 2.0, 3.0]).unwrap());
         assert_eq!(engine_errors(&added), Vec::<String>::new(), "the added wake loads: {}", added["wakes"]);
-        // what the old code wrote: the same entry with no fx
-        let mut old = added.clone();
-        old["wakes"][1].as_object_mut().unwrap().remove("fx");
-        let errs = engine_errors(&old);
-        assert!(errs.iter().any(|e| e.contains("fx")), "{errs:?}");
+        // an entry with no fx loads too (the engine gives it the hull size's effect, none on a ship with no model)
+        let mut bare = added.clone();
+        bare["wakes"][1].as_object_mut().unwrap().remove("fx");
+        assert_eq!(engine_errors(&bare), Vec::<String>::new());
     }
 }
