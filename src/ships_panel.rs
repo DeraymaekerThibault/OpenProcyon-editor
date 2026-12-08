@@ -249,15 +249,33 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path) -> Result<
 pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Result<(), String> {
     check_new_id(id)?;
     let i = project.open_new_doc(&ship_rel(id), Some(parent), Value::Null)?;
-    // `extends` copies the parent's keys, not its folder: a ship that names no `model` / `geometry` uses its own folder's files
-    // (docs/data-format.md, "ship.json keys"), and the new ship's folder has none. So the new ship names the parent's, unless the
-    // parent already names another ship's (then that is inherited). Part of the creation, not an undo step.
-    for key in ["model", "geometry"] {
-        if !project.docs[i].edited[key].is_string() {
-            project.docs[i].edited[key] = json!(parent);
-        }
+    // Part of the creation, not an undo step.
+    for (key, v) in parent_folder_keys(project, parent, &project.docs[i].edited) {
+        project.docs[i].edited[key] = v;
     }
     Ok(())
+}
+
+/// The `model` / `geometry` a ship based on `parent` names so it uses the parent's files: `extends` copies the parent's keys, not its
+/// folder, and a ship that names none uses its own folder's (docs/data-format.md, "ship.json keys"). Leaves out a key the parent
+/// (`parent_ship`, its merged file) names already, which is inherited, and `geometry` when the parent's folder has no geometry.json
+/// (the engine then builds it from the model).
+fn parent_folder_keys(project: &Project, parent: &str, parent_ship: &Value) -> Vec<(&'static str, Value)> {
+    let dirs = [Some(&project.dir), Some(&project.root), project.import.as_ref()];
+    let has_geometry = dirs.into_iter().flatten().any(|d| d.join("ships").join(parent).join("geometry.json").is_file());
+    ["model", "geometry"].into_iter().filter(|k| !parent_ship[*k].is_string() && (*k == "model" || has_geometry)).map(|k| (k, json!(parent))).collect()
+}
+
+/// What is below a ship's document, as Revert and the form's Reset take it back to: its `base`, plus, for a ship based on another,
+/// the parent's [`parent_folder_keys`], which the ship cannot do without.
+fn below(project: &Project, doc: &Doc) -> Value {
+    let mut base = doc.base.clone();
+    if let (Some(parent), false, true) = (doc.parent.as_deref(), doc.is_retail_layer(), base.is_object()) {
+        for (key, v) in parent_folder_keys(project, parent, &doc.base) {
+            base[key] = v;
+        }
+    }
+    base
 }
 
 // ---------------------------------------------------------------- the 3D link
@@ -544,12 +562,18 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut edits = vec![];
     let mut typing = false;
     let mut revert = false;
+    let below = below(project, &project.docs[i]);
     scroll("ship-detail").show(ui, |ui| {
         let doc = &project.docs[i];
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
         let (note, how) = doc_note(doc, &id);
         ui.label(note).on_hover_text(how);
-        if doc.can_revert()
+        let can_revert = {
+            let mut d = doc.clone();
+            d.base = below.clone();
+            d.can_revert()
+        };
+        if can_revert
             && ui
                 .button(if doc.is_retail_layer() { "Revert to original" } else { "Revert to parent" })
                 .on_hover_text("Take every change of the mod in this ship back to the ship below it (one undo step); saving deletes the mod's file when nothing is left")
@@ -569,7 +593,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 .filter(|p| !pointer.as_deref().is_some_and(|f| f == p || f.starts_with(&format!("{p}/"))))
                 .collect(),
         };
-        let inherited = (!doc.base.is_null()).then_some(&doc.base);
+        let inherited = (!below.is_null()).then_some(&below);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
         let ctx = crate::form::FormCtx { base: inherited, findings: &notes, focus: pointer.as_deref(), hidden: &hidden, choices: &choices, read_only: false };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
@@ -579,7 +603,9 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     {
         st.status = e;
     }
-    if revert && let Err(e) = project.revert_file(&rel) {
+    // `below`, not `revert_file`: a ship based on another keeps the parent's model
+    let label = if project.docs[i].is_retail_layer() { format!("Revert {rel} to the original") } else { format!("Revert {rel} to its parent") };
+    if revert && let Err(e) = project.do_step(&rel, &label, vec![crate::edit::Edit::set("", below)]) {
         st.status = e;
     }
 }
@@ -797,7 +823,7 @@ mod tests {
     #[test]
     fn a_new_ship_extends_a_parent_and_is_written_after_a_change() {
         let (root, assets, m) = setup("extend");
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         assert!(new_ship_extending(&mut p, "bad/id", "Ship_A").is_err());
         assert!(new_ship_extending(&mut p, "Ship_A", "Ship_B").is_err(), "exists");
         new_ship_extending(&mut p, "Ship_A2", "Ship_A").unwrap();
@@ -806,12 +832,19 @@ mod tests {
         assert_eq!(p.doc(&rel).unwrap().edited["points"], 10);
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), "");
         assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::New && r.unsaved));
-        // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in
-        assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &json!("Ship_A")));
+        // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in; the parent has
+        // no geometry.json, so none is named (the engine builds it from the model)
+        assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &Value::Null));
+        // what Revert and Reset go back to keeps the model
+        assert_eq!(below(&p, p.doc(&rel).unwrap()), p.doc(&rel).unwrap().edited);
         p.do_edits(&rel, "Edit", vec![Edit::set("/physics/MaxSpeed", json!(12))]).unwrap();
         p.save();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
-        assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "geometry": "Ship_A", "physics": {"MaxSpeed": 12}}));
+        assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "physics": {"MaxSpeed": 12}}));
+        // a parent with its own geometry.json: it is named too
+        std::fs::write(assets.join("ships/Ship_B/geometry.json"), "{}").unwrap();
+        new_ship_extending(&mut p, "Ship_B2", "Ship_B").unwrap();
+        assert_eq!(p.doc(&ship_rel("Ship_B2")).unwrap().edited["geometry"], json!("Ship_B"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

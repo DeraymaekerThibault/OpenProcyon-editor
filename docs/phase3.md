@@ -170,7 +170,7 @@ Works (headless):
   name) picks a one-line or a multi-line box. The engine's schemas carry neither yet, so labels are still the key made readable
   (`core_hp` as "Core HP", the key on hover) and multi-line boxes are still chosen by key name (`description`, `text`, `briefing`,
   `summary`, `notes`, `intro`), both PROVISIONAL until the engine adds them and a new tag is pinned.
-- New ship: extending an existing one (it names the parent's `model` and `geometry` when the parent names none, since its own folder has no model; written at the next save), or from the author's own GLB, which is copied to
+- New ship: extending an existing one (it names the parent's `model` when the parent names none, and its `geometry` when the parent's folder has a geometry.json, since its own folder has neither; Revert to parent keeps them; written at the next save), or from the author's own GLB, which is copied to
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry
   schema; only the changed entries and keys are saved (merged-path files). New gun or bullet from scratch is the default; it needs every field the game
