@@ -315,7 +315,10 @@ your mod already uses for scenery (the new type would take that one's collision 
 back: delete the file from the folder to remove it. Under the picture, the window says what the new type still lacks: "No
 collision yet" (ships and shells pass through it) and "No dock points yet", with where to add them (see "The 3D view of a map").
 
-"Selected" at the top of the right column says what is selected. With one base selected (a `Base_...` type) it has "Belongs
+"Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
+"Height" for where it is, and "Heading" (degrees clockwise from the top of the plan) for which way it faces; mines have no
+heading. Drag a box or type a number: a typed number is used as it is, not snapped to the grid, and one drag of a box is one Undo.
+A tilted object keeps its tilt when its heading changes. With one base selected (a `Base_...` type) it has "Belongs
 to": choose the player whose side the base fights for, or "nobody" (a base of nobody never fires). The list is the map's players;
 on a mission's map it is the mission's players. The plan writes the owner after the base's name. A player who owns a base cannot
 be deleted until the base is given to someone else.

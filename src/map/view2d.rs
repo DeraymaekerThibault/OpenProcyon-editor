@@ -219,6 +219,50 @@ pub fn turn_each_changes(map: &Value, scene: &Scene, sel: &Selection, yaw: f64) 
     refs.iter().flat_map(|r| turn_refs(map, std::slice::from_ref(r), yaw)).collect()
 }
 
+/// The position of `r` (a start's `start`), as "Selected" shows it.
+pub fn position_of(map: &Value, r: Ref) -> Option<[f64; 3]> {
+    position(entry(map, r)?, r.array())
+}
+
+/// The heading of `r` in degrees clockwise from +y, as the plan's tick and turn handle show it; `None` for what has none (a mine).
+pub fn heading_deg(map: &Value, r: Ref) -> Option<f64> {
+    matches!(r.array(), Array::Objects | Array::Ships | Array::Players).then(|| entry(map, r).map(|e| heading(e, r.array()).to_degrees())).flatten()
+}
+
+/// Whether `r`'s `rot` is a heading only (its up axis is the world's): otherwise a new heading keeps its tilt.
+pub fn is_level(map: &Value, r: Ref) -> bool {
+    entry(map, r).and_then(doc::rot).is_none_or(|rot| rot[8] > 1.0 - 1e-6)
+}
+
+/// What setting `r`'s position to `to` writes (typed: no snapping).
+pub fn position_change(r: Ref, to: [f64; 3]) -> Change {
+    Change { pos: Some(to.map(short_f64)), ..Change::new(r.array(), r.index) }
+}
+
+/// What setting `r`'s heading to `deg` (clockwise from +y) writes: scenery and ships turned about the vertical axis from where
+/// they face (a tilt is kept, [`orient::rotate_yaw`]); a start's `forward` pointed that way (its height part kept). `None` for a
+/// mine, or no change.
+pub fn heading_change(map: &Value, r: Ref, deg: f64) -> Option<Change> {
+    let e = entry(map, r)?;
+    let which = r.array();
+    let pi = std::f64::consts::PI;
+    let delta = (deg.to_radians() - heading(e, which) + pi).rem_euclid(2.0 * pi) - pi;
+    if !deg.is_finite() || delta.abs() < 1e-9 {
+        return None;
+    }
+    let mut ch = Change::new(which, r.index);
+    match which {
+        Array::Objects | Array::Ships => ch.rot = Some(orient::snap_rot(&orient::rotate_yaw(&doc::rot(e).unwrap_or(orient::IDENTITY), delta))),
+        Array::Players => {
+            let (s, c) = deg.to_radians().sin_cos();
+            let z = doc::player_forward(e).map_or(0.0, |f| f[2]);
+            ch.forward = Some([orient::snap_unit(short_f64(s)), orient::snap_unit(short_f64(c)), z]);
+        }
+        _ => return None,
+    }
+    Some(ch)
+}
+
 /// The turn the pointer makes about `centre` (screen) from `from` to `now`, clockwise radians in (-pi, pi], snapped to the angle
 /// step when the settings have one. Screen y points down, so "clockwise" is the same on screen and seen from above.
 pub fn turn_between(centre: Pos2, from: Pos2, now: Pos2, snap: &SnapSettings) -> f64 {
@@ -327,6 +371,33 @@ mod tests {
             s.add(i);
         }
         s
+    }
+
+    #[test]
+    fn a_typed_heading_turns_about_the_vertical_and_keeps_the_tilt_and_a_typed_position_is_not_snapped() {
+        // pitched 30 degrees nose up, heading north
+        let tilted = orient::rot_from_euler(orient::Euler { yaw: 0.0, pitch: 30f64.to_radians(), roll: 0.0 });
+        let m = json!({"objects": [{"type": "T", "pos": [1.0, 2.0, 3.0], "rot": tilted}, {"type": "U", "pos": [0.0, 0.0]}],
+            "mines": [{"pos": [5.0, 5.0, 0.0]}], "players": [{"name": "P", "start": [0.0, 0.0, 0.0], "forward": [0.0, 1.0, 0.0]}, {"name": "Q", "start": [9.0, 9.0, 0.0]}]});
+        let (obj, flat, mine, p, q) =
+            (Ref::new(Array::Objects, 0), Ref::new(Array::Objects, 1), Ref::new(Array::Mines, 0), Ref::new(Array::Players, 0), Ref::new(Array::Players, 1));
+        assert!(!is_level(&m, obj) && is_level(&m, flat));
+        assert!(heading_deg(&m, obj).unwrap().abs() < 1e-9);
+        let ch = heading_change(&m, obj, 90.0).unwrap();
+        let rot = ch.rot.unwrap();
+        let e = orient::euler_from_rot(&rot);
+        assert!((e.yaw.to_degrees() - 90.0).abs() < 1e-4 && (e.pitch.to_degrees() - 30.0).abs() < 1e-4 && e.roll.abs() < 1e-6, "{e:?}");
+        assert_eq!((ch.pos, ch.forward), (None, None), "a heading moves nothing");
+        // no rot yet: an upright one turned; the same heading writes nothing; a mine has no heading
+        assert_eq!(heading_change(&m, flat, -90.0).unwrap().rot, Some([0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0]));
+        assert!(heading_change(&m, flat, 360.0).is_none());
+        assert_eq!((heading_deg(&m, mine), heading_change(&m, mine, 10.0)), (None, None));
+        // a start points its forward that way, with or without one before
+        assert_eq!(heading_change(&m, p, 90.0).unwrap().forward, Some([1.0, 0.0, 0.0]));
+        assert_eq!(heading_change(&m, q, 180.0).unwrap().forward, Some([0.0, -1.0, 0.0]));
+        // a typed position is written as typed (f32's shortest decimals), not on the grid
+        assert_eq!(position_change(obj, [12.3, -4.56, 7.0]).pos, Some([12.3, -4.56, 7.0]));
+        assert_eq!(position_of(&m, p), Some([0.0, 0.0, 0.0]));
     }
 
     #[test]

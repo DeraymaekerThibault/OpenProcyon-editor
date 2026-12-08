@@ -272,7 +272,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     let mut t7_action: Option<players::Action> = None;
     let skies = st.catalogue(project, false).skies.clone();
     let owners = owner::owners(project, &id);
-    let mut give: Option<(usize, Option<usize>)> = None;
+    let mut picked: Option<SelAct> = None;
     egui::Panel::right(egui::Id::new("map-inspector")).resizable(true).default_size(360.0).size_range(260.0..=640.0).show(ui, |ui| {
         // The column keeps the width the user gave it: a row that does not wrap is cut at its edge rather than widening it (a wider
         // column would narrow the canvas and make its toolbar rows wrap, moving them).
@@ -284,7 +284,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
                     egui::CollapsingHeader::new("Selected")
                         .id_salt(("map-selected", &id))
                         .default_open(true)
-                        .show(ui, |ui| give = selected_section(ui, map, &scene, &st.sel, &owners));
+                        .show(ui, |ui| picked = selected_section(ui, map, &scene, &st.sel, &owners));
                 }
                 egui::CollapsingHeader::new("Map settings").id_salt(("map-settings", &id)).show(ui, |ui| settings::show(ui, &mut st.settings, project, &id, &skies)); // T6
                 // T8: the picked nebula's form, here so that it never pushes the plan down
@@ -300,13 +300,21 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
             });
         });
     });
-    if let Some((index, to)) = give {
-        let r = owner::set_owner(project, &id, index, to, owners.names());
-        let ok = match to.and_then(|p| owners.names().get(p)) {
-            Some(n) => format!("It belongs to {n} now."),
-            None => "It belongs to nobody now.".to_string(),
-        };
-        done(st, r, &ok);
+    match picked {
+        Some(SelAct::Owner(index, to)) => {
+            let r = owner::set_owner(project, &id, index, to, owners.names());
+            let ok = match to.and_then(|p| owners.names().get(p)) {
+                Some(n) => format!("It belongs to {n} now."),
+                None => "It belongs to nobody now.".to_string(),
+            };
+            done(st, r, &ok);
+        }
+        Some(SelAct::Place(label, change)) => {
+            // a drag of the box or a typed number: joins the step before it for the same field, as the other number boxes do
+            let r = maps::change_entries_typed(project, &id, &label, &[change], true);
+            done(st, r, "");
+        }
+        None => {}
     }
     // The toolbar: labelled groups, read left to right and top to bottom: View and Snap, Add, Selection. Drawn after the side
     // column, so that its rows wrap at the canvas's width rather than run under the column.
@@ -615,9 +623,18 @@ fn mode_text(st: &State, selection: &str) -> String {
     }
 }
 
-/// The "Selected" section of the side column: what is selected and, for one base, "Belongs to". Returns the object (its index in
-/// `objects`) and the owner chosen this frame (`None`: nobody).
-fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, sel: &Selection, owners: &owner::Owners) -> Option<(usize, Option<usize>)> {
+/// What the "Selected" section asked for this frame.
+#[derive(Clone, Debug, PartialEq)]
+enum SelAct {
+    /// The object (its index in `objects`) and the owner chosen (`None`: nobody).
+    Owner(usize, Option<usize>),
+    /// A number box changed the position or heading: the step's label and the change.
+    Place(String, maps::Change),
+}
+
+/// The "Selected" section of the side column: what is selected; for one entry, its position and heading in number boxes; for one
+/// base, "Belongs to".
+fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, sel: &Selection, owners: &owner::Owners) -> Option<SelAct> {
     let refs = view2d::selected_refs(scene, sel);
     if refs.is_empty() {
         // the mode line under the toolbar already says "Nothing selected" in its way: here only where to look
@@ -626,6 +643,9 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
     }
     ui.add(egui::Label::new(view2d::describe(map, scene, sel, 0.0)).wrap());
     let [r] = refs.as_slice() else { return None };
+    if let Some(a) = place_boxes(ui, map, *r) {
+        return Some(a);
+    }
     if r.array() != Array::Objects {
         return None;
     }
@@ -671,7 +691,54 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
     if doc::id(object).is_none() {
         ui.weak("It has no id: the game makes it a base only with one.");
     }
-    chosen.map(|c| (r.index, c))
+    chosen.map(|c| SelAct::Owner(r.index, c))
+}
+
+/// Number boxes for the position (x, y, height) and the heading of the one entry selected; a typed value is not snapped.
+fn place_boxes(ui: &mut egui::Ui, map: &serde_json::Value, r: Ref) -> Option<SelAct> {
+    let mut pos = view2d::position_of(map, r)?;
+    let key = format!("{}[{}].{}", r.array().key(), r.index, doc::pos_key(r.array()));
+    let name = format!("{} {}", r.array().key(), r.index);
+    let mut act = None;
+    egui::Grid::new(("map-selected-place", r.array().key(), r.index)).num_columns(2).show(ui, |ui| {
+        let before = pos;
+        for (i, (label, hover)) in [
+            ("x", "Across the map, west to east, in world units. Drag the box or type a number (not snapped to the grid)"),
+            ("y", "Up the map, south to north, in world units. Drag the box or type a number (not snapped to the grid)"),
+            ("Height", "Above (or below) the sailing plane, in world units: the 3D view's blue arrow sets it too"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.label(label).on_hover_text(format!("{hover}. Written as {key}[{i}]"));
+            ui.add(egui::DragValue::new(&mut pos[i]).speed(1.0).max_decimals(2).update_while_editing(false));
+            ui.end_row();
+        }
+        if pos != before {
+            act = Some(SelAct::Place(format!("Set position of {name}"), view2d::position_change(r, pos)));
+        }
+        if let Some(now) = view2d::heading_deg(map, r) {
+            let mut deg = now;
+            let stored = if r.array() == Array::Players { "forward" } else { "rot" };
+            let mut hover = format!(
+                "Which way it faces, in degrees clockwise from north (up the plan), as the plan's tick and turn handle show. Written as {}[{}].{stored}",
+                r.array().key(),
+                r.index
+            );
+            if !view2d::is_level(map, r) {
+                hover.push_str(". It is tilted: a new heading turns it about the vertical and keeps the tilt");
+            }
+            ui.label("Heading").on_hover_text(&hover);
+            let resp = ui.add(egui::DragValue::new(&mut deg).speed(1.0).max_decimals(1).suffix(" deg").update_while_editing(false)).on_hover_text(&hover);
+            if resp.changed()
+                && let Some(ch) = view2d::heading_change(map, r, deg)
+            {
+                act = Some(SelAct::Place(format!("Set heading of {name}"), ch));
+            }
+            ui.end_row();
+        }
+    });
+    act
 }
 
 /// The result of a change: the error line, or the info line with `ok`.
@@ -1429,6 +1496,47 @@ mod tests {
         });
         h.run();
         assert!(h.query_by_label("Belongs to").is_some());
+    }
+
+    #[test]
+    fn the_selected_boxes_set_position_and_heading_one_undo_step_per_box_and_keep_the_tilt() {
+        use egui_kittest::kittest::Queryable;
+        let (root, mut rig) = Rig::new("boxes");
+        rig.open_red();
+        let r = Ref::new(Array::Objects, 0);
+        // a drag of the x box: three frames' values, one step; the heading box the same; z and y left as they were
+        for x in [-90.0, -80.0, -75.5] {
+            let ch = view2d::position_change(r, [x, 50.0, 0.0]);
+            maps::change_entries_typed(rig.project(), "red", "Set position of objects 0", &[ch], true).unwrap();
+        }
+        for deg in [10.0, 20.0, 45.0] {
+            let ch = view2d::heading_change(&rig.map(), r, deg).unwrap();
+            maps::change_entries_typed(rig.project(), "red", "Set heading of objects 0", &[ch], true).unwrap();
+        }
+        let m = rig.map();
+        assert_eq!(doc::pos(&doc::objects(&m)[0]), Some([-75.5, 50.0, 0.0]));
+        assert!((view2d::heading_deg(&m, r).unwrap() - 45.0).abs() < 1e-3);
+        let p = rig.project();
+        assert_eq!(p.undo_label(), Some("Set heading of objects 0"));
+        p.undo();
+        assert_eq!(p.undo_label(), Some("Set position of objects 0"), "the three headings were ONE step");
+        p.undo();
+        assert!(p.undo_label().is_none(), "the three positions were ONE step");
+        // the boxes are there for an object, with no heading for a mine
+        let map = json!({"objects": [{"type": "Rock", "pos": [0.0, 0.0, 0.0]}], "mines": [{"type": "M", "pos": [5.0, 0.0, 0.0]}]});
+        for (pick, heading) in [(0, true), (1, false)] {
+            let scene = view2d::build_scene(&map);
+            let mut sel = Selection::new();
+            sel.add(pick);
+            let (map, owners) = (map.clone(), owner::Owners::Map(vec![]));
+            let mut h = egui_kittest::Harness::new_ui(move |ui| {
+                selected_section(ui, &map, &scene, &sel, &owners);
+            });
+            h.run();
+            assert!(h.query_by_label("x").is_some() && h.query_by_label("Height").is_some());
+            assert_eq!(h.query_by_label("Heading").is_some(), heading);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
