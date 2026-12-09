@@ -305,7 +305,7 @@ fn script_and_media_are_created_on_first_use_and_nothing_before() {
     assert_eq!(media_entries(&media, MediaTable::Speech), ["HINT"]);
 
     // the engine's skirmish check of the script finds no error
-    let found = sk::check_script(&script, map_of(&p, "red"), &media);
+    let found = sk::check_script(&p, "red", &script, map_of(&p, "red"), &media);
     let errors: Vec<String> = found.iter().filter(|f| f.level == Level::Error).map(ToString::to_string).collect();
     assert!(errors.is_empty(), "{errors:?}");
     save(&mut p);
@@ -348,7 +348,7 @@ fn a_campaign_only_type_is_an_error_of_the_engines_skirmish_check() {
     let is_cond = rule_schema()["types"].as_array().unwrap().iter().find(|t| t["name"] == name.as_str()).unwrap()["role"] == "condition";
     sk::add_item(&mut p, "red", rule, is_cond, json!({"Type": name})).unwrap();
     let script = sk::script_of(&p, "red").unwrap();
-    let found = sk::check_script(script, map_of(&p, "red"), &Value::Null);
+    let found = sk::check_script(&p, "red", script, map_of(&p, "red"), &Value::Null);
     assert!(found.iter().any(|f| f.level == Level::Error && f.message.contains("campaign-only")), "{found:?}");
     let _ = std::fs::remove_dir_all(&root);
 }

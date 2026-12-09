@@ -266,6 +266,10 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     assert!(shown.is_empty(), "{:#?}", shown.iter().map(ToString::to_string).collect::<Vec<_>>());
     let shown = lines(&openprocyon_editor::checks::run_in(&p, mid, &bogus, &read("map"), &read("media"), false));
     assert_eq!(shown, problems, "the Missions tab's check and `--check-mission` agree");
+    // without imported assets nothing is looked up, as `--check-mod` does: a retail ship or sound is not an error then
+    let bare = Project::open(&m, None).unwrap();
+    let shown = lines(&openprocyon_editor::checks::run_in(&bare, mid, &bogus, &read("map"), &read("media"), false));
+    assert!(!shown.iter().any(|l| l.contains("No_Such")), "{shown:#?}");
 
     // 5. read back through the engine: the game lists the mission, the human flies the new ship (Navy's only one), the ship resolves with
     //    the changed value and the swapped gun, and a rule's group field names it

@@ -495,9 +495,10 @@ pub fn replace_item(project: &mut Project, id: &str, index: usize, is_condition:
     rules::replace_item(project, &Target::script(&rel), index, is_condition, item, new, typing)
 }
 
-/// The engine's `--check-mission` of the map's script, as a skirmish script (a campaign-only Type is an error there).
-pub fn check_script(script: &Value, map: &Value, media: &Value) -> Vec<Finding> {
-    crate::checks::mod_own(openprocyon::authoring::check_mission(script, map, media, true))
+/// The engine's `--check-mission` of map `id`'s script, as a skirmish script (a campaign-only Type is an error there), with its
+/// ships, sounds and pictures looked up in `project` ([`crate::checks::run_in`], as the Missions tab does).
+pub fn check_script(project: &Project, id: &str, script: &Value, map: &Value, media: &Value) -> Vec<Finding> {
+    crate::checks::run_in(project, id, script, map, media, true)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -565,7 +566,8 @@ pub struct Panel {
     lobby: Lobby,
     info: String,
     error: Option<String>,
-    cache: Option<(Value, Value, Value, Vec<Finding>)>,
+    /// The script check: the documents and lookups (overlay build, ship classes) it was made for, and its findings.
+    cache: Option<(Value, Value, Value, crate::checks::LookupKey, Vec<Finding>)>,
 }
 
 impl Panel {
@@ -597,11 +599,13 @@ impl Panel {
         }
     }
 
-    fn findings(&mut self, script: &Value, map: &Value, media: &Value) -> &[Finding] {
-        if self.cache.as_ref().is_none_or(|(s, m, d, _)| s != script || m != map || d != media) {
-            self.cache = Some((script.clone(), map.clone(), media.clone(), if script.is_null() { vec![] } else { check_script(script, map, media) }));
+    fn findings(&mut self, project: &Project, id: &str, script: &Value, map: &Value, media: &Value) -> &[Finding] {
+        let lookups = crate::checks::lookup_key(project);
+        if self.cache.as_ref().is_none_or(|(s, m, d, l, _)| s != script || m != map || d != media || *l != lookups) {
+            let found = if script.is_null() { vec![] } else { check_script(project, id, script, map, media) };
+            self.cache = Some((script.clone(), map.clone(), media.clone(), lookups, found));
         }
-        &self.cache.as_ref().expect("filled above").3
+        &self.cache.as_ref().expect("filled above").4
     }
 }
 
@@ -883,7 +887,7 @@ fn script_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: 
         ui.label("This map has no script.");
     } else {
         let count = mdoc::script_rules(script).len();
-        let findings = st.findings(script, map, media);
+        let findings = st.findings(project, id, script, map, media);
         let errors = findings.iter().filter(|f| f.level == crate::checks::Level::Error).count();
         let warnings = findings.len() - errors;
         let text = format!("{count} rule{}, {errors} errors, {warnings} warnings (the engine's check of a skirmish script)", if count == 1 { "" } else { "s" });
