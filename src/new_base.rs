@@ -32,7 +32,7 @@ pub fn base_refusal(name: &str, race: &str) -> Option<String> {
     if let Err(e) = browser::check_model_name(name) {
         return Some(e);
     }
-    new_ship_refusal(race).map(|w| w.replace("ship's", "base's"))
+    new_ship_refusal(race).map(|w| if race.trim().is_empty() { "Pick the base's race first: it picks its crew's faces and voices.".into() } else { w.into() })
 }
 
 /// The mod's own scenery models a new base can be made of: those with a base's name ([`scenery_kind`]) that your game does not
