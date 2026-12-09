@@ -238,7 +238,7 @@ fn position_rows(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
             ui.label("Heading").on_hover_text("Degrees the mount turns from facing forward; positive turns to port. Stored as radians, the first number of rot.");
             let r = ui.add(egui::DragValue::new(&mut deg).speed(1.0).max_decimals(1).suffix(" degrees").update_while_editing(false));
             if r.changed() {
-                match set_heading(h, deg) {
+                match set_heading(&view.ship, h, deg, (view.picked_gun(), view.new_arc)) {
                     Ok(e) => _ = commit(view, format!("Turn {}", h.label), e, true),
                     Err(e) => view.status = e,
                 }

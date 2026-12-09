@@ -218,9 +218,9 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
    the blue "up" arrow then lifts it above the hull or sinks it into it, and it stays where you drop it. Seen from straight
    above, the up arrow points at you: turn the view to the side first. A gun mount also has a yellow ring, "turn": drag around it
    to turn the mount (its arc follows). One drag is one step for "Undo".
-   Moving a mount that only the ship's model has (the ship's file has no entry with its place yet) writes a whole mount into the
-   ship's file: the gun and the firing arc it does not give already come from the box "A new mount gets:", as for "Add gun".
-   Without a gun chosen there the move is refused, the status line says why, and nothing is written.
+   Moving or turning a mount that only the ship's model has (the ship's file has no entry with its place yet) writes a whole
+   mount into the ship's file: the gun and the firing arc it does not give already come from the box "A new mount gets:", as for
+   "Add gun". Without a gun chosen there the move or turn is refused, the status line says why, and nothing is written.
 6. "Add tow tower", "Add tow towee", "Add homing" and "Add boarding point" work the same way (those points have no name; boarding
    points are listed as "boarding: point 1", "point 2"...). For crew, pick the kind in the "crew ..." list, then click "Add crew
    place": the place is named `Crew_<kind>_1` and so on.

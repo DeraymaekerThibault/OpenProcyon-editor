@@ -354,7 +354,9 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
             let d = drag.0.take().expect("checked");
             let label = d.hp.label.clone();
             let result = match (d.handle, d.rot) {
-                (Grip::Turn, Some(rot)) if Some(rot) != d.hp.rot => Some(set_heading(&d.hp, rot[0].to_degrees()).and_then(|e| view.commit(format!("Turn {label}"), e))),
+                (Grip::Turn, Some(rot)) if Some(rot) != d.hp.rot => {
+                    Some(set_heading(&view.ship, &d.hp, rot[0].to_degrees(), (view.picked_gun(), view.new_arc)).and_then(|e| view.commit(format!("Turn {label}"), e)))
+                }
                 (Grip::Axis(_), _) if d.current != d.start => {
                     Some(move_point(&view.ship, view.facts.as_ref(), &d.hp, d.current, (view.picked_gun(), view.new_arc)).and_then(|e| view.commit(format!("Move {label}"), e)))
                 }
