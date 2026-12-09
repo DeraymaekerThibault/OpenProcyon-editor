@@ -53,6 +53,18 @@ pub fn ray_hit(origin: Vec3, dir: Vec3, layers: &[Layer]) -> Option<(usize, [f64
     Some((i, [p.x as f64, p.y as f64, p.z as f64]))
 }
 
+/// [`ray_hit`] on the hit `layers`, `None` when a part of the `backdrop` (drawn opaque, never picked) is in front of the hit.
+pub fn ray_hit_in_front(origin: Vec3, dir: Vec3, layers: &[Layer], backdrop: &[Layer]) -> Option<(usize, [f64; 3])> {
+    let (i, p) = ray_hit(origin, dir, layers)?;
+    let o = bevy_vec_to_game(origin);
+    let dist = |p: [f64; 3]| (game(p) - o).length();
+    // a backdrop part lying on the layer's surface does not hide it
+    match ray_hit(origin, dir, backdrop) {
+        Some((_, b)) if dist(b) < dist(p) * 0.999 => None,
+        _ => Some((i, p)),
+    }
+}
+
 /// The point (game axes) nearest to the ray's line among those within `radius` of it and in front of the origin: its index.
 /// `origin` and `dir` are in Bevy axes.
 pub fn pick_point(origin: Vec3, dir: Vec3, points: &[[f64; 3]], radius: f32) -> Option<usize> {
@@ -147,6 +159,18 @@ pub fn ray_on_level(origin: Vec3, dir: Vec3, y: f32) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backdrop_part_in_front_of_a_layer_hides_it_from_the_mouse() {
+        // a triangle across the ray's line at game height `z` (game z is Bevy y)
+        let at = |name: &str, z: f64| Layer { name: name.into(), aabb: [[-5.0, -5.0, z], [5.0, 5.0, z]], tris: vec![-5.0, -5.0, z, 5.0, -5.0, z, 0.0, 5.0, z] };
+        let (origin, down) = (Vec3::new(0.0, 10.0, 0.0), Vec3::NEG_Y);
+        let layers = [at("Hull", 0.0)];
+        assert_eq!(ray_hit_in_front(origin, down, &layers, &[]).map(|h| h.0), Some(0));
+        assert_eq!(ray_hit_in_front(origin, down, &layers, &[at("Crane", 5.0)]), None, "the crane is in front");
+        assert_eq!(ray_hit_in_front(origin, down, &layers, &[at("Crane", -5.0)]).map(|h| h.0), Some(0), "behind");
+        assert_eq!(ray_hit_in_front(origin, down, &layers, &[at("Hull_Copy", 0.0)]).map(|h| h.0), Some(0), "on the surface");
+    }
 
     #[test]
     fn a_handle_is_picked_near_its_arrow_or_the_ring_and_the_heading_follows_the_pointer() {

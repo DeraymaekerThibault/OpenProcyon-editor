@@ -67,7 +67,8 @@ pub fn ship_id_of(rel: &str) -> Option<&str> {
 
 /// The kinds of ship class the tab lists apart, in the list's order: ships, then the classes of scenery objects (bases, islands,
 /// asteroids, wrecks, and other scenery: a class the loader draws with a scenery model whose name the spawner does not read), as the
-/// engine's `authoring::class_role` tells them.
+/// engine's `authoring::class_role` tells them (PROVISIONAL, as the engine marks it: it tells them by the class's name, then by the
+/// model it is drawn with).
 pub const CLASS_ROLES: [ClassRole; 6] = [
     ClassRole::Ship,
     ClassRole::Scenery(SceneryKind::Base),
@@ -557,8 +558,9 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
 }
 
 /// [`loaded_from_project`] for the class `id` whose merged `ship.json` is `ship`, its files looked up in `roots` in turn. When the
-/// engine cannot build the layers in any root (no geometry and no readable model: the game would not load the class), the view
-/// falls back to the drawn model's parts as layers, so there is still something to look at.
+/// engine cannot build the layers in any root from a model alone (no geometry and no readable points model: the game would not load
+/// the class), the view falls back to the drawn model's parts as layers, so there is still something to look at. A geometry the
+/// class has (its `geometry` names one, or its folder holds a `geometry.json`) that the engine cannot read is the engine's error.
 fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String> {
     let read = |p: &PathBuf| -> Result<derive::Facts, String> {
         let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -574,7 +576,18 @@ fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String
         (None, Some(p)) => (Some(p.layers), p.points),
         (None, None) => (None, vec![]),
     };
-    let engine = roots.iter().find_map(|r| openprocyon::authoring::class_geometry(r, id, ship).ok());
+    let mut engine = Err(String::new());
+    for r in roots {
+        engine = openprocyon::authoring::class_geometry(r, id, ship);
+        if engine.is_ok() {
+            break;
+        }
+    }
+    let has_geometry = ship.get("geometry").is_some_and(|g| !g.is_null()) || roots.iter().any(|r| r.join(format!("ships/{id}/geometry.json")).is_file());
+    let engine = match engine {
+        Err(e) if has_geometry => return Err(format!("{id}: {e}")),
+        e => e.ok(),
+    };
     let (facts, backdrop) = match (engine, model_layers) {
         (Some(g), drawn) => {
             let backdrop = drawn.unwrap_or_default().into_iter().filter(|m| !g.layers.iter().any(|l| l.name == m.name)).collect();
@@ -632,7 +645,7 @@ const BOARDING_REL: &str = "data/boarding.json";
 /// Fills the 3D view with the project's ship `id` and links the two.
 pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut Linked) -> Result<(), String> {
     let loaded = loaded_from_project(project, id)?;
-    view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref()));
+    view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop));
     // the engine takes the boarding points of a type its boarding table lists from the table, not from `boarding` (check_mod warns)
     let table = project.doc(BOARDING_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, BOARDING_REL).ok()).unwrap_or(Value::Null);
     if !table[id].is_null() {
@@ -680,7 +693,7 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             let ship = read_merged(import, &ship_rel(id)).map_err(|e| e.to_string())?;
             let loaded = loaded_from(&[import], id, &ship)?;
             let import = Some(import);
-            view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
+            view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop));
             view.set(loaded);
             let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
             view.guns_base = guns.clone();
@@ -752,6 +765,8 @@ pub struct State {
     pub edit_fixed: bool,
     /// Which kind of class the list shows ([`CLASS_ROLES`]); `None`: the selected class's kind (ships with none selected).
     pub kind: Option<ClassRole>,
+    /// The selected class and its role when the list was last drawn ([`State::follow_role`]).
+    seen_role: Option<(String, ClassRole)>,
     /// The ship being asked about in the delete window, and what the window shows.
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
@@ -765,6 +780,19 @@ impl State {
     pub fn select(&mut self, id: &str) {
         self.kind = None;
         self.selected = Some(id.to_string());
+    }
+
+    /// Shows the kind of the selected class when an edit changed it (a `scene` that leaves it without a hull model of its own makes
+    /// it scenery), so that the class does not drop out of the list while its form stays open.
+    pub fn follow_role(&mut self, roles: &Roles) {
+        let now = self.selected.as_deref().map(|s| (s.to_string(), role_of(roles, s)));
+        if let (Some((id, role)), Some((seen, was))) = (&now, &self.seen_role)
+            && id == seen
+            && role != was
+        {
+            self.kind = Some(*role);
+        }
+        self.seen_role = now;
     }
 
     /// The kind of class the list shows.
@@ -825,6 +853,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         None => import_class_roles(&root),
     };
     let kinds = kind_counts(&all_rows, &roles);
+    st.follow_role(&roles);
     let wanted = st.kind.or_else(|| st.selected.as_deref().map(|s| role_of(&roles, s))).unwrap_or(ClassRole::Ship);
     st.kind = Some(shown_kind(&kinds, wanted));
     let rows: Vec<ShipRow> = all_rows.into_iter().filter(|r| role_of(&roles, &r.id) == st.kind()).collect();
@@ -1312,6 +1341,23 @@ mod tests {
         (root, assets, m)
     }
 
+    #[test]
+    fn the_list_follows_the_selected_class_when_an_edit_changes_its_kind() {
+        let roles = |r: ClassRole| std::rc::Rc::new(std::collections::HashMap::from([("Pillar".to_string(), r)]));
+        let mut st = State::default();
+        st.select("Pillar");
+        st.follow_role(&roles(ClassRole::Ship));
+        st.kind = Some(ClassRole::Ship);
+        st.follow_role(&roles(ClassRole::Ship));
+        assert_eq!(st.kind, Some(ClassRole::Ship), "nothing changed");
+        st.follow_role(&roles(ClassRole::Scenery(SceneryKind::Other)));
+        assert_eq!(st.kind, Some(ClassRole::Scenery(SceneryKind::Other)), "its scene made it scenery");
+        // a kind picked by hand stays while the selected class's kind does not change
+        st.kind = Some(ClassRole::Ship);
+        st.follow_role(&roles(ClassRole::Scenery(SceneryKind::Other)));
+        assert_eq!(st.kind, Some(ClassRole::Ship));
+    }
+
     /// One of your game's bases: a `geometry.json` and a scenery model with more mesh parts than the geometry has layers. The view's
     /// layers (hover, sections, the "N layers" line) are exactly the geometry's, as the engine builds the class; the model's other
     /// parts are the grey backdrop.
@@ -1328,7 +1374,7 @@ mod tests {
         let facts = loaded.facts.as_ref().expect("layers");
         let names: Vec<&str> = facts.layers.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["Hull_Main", "Tower_Layer2"], "the geometry's layers, sorted as the engine sorts them");
-        assert_eq!(crate::ship_view::layers_summary(loaded.facts.as_ref()), "2 layers");
+        assert_eq!(crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop), "2 layers");
         let backdrop: Vec<&str> = loaded.backdrop.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(backdrop, ["Crane_Layer1", "Tower_Layer3"]);
         assert!(facts.points.is_empty(), "no model of its own: its points are in ship.json");
@@ -1338,6 +1384,11 @@ mod tests {
         let loaded = loaded_from(&[&assets], "Ship_A", &ship).unwrap();
         assert_eq!(loaded.facts.as_ref().map(|f| f.layers.len()), Some(1));
         assert!(loaded.backdrop.is_empty() && !loaded.facts.unwrap().points.is_empty());
+        // a geometry.json the game cannot read is said, not hidden behind the model's parts
+        write(&assets, "ships/Base_X/geometry.json", "not json");
+        let ship = read_merged(&assets, &ship_rel("Base_X")).unwrap();
+        let err = loaded_from(&[&assets], "Base_X", &ship).err().expect("the engine's error");
+        assert!(err.starts_with("Base_X: "), "{err}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

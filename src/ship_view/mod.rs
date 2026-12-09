@@ -39,11 +39,13 @@ pub struct ViewInput {
     pub scroll: f32,
 }
 
-/// "10 layers (+2 damage variants)": the layers the view shows, and how many more are damage variants it does not draw.
-pub fn layers_summary(facts: Option<&Facts>) -> String {
+/// "10 layers (+2 damage variants)": the layers the view shows, and how many more are damage variants it does not draw (among the
+/// layers or the `backdrop`: a ship whose `geometry.json` leaves its model's damage variants out has them there).
+pub fn layers_summary(facts: Option<&Facts>, backdrop: &[derive::Layer]) -> String {
     let all = facts.map_or(&[][..], |f| &f.layers[..]);
-    let damage = all.iter().filter(|l| points::is_damage_layer(&l.name)).count();
-    let shown = all.len() - damage;
+    let is_damage = |l: &&derive::Layer| points::is_damage_layer(&l.name);
+    let shown = all.len() - all.iter().filter(is_damage).count();
+    let damage = all.iter().chain(backdrop).filter(is_damage).count();
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     if damage == 0 { plural(shown, "layer") } else { format!("{} (+{})", plural(shown, "layer"), plural(damage, "damage variant")) }
 }
