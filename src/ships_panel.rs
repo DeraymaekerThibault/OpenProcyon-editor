@@ -474,16 +474,27 @@ pub fn delete_confirm(project: &Project, id: &str) -> crate::delete::Confirm {
     if !files.is_empty() && project.doc(&ship_rel(id)).is_some_and(|d| d.dirty) {
         notes.push("Its unsaved changes are dropped too.".to_string());
     }
+    let tables = crate::class_copy::own_entries(project, id);
+    if !tables.is_empty() {
+        notes.push(format!("Its entries in {} are removed too.", tables.join(", ")));
+    }
     crate::delete::Confirm { title: format!("Delete ship {id}?"), folder, files, notes, dependants: ship_dependants(project, id) }
 }
 
-/// Deletes the ship `id` of the mod (its folder `ships/<id>` and its document, see [`Project::delete_own_folder`]); refused for one
+/// Deletes the ship `id` of the mod (its folder `ships/<id>` and its document, see [`Project::delete_own_folder`], and its entries in
+/// the class tables, [`crate::class_copy::remove_entries`]); refused for one
 /// of your game's ships. Returns the files removed (none for a ship never saved).
 pub fn delete_ship(project: &mut Project, id: &str) -> Result<Vec<String>, String> {
     if !can_delete(project, id) {
         return Err(if is_original_ship(project, id) { ORIGINAL_NOT_DELETED.to_string() } else { format!("{id}: no ship of the mod to delete") });
     }
-    project.delete_own_folder(&format!("ships/{id}"))
+    // its entries in the class tables (a duplicate's copies, #79) go with it; put back when the folder cannot be deleted
+    let removed = crate::class_copy::remove_entries(project, id)?;
+    project.delete_own_folder(&format!("ships/{id}")).inspect_err(|_| {
+        if !removed.is_empty() {
+            project.undo();
+        }
+    })
 }
 
 /// What the status line says after `id` was deleted with `files`.

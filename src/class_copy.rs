@@ -84,7 +84,7 @@ impl Copied {
 }
 
 /// Duplicates the class `from` of the project: a new class based on it ([`new_ship_extending`], not an undo step, saved with the next
-/// save) under [`copy_name`] (no class and no class table has it), refused when the engine would classify it otherwise
+/// save) under [`copy_name`] (no class, `ships/` folder or class table has it), refused when the engine would classify it otherwise
 /// ([`refusal`]). The original's entries in the class tables ([`class_tables`], as the project sees them now) are copied under the
 /// new name as one undo step. A scenery class that names no `scene` gets the model the maps pair the original with
 /// (`authoring::scenery_types`), so the scenery browser offers the copy with the original's model (PROVISIONAL: a map object's
@@ -93,6 +93,10 @@ pub fn duplicate_class(project: &mut Project, from: &str) -> Result<Copied, Stri
     let tables: Vec<(&str, Value)> = class_tables().into_iter().map(|t| (t, project.view(t))).collect();
     let mut taken: Vec<String> = crate::ships_panel::project_ship_ids(project);
     taken.extend(tables.iter().flat_map(|(_, v)| v.as_object().into_iter().flat_map(|o| o.keys().cloned())));
+    // a folder `ships/<name>` without a ship.json is taken too: a failed copy drops its folder, which must hold nothing but the copy
+    for dir in [Some(&project.dir), Some(&project.root), project.import.as_ref()].into_iter().flatten() {
+        taken.extend(std::fs::read_dir(dir.join("ships")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+    }
     let taken: Vec<&str> = taken.iter().map(String::as_str).collect();
     let id = copy_name(from, &taken);
     let from_ship = project.view(&ship_rel(from));
@@ -128,6 +132,20 @@ pub fn duplicate_class(project: &mut Project, from: &str) -> Result<Copied, Stri
         return Err(format!("{id} was not made: {e}"));
     }
     Ok(Copied { id, tables: copied })
+}
+
+/// The class tables with an entry for `id` that your game's table does not have (what a duplicate copied there, #79), as the
+/// project sees them now: removed with the class when it is deleted, so no table keeps an entry for a class that is gone.
+pub fn own_entries(project: &Project, id: &str) -> Vec<&'static str> {
+    let game_has = |t: &str| project.import.as_deref().and_then(|i| openprocyon::authoring::read_merged(i, t).ok()).is_some_and(|v| v.get(id).is_some());
+    class_tables().into_iter().filter(|t| project.view(t).get(id).is_some() && !game_has(t)).collect()
+}
+
+/// Removes the entries [`own_entries`] of `id`, as one undo step (none when there are none).
+pub fn remove_entries(project: &mut Project, id: &str) -> Result<Vec<&'static str>, String> {
+    let tables = own_entries(project, id);
+    project.do_group(&format!("Remove {id}'s entries"), tables.iter().map(|t| (t.to_string(), vec![Edit::remove(pointer(&[id]))])).collect())?;
+    Ok(tables)
 }
 
 #[cfg(test)]
@@ -209,6 +227,32 @@ mod tests {
         assert_eq!(crate::ships_panel::role_of(&crate::ships_panel::project_class_roles(&p), id), ClassRole::Scenery(SceneryKind::Asteroid));
         // a second copy takes the next number
         assert_eq!(duplicate_class(&mut p, "Asteroid_Rock_Armed").unwrap().id, "Asteroid_Rock3_Armed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_deleted_copy_takes_its_entries_a_folder_name_is_taken_and_a_copy_no_table_names_is_still_offered() {
+        let (root, assets, m) = setup("delete");
+        put(&assets, "ships/Base_Fort/ship.json", json!({"points": 0}));
+        put(&assets, "maps/m2/map.json", json!({"objects": [{"type": "Base_Fort", "scene": "fort", "pos": [0, 0, 0]}]}));
+        // a folder of the mod's with no ship.json: not a name a copy takes (a failed copy drops its folder)
+        put(&m, "ships/Asteroid_Rock2_Armed/note.txt", json!("mine"));
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let id = duplicate_class(&mut p, "Asteroid_Rock_Armed").unwrap().id;
+        assert_eq!(id, "Asteroid_Rock3_Armed");
+        assert_eq!(own_entries(&p, &id), ["data/collision.json", "data/scenery.json"]);
+        assert!(own_entries(&p, "Asteroid_Rock_Armed").is_empty(), "your game's entries are not the class's own");
+        assert!(crate::ships_panel::delete_confirm(&p, &id).notes.iter().any(|n| n.contains("data/collision.json")));
+        crate::ships_panel::delete_ship(&mut p, &id).unwrap();
+        assert!(p.view("data/collision.json").get(&id).is_none() && p.view("data/scenery.json").get(&id).is_none());
+        assert!(p.view("data/collision.json").get("Asteroid_Rock_Armed").is_some());
+        // a scenery class only the maps name: its copy has no table entry and is offered by the scene it names
+        let fort = duplicate_class(&mut p, "Base_Fort").unwrap();
+        assert!(fort.tables.is_empty());
+        assert!(p.save().errors.is_empty());
+        let cat = crate::map::catalogue::scan(&p.root);
+        assert_eq!(cat.find(&fort.id).and_then(|c| c.scene()), Some("fort"));
+        assert!(cat.find(&id).is_none(), "no table keeps the deleted copy");
         let _ = std::fs::remove_dir_all(root);
     }
 

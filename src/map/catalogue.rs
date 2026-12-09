@@ -8,7 +8,8 @@
 //!
 //! - the scene of a type no map pairs with one: the `scene` its ship class `ships/<type>/ship.json` names (a class's `scene` and a
 //!   map object's are the same model name, `<scene>.glb` under `models/`), until the engine's `scenery_types` lists the scenery
-//!   classes (DeraymaekerThibault/OpenProcyon#928);
+//!   classes (DeraymaekerThibault/OpenProcyon#928); a scenery class (`authoring::class_role`) no map places and no table names is
+//!   listed when its ship.json names a `scene`;
 //! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
 //!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
 //!   after its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that
@@ -90,6 +91,18 @@ pub fn scan(root: &Path) -> Catalogue {
         let class = openprocyon::authoring::read_merged(root, &crate::ships_panel::ship_rel(&t.name)).unwrap_or(Value::Null);
         if let Some(s) = class["scene"].as_str().filter(|s| !s.is_empty()) {
             t.scenes.push(s.to_string());
+        }
+    }
+    // A scenery class no map places and no table names (a duplicate of one) that names a scene: offered with it too.
+    for id in openprocyon::authoring::ship_classes(root) {
+        if scenery.iter().any(|t| t.name == id) {
+            continue;
+        }
+        let class = openprocyon::authoring::read_merged(root, &crate::ships_panel::ship_rel(&id)).unwrap_or(Value::Null);
+        if let Some(s) = class["scene"].as_str().filter(|s| !s.is_empty())
+            && openprocyon::authoring::class_role(root, &id, &class) != openprocyon::authoring::ClassRole::Ship
+        {
+            scenery.push(SceneryType { name: id.clone(), scenes: vec![s.to_string()], ..SceneryType::default() });
         }
     }
     let mut scene_files = BTreeSet::new();
