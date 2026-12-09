@@ -679,7 +679,7 @@ pub fn new_mod_window(ctx: &egui::Context, st: &mut State, import: Option<&Path>
 /// The one status line at the bottom of the window: what the last action did (opened, saved, deleted, could not ...). It is always
 /// one row high, cut with "..." when long (the whole text on hover), so nothing moves when a message comes or goes. After a step
 /// that deleted or removed something it says so and offers Undo, until another step is made or that one is undone. When a newer
-/// editor release exists (`newer`, #34) and the Start screen's option is on, a link to its page sits at the right end.
+/// editor release exists (`newer`, #34) and the Start screen's option is on, a badge opening its page sits at the right end.
 pub fn status_bar(ui: &mut egui::Ui, st: &mut State, newer: Option<&openprocyon::update::Newer>) {
     if let Some(p) = &st.project
         && p.steps() != st.seen_steps
@@ -698,12 +698,17 @@ pub fn status_bar(ui: &mut egui::Ui, st: &mut State, newer: Option<&openprocyon:
         if offer.is_some() || newer.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(n) = newer {
-                    let text = format!("{} available", n.version);
-                    // No page without a release file (`PROCYON_UPDATE_FAKE` under `cargo run`): the words alone.
+                    // A filled badge in the selection colour, so it is seen in the plain status bar.
+                    let text = egui::RichText::new(format!("{} available", n.version)).strong().color(ui.visuals().strong_text_color());
+                    let badge = egui::Button::new(text).fill(ui.visuals().selection.bg_fill);
+                    // No page without a release file (`PROCYON_UPDATE_FAKE` under `cargo run`): the badge opens nothing.
                     if n.url.is_empty() {
-                        ui.label(text);
+                        ui.add(badge).on_hover_text("A newer OpenProcyon Editor release");
                     } else {
-                        ui.hyperlink_to(text, &n.url).on_hover_text("A newer OpenProcyon Editor release: opens its page");
+                        let r = ui.add(badge).on_hover_text("A newer OpenProcyon Editor release: opens its page");
+                        if r.clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(&n.url));
+                        }
                     }
                 }
                 if offer.is_some() {
