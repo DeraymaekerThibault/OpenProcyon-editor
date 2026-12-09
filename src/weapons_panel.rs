@@ -244,59 +244,75 @@ pub fn based_on_form_edits(raw: &Value, shown: &Value, parent: &str, parent_valu
 }
 
 /// What else uses the entry `name` of `table`, in the game the mod makes (the import under the mod, with the mod's unsaved edits),
-/// one sentence each: for a gun, the ships whose mounts fit it; for a bullet, the guns that fire it and the maps that lay it as a
-/// mine; for both, the entries based on it. An entry something uses cannot be deleted: the game would refuse the mod.
-/// PROVISIONAL: the editor's own list of what refers to a gun or bullet (missions and `data/ai/weapons.json` are not looked at) until
-/// the engine's `authoring` has a query for it.
+/// one sentence each: the engine's list (`authoring::weapon_users_with`: mounts, guns firing it, missions' Arms screens, mines laid
+/// by maps and rules, dragons, entries based on it, the computer captains' gun list) in words. An entry something uses cannot be
+/// deleted: the game would refuse the mod.
 pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
-    let merged = |rel: &str| project.doc(rel).map(|d| d.edited.clone()).or_else(|| openprocyon::authoring::read_merged(&project.root, rel).ok()).unwrap_or(Value::Null);
-    let mut out = vec![];
-    match table {
-        Table::Guns => {
-            let mut ids = openprocyon::authoring::ship_classes(&project.root);
-            ids.extend(project.docs.iter().filter_map(|d| crate::ships_panel::ship_id_of(&d.rel)).map(str::to_string));
-            ids.sort();
-            ids.dedup();
-            for id in ids {
-                let ship = merged(&crate::ships_panel::ship_rel(&id));
-                let mut mounts: Vec<&str> = ship
-                    .get("guns")
-                    .and_then(Value::as_object)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(_, m)| m.get("gun").and_then(Value::as_str) == Some(name))
-                    .map(|(k, _)| k.as_str())
-                    .collect();
-                if !mounts.is_empty() {
-                    mounts.sort();
-                    out.push(format!("Ship {id} fits it on {} {}", if mounts.len() == 1 { "mount" } else { "mounts" }, crate::delete::and_list(&mounts)));
-                }
-            }
-        }
-        Table::Bullets => {
-            for (gun, entry) in resolved(&merged(Table::Guns.rel())) {
-                let keys: Vec<String> = bullet_fields(&entry).into_iter().filter(|k| entry.get(k).and_then(Value::as_str) == Some(name)).collect();
-                if !keys.is_empty() {
-                    out.push(format!("Gun {gun} fires it ({})", keys.iter().map(|k| bullet_word(k)).collect::<Vec<_>>().join(", ")));
-                }
-            }
-            let mut maps: Vec<String> = std::fs::read_dir(project.root.join("maps")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
-            maps.sort();
-            for id in maps {
-                let map = merged(&format!("maps/{id}/map.json"));
-                if map.get("mines").and_then(Value::as_array).into_iter().flatten().any(|m| m.get("type").and_then(Value::as_str) == Some(name)) {
-                    out.push(format!("Map {id} lays it as a mine"));
+    use openprocyon::authoring::{WeaponTable, WeaponUseKind as K, weapon_users_with};
+    let read = |rel: &str| project.doc(rel).map(|d| d.edited.clone());
+    let wt = match table {
+        Table::Guns => WeaponTable::Guns,
+        Table::Bullets => WeaponTable::Bullets,
+    };
+    let mut found = weapon_users_with(&project.root, &read, wt, name);
+    // A ship class the mod has made but not saved has no folder in the overlay yet, and the engine's list walks the folders: its
+    // mounts are added here (`guns.<mount>.gun`, the data format's spelling).
+    if table == Table::Guns {
+        let on_disk = openprocyon::authoring::ship_classes(&project.root);
+        for d in &project.docs {
+            if let Some(id) = crate::ships_panel::ship_id_of(&d.rel).filter(|id| !on_disk.iter().any(|o| o == id)) {
+                let mounts = d.edited.get("guns").and_then(Value::as_object).into_iter().flatten();
+                for (mount, _) in mounts.filter(|(_, m)| m.get("gun").and_then(Value::as_str) == Some(name)) {
+                    found.push(openprocyon::authoring::WeaponUse { kind: K::Mount, owner: id.to_string(), file: d.rel.clone(), pointer: format!("/guns/{}/gun", escape(mount)) });
                 }
             }
         }
     }
-    let own = merged(table.rel());
-    for (k, v) in own.as_object().into_iter().flatten() {
-        if parent_of(v) == Some(name) {
-            out.push(format!("{} {k} is based on it", capitalised(table.word())));
+    let last = |ptr: &str| tokens(ptr).last().cloned().unwrap_or_default();
+    let mission = |file: &str, id: &str| if file.ends_with("script.json") { format!("The skirmish script of map {id}") } else { format!("Mission {id}") };
+    let mut out: Vec<String> = vec![];
+    let mut mounts: Vec<(String, Vec<String>)> = vec![];
+    let mut fires: Vec<(String, Vec<String>)> = vec![];
+    for u in &found {
+        let line = match u.kind {
+            K::Mount => {
+                match mounts.iter_mut().find(|(o, _)| *o == u.owner) {
+                    Some((_, l)) => l.push(tokens(&u.pointer).get(1).cloned().unwrap_or_default()),
+                    None => mounts.push((u.owner.clone(), vec![tokens(&u.pointer).get(1).cloned().unwrap_or_default()])),
+                }
+                continue;
+            }
+            K::Fires => {
+                let key = last(&u.pointer);
+                let how = if openprocyon::authoring::BULLET_KEYS.contains(&key.as_str()) { bullet_word(&key) } else { "inherited from the gun it is based on".into() };
+                match fires.iter_mut().find(|(o, _)| *o == u.owner) {
+                    Some((_, l)) => l.push(how),
+                    None => fires.push((u.owner.clone(), vec![how])),
+                }
+                continue;
+            }
+            K::ArmsPool => format!("{} offers it on the Arms screen", mission(&u.file, &u.owner)),
+            K::Dragon => format!("{}: its dragons breathe it", mission(&u.file, &u.owner)),
+            K::Mine => format!("Map {} lays it as a mine", u.owner),
+            K::RuleMine => format!("{} lays it as mines (a Place Mines action)", mission(&u.file, &u.owner)),
+            K::Extends => format!("{} {} is based on it", capitalised(table.word()), u.owner),
+            K::ComputerGuns => "The computer captains' gun list (data/ai/weapons.json) names it".to_string(),
+        };
+        if !out.contains(&line) {
+            out.push(line);
         }
     }
-    out
+    let mut lines: Vec<String> = mounts
+        .into_iter()
+        .map(|(id, mut m)| {
+            m.sort();
+            let m: Vec<&str> = m.iter().map(String::as_str).collect();
+            format!("Ship {id} fits it on {} {}", if m.len() == 1 { "mount" } else { "mounts" }, crate::delete::and_list(&m))
+        })
+        .collect();
+    lines.extend(fires.into_iter().map(|(gun, how)| format!("Gun {gun} fires it ({})", how.join(", "))));
+    lines.extend(out);
+    lines
 }
 
 fn capitalised(word: &str) -> String {
@@ -322,22 +338,19 @@ pub fn delete_edits(project: &Project, table: Table, name: &str) -> Result<Vec<E
     Ok(crate::form::model::map_remove("", &doc.edited, name))
 }
 
-/// The keys of an entry that name a bullet (`BulletTypeName_Primary` always; any other `BulletTypeName*` the entry has).
-/// PROVISIONAL: found by name prefix, since the schema does not mark references.
+/// The keys of an entry that name a bullet that the tab draws as pickers: the engine's `authoring::BULLET_KEYS`, the first (the bullet
+/// it fires) always, the others when the entry has them.
 pub fn bullet_fields(gun: &Value) -> Vec<String> {
-    let mut keys = vec!["BulletTypeName_Primary".to_string()];
-    if let Some(m) = gun.as_object() {
-        keys.extend(m.keys().filter(|k| k.starts_with("BulletTypeName") && *k != "BulletTypeName_Primary").cloned());
-    }
-    keys
+    let keys = openprocyon::authoring::BULLET_KEYS;
+    keys.iter().enumerate().filter(|(i, k)| *i == 0 || gun.get(**k).is_some()).map(|(_, k)| k.to_string()).collect()
 }
 
 /// The pointers (inside the entry) of the fields the tab draws itself as pickers, so the form leaves them out: a gun's bullet fields
-/// and the entry's parent (`extends`, picked from the table's entries); and `set`, which the tab's save of an entry based on another
-/// writes itself.
+/// and the entry's parent (`extends`, picked from the table's entries); and `set` and `unset`, which the tab's save of an entry based
+/// on another writes itself.
 pub fn hidden_fields(table: Table, entry: &Value) -> Vec<String> {
     let mut out: Vec<String> = if table == Table::Guns { bullet_fields(entry).iter().map(|k| format!("/{}", escape(k))).collect() } else { vec![] };
-    out.extend(["/extends".to_string(), "/set".to_string()]);
+    out.extend(["/extends", "/set", "/unset"].map(String::from));
     out
 }
 
@@ -909,8 +922,8 @@ mod tests {
 
     #[test]
     fn the_bullet_picker_sets_the_gun_field() {
-        let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Alt": "B2", "range": 3});
-        assert_eq!(bullet_fields(&gun), ["BulletTypeName_Primary", "BulletTypeName_Alt"]);
+        let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Secondary": "B2", "BulletTypeName_Alt": "B3", "range": 3});
+        assert_eq!(bullet_fields(&gun), ["BulletTypeName_Primary", "BulletTypeName_Secondary"], "the engine's keys only");
         assert_eq!(bullet_fields(&json!({})), ["BulletTypeName_Primary"]);
         let mut doc = json!({"G/1": {}});
         crate::edit::apply(&mut doc, &bullet_pick_edit("G/1", "BulletTypeName_Primary", "B2")).unwrap();
@@ -934,10 +947,14 @@ mod tests {
         *st.new_name() = "B_N".into();
         st.table = Table::Guns;
         assert_eq!(st.new_name(), "Gun_N");
-        let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Alt": "B2", "MuzzleSpeed": 1});
-        assert_eq!(hidden_fields(Table::Guns, &gun), ["/BulletTypeName_Primary", "/BulletTypeName_Alt", "/extends", "/set"], "the combo boxes draw these, the form skips them");
-        assert_eq!(hidden_fields(Table::Bullets, &gun), ["/extends", "/set"]);
-        assert_eq!(hidden_fields(Table::Guns, &json!({})), ["/BulletTypeName_Primary", "/extends", "/set"], "the primary picker is always there");
+        let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Secondary": "B2", "MuzzleSpeed": 1});
+        assert_eq!(
+            hidden_fields(Table::Guns, &gun),
+            ["/BulletTypeName_Primary", "/BulletTypeName_Secondary", "/extends", "/set", "/unset"],
+            "the combo boxes draw these, the form skips them"
+        );
+        assert_eq!(hidden_fields(Table::Bullets, &gun), ["/extends", "/set", "/unset"]);
+        assert_eq!(hidden_fields(Table::Guns, &json!({})), ["/BulletTypeName_Primary", "/extends", "/set", "/unset"], "the primary picker is always there");
     }
 
     #[test]
