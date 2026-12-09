@@ -93,14 +93,13 @@ list of them into the ship's file, with the moved one at its new place.
 
 1. Open the Weapons tab, choose "Bullets" (the "Guns" and "Bullets" switch is at the top).
 2. Type a name in the "Name" box, pick a bullet in "Based on" (the list has the game's bullets and your mod's) and click
-   "New bullet". The entry opens in a form with the values of the bullet it is based on; each field reads inherited, changed or
+   "New bullet". The entry opens in a form with the values of the bullet it is based on; each field reads unchanged, changed or
    added. Change a few values (damage, lifetime). Nothing is marked `*`: a new entry inherits every field it must have.
 3. Switch to "Guns", type a name, pick a gun in "Based on", click "New gun". At the top of its form "Extends entry" shows the
    gun it is based on, and "Bullet" lists the bullet ids: pick yours. Change a few values.
 4. Save. The mod's `data/weapons/guns.json` holds your gun as `"extends"` plus the values you changed, nothing else.
 5. Optional: right-click your gun in the list, click "Duplicate", then click "Delete gun..." in the copy's form: it is deleted
-   (Undo brings it back). Try "Delete gun..." on your first gun once it is mounted (section 4): the editor refuses and names the
-   ship.
+   (Undo brings it back at its place in the list).
 
 ## 4. Mount the gun on the ship
 
@@ -120,6 +119,7 @@ list of them into the ship's file, with the moved one at its new place.
 7. The Form view's "Guns" (the key `guns`) shows the same values. It has no "Add" for mounts: in its place a line says to add gun
    mounts in the 3D ship view.
 8. Save.
+9. On the Weapons tab, select your gun and click "Delete gun...": the editor refuses and names your ship and its mount.
 
 ## 5. Check (this is the gate)
 

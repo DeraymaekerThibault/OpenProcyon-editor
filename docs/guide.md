@@ -254,14 +254,15 @@ Limits:
 
 A gun fires a bullet, so make the bullet first. A new gun or bullet is always based on one that exists (an original one of your
 game, or one of your mod): it starts with all of that entry's values, and your mod saves only what you change. So the game never
-gets a half-filled entry, and your mod carries none of the game's own data.
+gets a half-filled entry, and your mod carries only the fields you change (a list you change, such as a damage row, is saved
+whole).
 
 ### The bullet
 
 1. Click the "Weapons" tab, then "Bullets" at the top ("Guns" switches back).
 2. Under the list, type a name in the "Name" box, for example `Bullet_Test`.
 3. In "Based on", pick the bullet to start from, then click "New bullet". The bullet opens in a form on the right with the values
-   of the one it is based on. Each field shows whether it is inherited, changed or added, and "Reset" takes a change back.
+   of the one it is based on. Each field shows whether it is unchanged, changed or added, and "Reset to parent" takes a change back.
 4. Change what should differ.
 5. Click "Save".
 
@@ -589,7 +590,7 @@ text of the licence you chose before you share the mod. The export warns only wh
 
 - Share only what you made: your values, your models, your sounds, your maps and missions.
 - Never share game files, files converted from the game, or copies of the game's data (a new or duplicated gun or bullet is based on
-  the original by name and carries none of its values).
+  the original by name and saves only the fields you change; a list you change is saved whole).
 - Never share screenshots or videos that show the game's art (its models and textures), including the preview picture when it
   shows them.
 - The export does not check what is in your mod folder. You are responsible for what you share.

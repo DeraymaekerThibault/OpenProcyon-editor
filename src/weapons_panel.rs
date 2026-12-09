@@ -151,7 +151,10 @@ fn check_new_name<'a>(table: &Value, name: &'a str) -> Result<&'a str, String> {
     if name.is_empty() {
         return Err("Give the new entry a name.".into());
     }
-    if table.get(name).is_some() || name.starts_with('$') {
+    if name.starts_with('$') {
+        return Err("A name cannot start with '$'.".into());
+    }
+    if table.get(name).is_some() {
         return Err(format!("'{name}' exists already."));
     }
     Ok(name)
@@ -244,6 +247,8 @@ pub fn based_on_form_edits(raw: &Value, shown: &Value, parent: &str, parent_valu
 /// What else uses the entry `name` of `table`, in the game the mod makes (the import under the mod, with the mod's unsaved edits),
 /// one sentence each: for a gun, the ships whose mounts fit it; for a bullet, the guns that fire it and the maps that lay it as a
 /// mine; for both, the entries based on it. An entry something uses cannot be deleted: the game would refuse the mod.
+/// PROVISIONAL: the editor's own list of what refers to a gun or bullet (missions and `data/ai/weapons.json` are not looked at) until
+/// the engine's `authoring` has a query for it.
 pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
     let merged = |rel: &str| project.doc(rel).map(|d| d.edited.clone()).or_else(|| openprocyon::authoring::read_merged(&project.root, rel).ok()).unwrap_or(Value::Null);
     let mut out = vec![];
@@ -314,7 +319,8 @@ pub fn delete_edits(project: &Project, table: Table, name: &str) -> Result<Vec<E
     if !users.is_empty() {
         return Err(format!("{name} cannot be deleted while it is used: the game would refuse the mod. {}.", users.join("; ")));
     }
-    Ok(vec![Edit::remove(format!("/{}", escape(name)))])
+    // the whole table without the entry, so Undo puts it back at its place (a plain remove is undone at the end of the table)
+    Ok(crate::form::model::map_remove("", &doc.edited, name))
 }
 
 /// The keys of an entry that name a bullet (`BulletTypeName_Primary` always; any other `BulletTypeName*` the entry has).
@@ -372,6 +378,19 @@ pub fn bullet_pick_edit(gun: &str, key: &str, bullet: &str) -> Edit {
     Edit::set(format!("/{}/{}", escape(gun), escape(key)), json!(bullet))
 }
 
+/// The edits of a bullet pick in the form of gun `gun` shown as `view` (written as `raw`): for a gun based on another, through the
+/// diff against its parent, as every other field ([`based_on_form_edits`]), so a pick equal to the parent's is left out and the gun
+/// inherits the parent's bullet again; otherwise [`bullet_pick_edit`].
+pub fn bullet_pick_edits(view: &EntryView, raw: &Value, gun: &str, key: &str, bullet: &str) -> Result<Vec<Edit>, String> {
+    match (&view.parent, &view.base) {
+        (Some(p), Some(pv)) => {
+            let (e, _) = based_on_form_edits(raw, &view.shown, p, pv, &[Edit::set(format!("/{}", escape(key)), json!(bullet))])?;
+            Ok(prefix_edits(gun, e))
+        }
+        _ => Ok(vec![bullet_pick_edit(gun, key, bullet)]),
+    }
+}
+
 /// The tab's own state.
 #[derive(Resource, Default)]
 pub struct State {
@@ -396,6 +415,7 @@ impl State {
         self.focus = None;
         self.status.clear();
         self.confirm = None;
+        self.new_parents = Default::default();
     }
 
     /// The name box of the table that is shown: guns and bullets each keep their own text.
@@ -504,6 +524,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 None => {}
             }
             let choices = parent_choices(&project.docs[i].edited, None);
+            // a pick that is gone (deleted, or undone) is no pick
+            if !choices.contains(&st.new_parents[table as usize]) {
+                st.new_parents[table as usize].clear();
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Name");
                 ui.text_edit_singleline(st.new_name());
@@ -600,8 +624,13 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                                 egui::ComboBox::from_id_salt(("bullet-pick", &name, &key)).selected_text(if current.is_empty() { "(none)" } else { current }).show_ui(ui, |ui| {
                                     for b in &bullets {
                                         if ui.selectable_label(b == current, b).clicked() && b != current {
-                                            edits = vec![bullet_pick_edit(&name, &key, b)];
-                                            label = format!("Edit {name}");
+                                            match bullet_pick_edits(&view, raw, &name, &key, b) {
+                                                Ok(e) => {
+                                                    edits = e;
+                                                    label = format!("Edit {name}");
+                                                }
+                                                Err(e) => st.status = e,
+                                            }
                                         }
                                     }
                                 });
@@ -930,6 +959,40 @@ mod tests {
         }
         assert_eq!((&doc["Gun_A copy"], &doc["Gun_N copy"]), (&json!({"extends": "Gun_A"}), &json!({"extends": "Gun_N"})));
         assert_eq!(resolved(&doc)["Gun_N copy"], json!({"MuzzleSpeed": 3}), "a later change of the original flows through");
+    }
+
+    #[test]
+    fn a_bullet_pick_equal_to_the_parents_is_left_out_of_a_gun_based_on_another() {
+        let doc = json!({"Gun_A": {"MuzzleSpeed": 10, "BulletTypeName_Primary": "B1"}, "Gun_N": {"extends": "Gun_A", "BulletTypeName_Primary": "B2"}});
+        let table = resolved(&doc);
+        let view = EntryView { shown: table["Gun_N"].clone(), base: Some(table["Gun_A"].clone()), parent: Some("Gun_A".into()) };
+        let mut after = doc.clone();
+        for e in bullet_pick_edits(&view, &doc["Gun_N"], "Gun_N", "BulletTypeName_Primary", "B1").unwrap() {
+            crate::edit::apply(&mut after, &e).unwrap();
+        }
+        assert_eq!(after["Gun_N"], json!({"extends": "Gun_A"}), "the gun inherits its parent's bullet again");
+        let whole = EntryView { shown: doc["Gun_A"].clone(), base: None, parent: None };
+        assert_eq!(bullet_pick_edits(&whole, &doc["Gun_A"], "Gun_A", "BulletTypeName_Primary", "B2").unwrap(), [bullet_pick_edit("Gun_A", "BulletTypeName_Primary", "B2")]);
+    }
+
+    #[test]
+    fn undoing_a_delete_puts_the_entry_back_at_its_place_and_a_dollar_name_is_refused() {
+        let (root, assets, m) = setup("delete_order");
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let i = p.open_doc(Table::Guns.rel()).unwrap();
+        for n in ["Gun_N", "Gun_K", "Gun_Z"] {
+            let table = p.docs[i].edited.clone();
+            p.do_step(Table::Guns.rel(), "new", based_on_edits(&table, n, "Gun_A").unwrap()).unwrap();
+        }
+        let keys = |p: &Project| p.docs[i].edited.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        let before = keys(&p);
+        p.do_step(Table::Guns.rel(), "Delete gun Gun_K", delete_edits(&p, Table::Guns, "Gun_K").unwrap()).unwrap();
+        assert!(p.docs[i].edited.get("Gun_K").is_none());
+        p.undo();
+        assert_eq!(keys(&p), before);
+        assert!(based_on_edits(&p.docs[i].edited, "$x", "Gun_A").unwrap_err().contains("cannot start with '$'"));
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
