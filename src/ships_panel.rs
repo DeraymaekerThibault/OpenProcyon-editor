@@ -67,6 +67,7 @@ pub fn ship_id_of(rel: &str) -> Option<&str> {
 
 /// The kinds of ship class the tab lists apart, in the list's order: ships (a class the engine's `authoring::scenery_kind` calls no
 /// scenery: [`SceneryKind::Other`]), then the classes of scenery objects (bases, islands, asteroids, wrecks).
+/// PROVISIONAL: the engine's kind goes by the start of the class's name (the retail naming); there is no "is a ship" answer.
 pub const CLASS_KINDS: [SceneryKind; 5] = [SceneryKind::Other, SceneryKind::Base, SceneryKind::Island, SceneryKind::Asteroid, SceneryKind::Wreck];
 
 /// The word for the classes of `kind` in the list's kind switch.
@@ -86,7 +87,7 @@ pub fn class_kind(id: &str) -> SceneryKind {
 }
 
 /// Whether the class `id` is a ship (sails, is placed as a ship), not the class of a scenery object (a base, an island, an asteroid,
-/// a wreck), which a map places through the scenery browser.
+/// a wreck), which a map places through the scenery browser. PROVISIONAL: any class [`class_kind`] calls no scenery is taken for a ship.
 pub fn is_ship_class(id: &str) -> bool {
     class_kind(id) == SceneryKind::Other
 }
@@ -94,6 +95,12 @@ pub fn is_ship_class(id: &str) -> bool {
 /// The kinds the list can show and how many of `rows` each has: ships always, another kind when it has a class.
 pub fn kind_counts(rows: &[ShipRow]) -> Vec<(SceneryKind, usize)> {
     CLASS_KINDS.iter().map(|k| (*k, rows.iter().filter(|r| class_kind(&r.id) == *k).count())).filter(|(k, n)| *n > 0 || *k == SceneryKind::Other).collect()
+}
+
+/// The kind the list shows when `wanted` was picked and `kinds` ([`kind_counts`]) are there: `wanted`, or ships when it has no class
+/// left (its last one deleted, another mod opened), so the list is not left empty with its switch hidden.
+pub fn shown_kind(kinds: &[(SceneryKind, usize)], wanted: SceneryKind) -> SceneryKind {
+    if kinds.iter().any(|(k, _)| *k == wanted) { wanted } else { SceneryKind::Other }
 }
 
 /// Every ship id with a `ships/<id>/ship.json` below `root`, sorted: the engine's `authoring::ship_classes` (the loader's own list).
@@ -531,15 +538,16 @@ pub fn class_models(project: &Project, id: &str, ship: &Value) -> (Option<PathBu
     model_files(&[&project.root, &project.dir], id, ship)
 }
 
-/// [`class_models`] looked up in `roots` in turn.
+/// [`class_models`] looked up in `roots` in turn. The engine decides the points model by whether the class has a geometry of its
+/// own in that root; one root having it (the game's base in the overlay) decides it for all, so a mod folder that holds only a copy of
+/// the scenery model (and not the game's `geometry.json`) does not give points the game never takes.
 fn model_files(roots: &[&Path], id: &str, ship: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
-    let find = |pick: fn(openprocyon::authoring::ClassModels) -> String| {
-        roots.iter().find_map(|d| {
-            let path = d.join(pick(openprocyon::authoring::class_models(d, id, ship)));
-            path.is_file().then_some(path)
-        })
-    };
-    (find(|m| m.drawn), find(|m| m.points))
+    let decided: Vec<(&Path, openprocyon::authoring::ClassModels)> = roots.iter().map(|d| (*d, openprocyon::authoring::class_models(d, id, ship))).collect();
+    let geometry_points = decided.iter().find(|(_, m)| m.points != m.drawn).map(|(_, m)| m.points.clone());
+    let existing = |d: &Path, rel: &str| Some(d.join(rel)).filter(|p| p.is_file());
+    let drawn = decided.iter().find_map(|(d, m)| existing(d, &m.drawn));
+    let points = decided.iter().find_map(|(d, m)| existing(d, geometry_points.as_deref().unwrap_or(&m.points)));
+    (drawn, points)
 }
 
 /// The model file the class `id` (`ship`, merged) is drawn with ([`class_models`]).
@@ -755,6 +763,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     };
     let all_rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
     let kinds = kind_counts(&all_rows);
+    st.kind = Some(shown_kind(&kinds, st.kind()));
     let rows: Vec<ShipRow> = all_rows.into_iter().filter(|r| class_kind(&r.id) == st.kind()).collect();
     // The list on the left and the form on the right, each with its own scroll area at the height left in the window, so the form
     // starts at the top and uses the width.

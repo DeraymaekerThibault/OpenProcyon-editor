@@ -106,7 +106,13 @@ fn ship_types_come_from_the_overlay_and_the_mod() {
     use openprocyon::authoring::SceneryKind;
     assert_eq!(openprocyon_editor::ships_panel::kind_counts(&rows), [(SceneryKind::Other, 3), (SceneryKind::Base, 1)]);
     assert_eq!(openprocyon_editor::ships_panel::kind_word(SceneryKind::Base), "Bases");
+    // a kind with no class left falls back to ships (else the list is empty and its switch hidden)
+    let kinds = openprocyon_editor::ships_panel::kind_counts(&rows);
+    assert_eq!(openprocyon_editor::ships_panel::shown_kind(&kinds, SceneryKind::Base), SceneryKind::Base);
+    assert_eq!(openprocyon_editor::ships_panel::shown_kind(&kinds, SceneryKind::Island), SceneryKind::Other);
     assert!(ships::unknown_type(&t, "Ship_Z") && !ships::unknown_type(&t, "Ship_A"));
+    // a mission that already places a base's class: known, not flagged as dropped
+    assert!(!ships::unknown_type(&all, "Base_Navy") && ships::unknown_type(&all, "Ship_Z"));
     assert!(!ships::unknown_type(&[], "anything"), "no import found: no warning");
 }
 

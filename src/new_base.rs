@@ -301,6 +301,13 @@ mod tests {
         assert!(facts.points.is_empty() && !openprocyon::data::derive::read(&std::fs::read(&scenery).unwrap()).unwrap().points.is_empty(), "the test model has nodes");
         let hp = crate::ship_view::points::hardpoints(&loaded.ship, loaded.facts.as_ref());
         assert_eq!(hp.iter().map(|h| (h.label.as_str(), h.pos)).collect::<Vec<_>>(), [("Tower_1", [1.0, 2.0, 3.0])], "{hp:?}");
+        // a mod with its own copy of the scenery model (but not the game's geometry.json) gives it no points either
+        drop(p);
+        put(m.join("models/scenery/Base_Old.glb"), &std::fs::read(&scenery).unwrap());
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        p.open_doc(&ship_rel("Base_Old")).unwrap();
+        let loaded = crate::ships_panel::loaded_from_project(&p, "Base_Old").unwrap();
+        assert!(loaded.facts.as_ref().is_some_and(|f| !f.layers.is_empty() && f.points.is_empty()), "{:?}", loaded.glb);
         // with no mod open too (the game's own base, read-only)
         let (mut view, mut link) = (ShipView::default(), crate::ships_panel::Linked::default());
         crate::ships_panel::load_by_id(None, Some(&assets), "Base_Old", &mut view, &mut link).unwrap();

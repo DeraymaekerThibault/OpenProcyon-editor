@@ -132,9 +132,9 @@ This makes a mod that changes one number on an original ship, then plays it.
    default). The Mod tab's "Category" field offers the same list later.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]". Above it, "Ships",
-   "Bases", "Islands" and "Asteroids" (with how many of each) switch the list between the ships and the classes of your game's
-   scenery objects: a base, an island or an asteroid has a ship class too (its guns, hit points and points), but a map places it
-   through the scenery browser, not as a ship.
+   "Bases", "Islands", "Asteroids" and "Wrecks" (with how many of each) switch the list between the ships and the classes of your
+   game's scenery objects: a base, an island, an asteroid or a wreck has a ship class too (its guns, hit points and points), but a
+   map places it through the scenery browser, not as a ship. PROVISIONAL: the kind is told by the start of the class's name.
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
 7. Change one number whose effect you can see, for example "Core hit points". The field now says "changed", the
    ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar

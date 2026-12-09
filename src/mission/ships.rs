@@ -38,6 +38,7 @@ pub fn ship_types(project: &Project) -> Vec<String> {
 
 /// The types in the order a picker lists them: ships first, then the classes of scenery objects by kind (bases, islands, asteroids,
 /// wrecks: the engine's `authoring::scenery_kind`, [`crate::ships_panel::CLASS_KINDS`]), each part sorted as `types` is.
+/// PROVISIONAL: the kind goes by the start of the class's name ([`crate::ships_panel::CLASS_KINDS`]).
 pub fn picker_order(types: &[String]) -> Vec<String> {
     let part = |t: &String| crate::ships_panel::CLASS_KINDS.iter().position(|k| *k == crate::ships_panel::class_kind(t));
     let mut out: Vec<String> = types.to_vec();
@@ -105,7 +106,7 @@ pub fn human_ship_line(mission: &Value) -> String {
     }
 }
 
-/// Whether `ty` is not among `types` (the ship would be dropped silently by the game). `types` empty (no import found) never warns.
+/// Whether `ty` is not among `types`, every class of the game and the mod (the ship would be dropped silently by the game). `types` empty (no import found) never warns.
 pub fn unknown_type(types: &[String], ty: &str) -> bool {
     !types.is_empty() && !types.iter().any(|t| t == ty)
 }
@@ -618,6 +619,8 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let Ok((m, _)) = open(project, &id) else { return };
     let types = ship_types(project);
     let picker_types = picker_order(&types);
+    // a ship of a base's or an island's class (which the pickers no longer offer) is still a class the game knows
+    let classes = crate::ships_panel::project_ship_ids(project);
     let players: Vec<String> = mdoc::players(m).into_iter().map(str::to_string).collect();
     let mut ops: Vec<Op> = vec![];
 
@@ -704,7 +707,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                 if let Some(t) = type_picker(ui, egui::Id::new(("ship_type", &id, i)), ty, &picker_types) {
                     ops.push(Op::ShipType(i, t));
                 }
-                if unknown_type(&types, ty) {
+                if unknown_type(&classes, ty) {
                     ui.colored_label(crate::theme::WARNING, "⚑ unknown type: the game drops this ship")
                         .on_hover_text("The types are the ships of your game and of the mod (the ships/ folders)");
                 }

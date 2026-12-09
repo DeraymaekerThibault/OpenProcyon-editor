@@ -84,10 +84,10 @@ fn extends_file(rule: &dyn KeyedRule, rel: &str, base: &Value, edited: &Value, o
             sets.push((ptr, v));
         }
     }
-    // `unset`: the file's own pointers while their key is still gone from the document (one put back is no longer removed), then
-    // the keys removed now.
+    // `unset`: the file's own pointers while the parent still has the key and it is still gone from the document (one put back is
+    // no longer removed; one the parent lost has nothing to remove), then the keys removed now.
     let mut unsets: Vec<String> = match &own_unset {
-        Some(Value::Array(l)) => l.iter().filter_map(Value::as_str).filter(|p| edited.pointer(p).is_none()).map(String::from).collect(),
+        Some(Value::Array(l)) => l.iter().filter_map(Value::as_str).filter(|p| base.pointer(p).is_some() && edited.pointer(p).is_none()).map(String::from).collect(),
         _ => vec![],
     };
     let mut removed_now = cx.unsets.take().unwrap_or_default();
@@ -477,6 +477,11 @@ mod tests {
         back["speed"] = base["speed"].clone();
         let d = compute(DocKind::Extends, &base, &back, &file, Some("Ship_X"));
         assert_eq!(d.file, Some(json!({"extends": "Ship_X", "name": "N", "unset": ["/hull/armour"]})));
+        // the parent lost the key: nothing left to remove, the pointer goes
+        let mut lost = base.clone();
+        lost["hull"].as_object_mut().unwrap().shift_remove("armour");
+        let d = compute(DocKind::Extends, &lost, &edited, &file, Some("Ship_X"));
+        assert_eq!(d.file, Some(json!({"extends": "Ship_X", "name": "N", "unset": ["/speed"]})));
         // a key only the mod added can be removed again
         let own = json!({"extends": "Ship_X", "mine": 1});
         let d = compute(DocKind::Extends, &base, &base, &own, Some("Ship_X"));

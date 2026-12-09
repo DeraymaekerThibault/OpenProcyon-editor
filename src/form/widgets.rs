@@ -500,7 +500,7 @@ impl<'a> St<'a> {
         // the document can say so (an `extends` file's `unset`)
         if self.origin(&model::child_pointer(parent, key)) == Some(Origin::Inherited) {
             if self.ctx.removes_inherited
-                && ui.button("Remove").on_hover_text("Leave out this entry the parent has (the mod's file lists it under \"Removed keys\")").clicked()
+                && ui.button("Remove").on_hover_text("Leave out this entry the parent has (the mod's file lists it under `unset`)").clicked()
                 && let Some(map) = doc.pointer(parent)
             {
                 self.out.extend(model::map_remove(parent, map, key));
