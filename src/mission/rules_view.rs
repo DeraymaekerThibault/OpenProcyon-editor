@@ -63,6 +63,8 @@ struct Cache {
     script: bool,
     /// [`Project::cache_key`] when it was made: while it is the same nothing changed, and the documents need not be compared.
     key: crate::project::CacheKey,
+    /// What the check looked ships, sounds and pictures up in ([`checks::lookup_key`]).
+    lookups: checks::LookupKey,
 }
 
 /// The "uses this" filter of the rule list (docs/phase5.md P6): what a click on the plan picked, as the (field kind, name) pairs a rule
@@ -481,12 +483,13 @@ fn refresh(st: &mut State, project: &Project, id: &str) {
         return; // nothing changed since: no deep compare of three documents every frame
     }
     let script = mproject::is_script(project, id);
-    if let Some(c) = st.cache.as_mut().filter(|c| c.id == id && c.script == script && c.mission == *m && c.map == *mp && c.media == *md) {
+    let lookups = checks::lookup_key(project);
+    if let Some(c) = st.cache.as_mut().filter(|c| c.id == id && c.script == script && c.lookups == lookups && c.mission == *m && c.map == *mp && c.media == *md) {
         c.key = key;
         return;
     }
-    let findings = checks::run_rules(m, mp, md, script);
-    st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings, names: Names::collect(m, mp, md), script, key });
+    let findings = checks::run_in(project, id, m, mp, md, script);
+    st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings, names: Names::collect(m, mp, md), script, key, lookups });
 }
 
 /// Rule `i` as the filter sees it: its name, the Types of its items, and every text its fields hold.

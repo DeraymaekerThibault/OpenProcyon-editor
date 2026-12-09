@@ -278,6 +278,8 @@ pub struct Project {
     files: std::collections::BTreeSet<String>,
     /// Bumped by every change to what the project shows: an edit, undo, redo, save, reload or rebuild ([`Project::revision`]).
     revision: u64,
+    /// Bumped by every overlay build ([`Project::overlay_key`]).
+    builds: u64,
 }
 
 impl Drop for Project {
@@ -324,6 +326,7 @@ impl Project {
             check_copy: None,
             files: Default::default(),
             revision: 0,
+            builds: 0,
         };
         p.rebuild()?;
         if p.dir.join("mod.json").is_file()
@@ -384,6 +387,7 @@ impl Project {
         (self.root, self.report) = (root, report);
         self.files = layers::listing(&self.dir);
         self.revision += 1;
+        self.builds += 1;
         Ok(())
     }
 
@@ -632,6 +636,12 @@ impl Project {
     /// place of the file on disk).
     pub fn cache_key(&self) -> CacheKey {
         (self.scratch.clone(), self.revision, self.docs.len())
+    }
+
+    /// What a memo of something read from the overlay's files alone is keyed by: this project and its overlay build. Unlike
+    /// [`Project::cache_key`] an edit does not change it; a save, or a file changed on disk, rebuilds the overlay and does.
+    pub fn overlay_key(&self) -> (String, u64) {
+        (self.scratch.clone(), self.builds)
     }
 
     /// The label of the step Undo would take back.
