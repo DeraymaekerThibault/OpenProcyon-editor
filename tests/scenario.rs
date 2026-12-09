@@ -51,7 +51,7 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     put(&assets, "ships/Asteroid_Rock_Armed/geometry.json", json!({"Hull": {"aabb": [[-1, -1, -1], [1, 1, 1]], "tris": []}}));
     put(&assets, "ships/Ship_A/ship.json", json!({"points": 10, "guns": {"M1": {"gun": "Gun_S", "arc_deg": 90, "pos": [0, 0, 1], "rot": [0, 0, 0]}}}));
     put(&assets, "ships/Ship_A/geometry.json", json!({"Hull": {"aabb": [[-1, -1, -1], [1, 1, 1]], "tris": []}}));
-    put(&assets, "maps/m1/map.json", json!({"objects": [{"type": "Asteroid_Rock_Armed", "scene": "rock_big", "pos": [0, 0, 0]}]}));
+    put(&assets, "maps/m1/map.json", json!({"objects": [{"id": 1, "type": "Asteroid_Rock_Armed", "scene": "rock_big", "pos": [0, 0, 0]}]}));
     put(&assets, "data/collision.json", json!({"Asteroid_Rock_Armed": {"min": [-3, -3, -3], "max": [3, 3, 3]}, "Other": {"min": [-1, -1, -1], "max": [1, 1, 1]}}));
     put(&assets, "data/scenery.json", json!({"Asteroid_Rock_Armed": {"scene_origin": [0, 0, 1]}}));
     let mut mortar = gun("Heavy", "Bullet_Mortar", 600.0);
@@ -169,8 +169,8 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
 /// mission for a player with a rule that names it), through the functions the panels call, checked by what the engine reports.
 ///
 /// No step needs a hand-written file. Where a widget hands the panel an edit (the ship form's field, a rule item's field), the test
-/// writes that one edit itself, as the first scenario does for the weapons form. The Missions tab's "New mission" always makes a new
-/// map of the mission's own (it passes no map to start from), so the mission is not put on the import's map `m1`.
+/// writes that one edit itself, as the first scenario does for the weapons form. "New mission" puts the mission on the import's map
+/// `m1`, picked from the Maps tab's list as its "On map" picker offers it (#98).
 #[test]
 fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     use openprocyon_editor::mission::doc as mdoc;
@@ -185,6 +185,9 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     // a sound folder in the import, so that both checks look sounds up (a placeholder file of our own, not a sound)
     std::fs::create_dir_all(assets.join("sound/fx")).unwrap();
     std::fs::write(assets.join("sound/fx/beep.ogg"), b"placeholder").unwrap();
+    // and m1's scenery model, so that the mission on m1 is checked without a missing model (a placeholder file too, not a model)
+    std::fs::create_dir_all(assets.join("models")).unwrap();
+    std::fs::write(assets.join("models/rock_big.glb"), b"placeholder").unwrap();
     let (mut p, _) = Project::create(&m, Some(assets.clone())).unwrap();
 
     // 1. Ships & bases: "New ship..." based on Ship_A; its form changes the points; the 3D view fits the mortar on M1. Not saved yet.
@@ -196,10 +199,12 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     view.commit("Fit Gun_Mortar on M1", vec![ship_view::place::set_gun("M1", "Gun_Mortar")]).unwrap();
     assert_eq!(ships_panel::sync_view(&mut p, &mut view, &link), None);
 
-    // 2. Missions tab: "New mission" (its own new map), the human's player Navy, the ending "Survive a time to win" for Navy
+    // 2. Missions tab: "New mission" on the map m1 of the import (from the Maps tab's list, which "On map" offers), the human's
+    // player Navy, the ending "Survive a time to win" for Navy
     let mid = "pebble_run";
+    let on_map = map::project::list_maps(&p).into_iter().find(|m| m.id == "m1" && m.in_import && !m.in_mod).expect("the import's map m1 is listed").id;
     let ask = NewMission { human: "Navy".into(), ending: Some("survive".into()), params: [("group".to_string(), "Navy".to_string())].into() };
-    mproject::new_mission_asked(&mut p, mid, None, &ask).unwrap();
+    mproject::new_mission_asked(&mut p, mid, Some(&on_map), &ask).unwrap();
     // the ships section: its type picker offers the new, unsaved ship; "Add ship" adds one of it for Navy
     let types = ships::ship_types(&p);
     assert!(types.contains(&id), "the type picker offers the unsaved ship: {types:?}");
@@ -228,6 +233,9 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     // 3. Save
     let report = p.save();
     assert!(report.errors.is_empty(), "{:?}", report.errors);
+    // the mission's map is m1 with the mission's id and name: it extends m1 and keeps m1's rock
+    let saved: Value = serde_json::from_slice(&std::fs::read(m.join(format!("maps/{mid}/map.json"))).unwrap()).unwrap();
+    assert_eq!(saved["extends"], json!("m1"), "{saved}");
 
     // 4. the engine's mod check, and the mission check `--check-mission` runs (on the overlay the game builds, its ships looked up there)
     let findings = check_mod(&m, Some(&assets));
@@ -290,5 +298,8 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
         }
     });
     assert_eq!(named, [("Group Destroyed", "condition")], "{mission}");
+    // the map the game reads is m1's: its rock, under the mission's id
+    let on = read("map");
+    assert_eq!((on["objects"][0]["type"].as_str(), on["id"].as_str()), (Some("Asteroid_Rock_Armed"), Some(mid)), "{on}");
     let _ = std::fs::remove_dir_all(root);
 }

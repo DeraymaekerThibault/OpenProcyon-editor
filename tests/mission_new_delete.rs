@@ -203,3 +203,24 @@ fn new_mission_offers_the_engines_endings_that_need_nothing_drawn() {
     assert!(ids.contains(&"sink-group") && ids.contains(&"survive"), "{ids:?}");
     assert!(mp::endings().iter().all(|t| t.is_ending() && !t.needs_geometry()));
 }
+
+/// "On map" (#98): a map not saved yet is refused with the reason (the new map is built from the files of the map it extends), a
+/// saved one is taken, and the mission's own id or a map that is gone is never a map to start from.
+#[test]
+fn on_map_refuses_an_unsaved_map_its_own_id_and_a_missing_map() {
+    use openprocyon_editor::map::project as maps;
+    let (root, assets, m) = setup("on-map");
+    let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+    maps::new_map(&mut p, "arena").unwrap();
+    assert!(mp::has_map(&p, "arena"), "the new map is listed before it is saved");
+    let why = mp::on_map_refusal(&p, "duel", "arena").expect("an unsaved map is refused");
+    assert!(why.contains("unsaved"), "{why}");
+    assert_eq!(mp::new_mission_asked(&mut p, "duel", Some("arena"), &ask("Navy")).unwrap_err(), why);
+    assert!(mp::on_map_refusal(&p, "arena", "arena").is_some(), "its own id");
+    assert!(mp::on_map_refusal(&p, "duel", "gone").is_some(), "a map that is not there");
+    assert!(p.save().errors.is_empty());
+    assert_eq!(mp::on_map_refusal(&p, "duel", "arena"), None, "saved, it can be extended");
+    mp::new_mission_asked(&mut p, "duel", Some("arena"), &ask("Navy")).unwrap();
+    assert_eq!(mp::merged_map(&p, "duel").unwrap()["id"], "duel");
+    let _ = std::fs::remove_dir_all(root);
+}

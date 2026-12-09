@@ -318,6 +318,27 @@ pub fn new_mission_asked(project: &mut Project, id: &str, map: Option<&str>, ask
     new_mission_from(project, id, map, m)
 }
 
+/// Whether the mod, the import or the project (a new map, not saved yet) has the map `id`.
+pub fn has_map(project: &Project, id: &str) -> bool {
+    map_rel(id).is_ok_and(|rel| exists(project, &rel))
+}
+
+/// Why the new mission `id` cannot be put on the existing map `other` ("On map" of "New mission"), if it cannot: no such map, the
+/// mission's own id, a mod that has a map under `id` already, or a map with unsaved changes (the new map is built from the parent's
+/// files, so a map not saved yet, or its unsaved edits, would be missing from it).
+pub fn on_map_refusal(project: &Project, id: &str, other: &str) -> Option<String> {
+    if other == id || !has_map(project, other) {
+        return Some(format!("no map '{other}' in the mod or the import to start from"));
+    }
+    if map_rel(id).is_ok_and(|mp| exists(project, &mp)) {
+        return Some(format!("the mod has a map '{id}' already: leave the map choice empty to use it"));
+    }
+    if map_rel(other).is_ok_and(|rel| project.doc(&rel).is_some_and(|d| d.dirty)) {
+        return Some(format!("the map '{other}' has unsaved changes: save the mod first"));
+    }
+    None
+}
+
 fn new_mission_from(project: &mut Project, id: &str, map: Option<&str>, mission_json: Value) -> Result<MissionDocs, String> {
     let (m, md, mp) = (mission_rel(id)?, media_rel(id)?, map_rel(id)?);
     if is_retail_id(id) {
@@ -335,12 +356,8 @@ fn new_mission_from(project: &mut Project, id: &str, map: Option<&str>, mission_
     }
     let parent = match map {
         Some(other) => {
-            let other_rel = map_rel(other)?;
-            if other == id || !exists(project, &other_rel) {
-                return Err(format!("no map '{other}' in the mod or the import to start from"));
-            }
-            if exists(project, &mp) {
-                return Err(format!("the mod has a map '{id}' already: leave the map choice empty to use it"));
+            if let Some(why) = on_map_refusal(project, id, other) {
+                return Err(why);
             }
             Some(other)
         }

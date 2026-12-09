@@ -116,6 +116,10 @@ pub struct State {
     pub new_id: String,
     /// What "New mission" asks besides the id: the human's player and the ending.
     pub new_ask: mproject::NewMission,
+    /// "On map" of "New mission": an existing map (of the Maps tab's list) the new mission's map extends; `None`: a new blank map.
+    pub new_map: Option<String>,
+    /// The map ids "On map" lists, read when its list opens.
+    new_maps: Option<Vec<String>>,
     /// The mission "Delete mission..." asks about, with the window's content.
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The mission list's filter.
@@ -268,7 +272,7 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     if let Some(name) = st.mission.as_ref().and_then(|id| missions.iter().find(|m| &m.id == id)).and_then(|m| m.name.as_deref()) {
         ui.weak(format!("Open: {name}"));
     }
-    if new_mission_form(ui, st) {
+    if new_mission_form(ui, st, project) {
         acts.push(Act::NewMission(st.new_id.trim().to_string()));
     }
     if !st.status.is_empty() {
@@ -285,9 +289,11 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
             Act::Open(id) => open(st, project, &id),
             Act::NewMission(id) => {
                 let ask = st.new_ask.clone();
-                if report(st, mproject::new_mission_asked(project, &id, None, &ask)).is_some() {
+                let map = st.new_map.clone();
+                if report(st, mproject::new_mission_asked(project, &id, map.as_deref(), &ask)).is_some() {
                     st.new_id.clear();
                     st.new_ask = Default::default();
+                    st.new_map = None;
                     open(st, project, &id);
                 }
             }
@@ -327,11 +333,11 @@ fn delete_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
     }
 }
 
-/// The "New mission" box: the id, the human's player, the ending (one of [`mproject::endings`], the engine's templates) and the
+/// The "New mission" box: the id, the map it is on (a new blank map, or one of [`crate::map::project::list_maps`], the Maps tab's list), the human's player, the ending (one of [`mproject::endings`], the engine's templates) and the
 /// ending's parameters. Create is greyed out with the reason until they are given. Returns whether Create was asked for.
-fn new_mission_form(ui: &mut egui::Ui, st: &mut State) -> bool {
+fn new_mission_form(ui: &mut egui::Ui, st: &mut State, project: &Project) -> bool {
     let mut go = false;
-    let refusal = st.new_ask.refusal(&st.new_id);
+    let refusal = st.new_ask.refusal(&st.new_id).or_else(|| st.new_map.as_deref().and_then(|m| mproject::on_map_refusal(project, st.new_id.trim(), m)));
     ui.horizontal(|ui| {
         ui.label("New mission");
         let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id(wid("new-id")).hint_text("id, for example my_mission").desired_width(160.0));
@@ -342,6 +348,40 @@ fn new_mission_form(ui: &mut egui::Ui, st: &mut State) -> bool {
     if st.new_id.trim().is_empty() {
         return go;
     }
+    let id = st.new_id.trim().to_string();
+    // a pick that is gone (another mod opened, the map deleted) or is the typed id (its own map: no choice to make) is forgotten
+    if st.new_map.as_deref().is_some_and(|m| m == id || !mproject::has_map(project, m)) {
+        st.new_map = None;
+    }
+    ui.horizontal(|ui| {
+        // without a pick the mission gets a new blank map, or keeps the mod's map of its id if it has one
+        let own = if mproject::has_map(project, &id) { format!("its map '{id}'") } else { "a new blank map".to_string() };
+        ui.label("On map").on_hover_text("The map the mission is played on: a new blank map, or an existing map (the Maps tab's list) that the mission's own map extends");
+        let shown = st.new_map.clone().unwrap_or_else(|| own.clone());
+        let mut open = false;
+        let (_, picked) = crate::layout::search_combo(ui, wid("new-map"), shown, 200.0, "type to filter maps", |ui, f, enter| {
+            open = true;
+            if f.trim().is_empty() && ui.selectable_label(st.new_map.is_none(), &own).clicked() {
+                return Some(String::new());
+            }
+            // the ids are listed once while the list is open, not read again every frame
+            let maps = st.new_maps.get_or_insert_with(|| crate::map::project::list_maps(project).into_iter().map(|m| m.id).collect());
+            let f = f.trim().to_lowercase();
+            let mut chosen = None;
+            for (n, m) in maps.iter().filter(|m| **m != id && m.to_lowercase().contains(&f)).enumerate() {
+                if ui.selectable_label(st.new_map.as_deref() == Some(m.as_str()), m).clicked() || (enter && n == 0) {
+                    chosen = Some(m.clone());
+                }
+            }
+            chosen
+        });
+        if !open {
+            st.new_maps = None;
+        }
+        if let Some(m) = picked {
+            st.new_map = Some(m).filter(|m| !m.is_empty());
+        }
+    });
     ui.horizontal(|ui| {
         ui.label("Your player");
         ui.add(egui::TextEdit::singleline(&mut st.new_ask.human).id(wid("new-human")).hint_text("the human's side, for example Navy").desired_width(160.0));

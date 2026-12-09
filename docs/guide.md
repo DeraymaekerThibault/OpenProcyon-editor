@@ -510,13 +510,18 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
 
 1. Open or make a mod, then click the "Missions" tab.
 2. Type an id next to "New mission", for example `my_mission`. More boxes appear below it:
+   - "On map": the map the mission is played on. "a new blank map" (the default) starts an empty map of the mission's own. Or
+     pick an existing map from the list the Maps tab shows, for example one of your game's: the mission's own map then builds on
+     it (it `extends` it), so the map you picked is not changed. Save a map you made or changed before you pick it: Create
+     stays greyed out until it is saved. When the mod already has a map with the mission's id, the box shows "its map" and the
+     mission is played on that map.
    - "Your player": the name of the side you fly, for example `Navy`. It becomes the mission's first player and the human's
      start.
    - "Ending": how the mission ends, one of the game's ending templates that a mission without areas or points yet can use:
      "Sink a group to win" or "Survive a time to win" (lost when your group is sunk first). Fill in the boxes it shows; those
      marked `*` are needed. A box that asks for a group takes a player's name: a name that is not your player becomes a second player (an enemy, until "Alliances" says otherwise).
 3. Click "Create". It is greyed out, with the reason under it and in its tooltip, until the id, your player and the ending are
-   given. The mission opens on "Rules and plan" with its players, the ending's rules and task, and the map. Endings that need an
+   given. The mission opens on "Rules and plan" with its players, the ending's rules and task, and its map. Endings that need an
    area or a point ("Reach a point", "Escort to a gate") are added later with "+ Template" once the mission has them.
 
 ### Ships, players and groups
