@@ -42,6 +42,6 @@ engine's `game/Cargo.toml` at the pinned tag or commit.
 - `tools/check.sh` is the validation gate: `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test`. It prints
   `GATE OK` and must pass before every commit.
 - `.github/workflows/ci.yml` runs on every push and pull request: job `gate` runs `tools/check.sh` (and requires `GATE OK`).
-  For pictures of the editor, run `tools/synthetic_mod.py` and `tools/shot.sh` locally (our synthetic box ship only, never game content). A weekly job builds against the engine's `main`.
+  For pictures of the editor, run `tools/synthetic_mod.py` and `tools/shot.sh` locally (our synthetic box ship only, never game content); CI no longer starts the editor, so startup and drawing are checked only that way. A weekly job builds against the engine's `main`.
 - `.github/workflows/release.yml` builds the Windows and Linux downloads for a `v*` tag or by hand and uploads them as artifacts; it
   publishes nothing. How a release is made, and that only the maintainer tags: `docs/releasing.md`.
