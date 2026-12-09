@@ -512,7 +512,9 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
 2. Type an id next to "New mission", for example `my_mission`. More boxes appear below it:
    - "On map": the map the mission is played on. "a new blank map" (the default) starts an empty map of the mission's own. Or
      pick an existing map from the list the Maps tab shows, for example one of your game's: the mission's own map then builds on
-     it (it `extends` it), so the map you picked is not changed.
+     it (it `extends` it), so the map you picked is not changed. Save a map you made or changed before you pick it: Create
+     stays greyed out until it is saved. When the mod already has a map with the mission's id, the box shows "its map" and the
+     mission is played on that map.
    - "Your player": the name of the side you fly, for example `Navy`. It becomes the mission's first player and the human's
      start.
    - "Ending": how the mission ends, one of the game's ending templates that a mission without areas or points yet can use:
