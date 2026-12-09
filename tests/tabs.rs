@@ -1101,3 +1101,25 @@ fn maps_are_grouped_by_kind_and_a_mission_takes_the_ship_and_greys_out_the_lobby
     assert!(args.iter().any(|a| a.to_string_lossy().starts_with("map=open_sea;") && a.to_string_lossy().ends_with(";fleet=Ship_Retail")), "{args:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The maintainer's report: "New ship..." and "New base..." opened under the list ran below the window. The list now makes room.
+#[test]
+fn the_new_ship_and_new_base_sections_stay_in_the_window_when_opened() {
+    let (root, assets, m) = world("new_sections_room");
+    let import = assets.clone();
+    let height = 700.0;
+    let mut rig = Rig::new((1000.0, height), (open(&m, &assets), openprocyon_editor::ships_panel::State::default(), Focus::default()), move |ui, (ps, st, focus)| {
+        openprocyon_editor::ships_panel::tab(ui, st, ps, focus, Some(&import));
+    });
+    rig.settle();
+    rig.click_text("New ship...");
+    rig.settle();
+    rig.click_text("New base...");
+    rig.settle();
+    let last = "New base from your own model (.glb)...";
+    let bottom = rig.texts().iter().find(|d| d.text == last).unwrap_or_else(|| panic!("no {last:?}")).rect.max.y;
+    assert!(bottom <= height, "the last button of New base ends at {bottom}, the window at {height}");
+    let row = rig.texts().iter().find(|d| d.text.starts_with("Ship_Retail")).map(|d| d.rect.max.y);
+    assert!(row.is_some_and(|y| y <= height), "a ship of the list still shows: {row:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
