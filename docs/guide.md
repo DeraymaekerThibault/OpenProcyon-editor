@@ -67,7 +67,7 @@ You can make and edit a mod while a line still has a flag. Without an imported g
 nothing to show, and without the game you cannot play-test.
 
 The Start screen also has "Check GitHub for a newer editor at start". A downloaded editor then asks GitHub once at start whether
-a newer release exists, and the bottom line of the window links to it. Untick it and the editor asks nothing.
+a newer release exists, and a blue "vX.Y.Z available" badge at the bottom right of the window opens its page. Untick it and the editor asks nothing.
 
 ## 2. How the editor thinks
 
