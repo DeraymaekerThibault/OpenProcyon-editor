@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use openprocyon::authoring::{
-    ClassRole, SceneryKind, check_mod, class_kind, class_role, class_tables, is_armed, overlay_into, read_map, read_merged, resolved_ship, scenery_types,
+    ClassRole, SceneryKind, check_mod, class_kind, class_role, class_tables, is_armed, overlay_into, read_map, read_merged, resolved_ship, scenery_types, split_group,
 };
 use openprocyon_editor::edit::{Edit, pointer};
 use openprocyon_editor::project::Project;
@@ -36,8 +36,9 @@ fn bullet(wood: [f64; 5]) -> Value {
 }
 
 /// A synthetic import: an armed asteroid class (no model of its own, its geometry.json, the scenery model it is drawn with, a gun),
-/// a map pairing it with that model, its entries in the class tables, and a guns and a bullets table (a small gun and a mortar,
-/// each with its bullet). Returns (temp root, import, mod folder).
+/// a ship class (its geometry.json and one mount with the small gun), a map pairing the asteroid with its model, the asteroid's
+/// entries in the class tables, and a guns and a bullets table (a small gun and a mortar, each with its bullet). Returns (temp root,
+/// import, mod folder).
 fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("procyon-editor-scenario-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -48,7 +49,8 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         json!({"points": 0, "scene": "rock_big", "guns": {"M1": {"gun": "Gun_S", "arc_deg": 90, "pos": [0, 0, 1], "rot": [0, 0, 0]}}}),
     );
     put(&assets, "ships/Asteroid_Rock_Armed/geometry.json", json!({"Hull": {"aabb": [[-1, -1, -1], [1, 1, 1]], "tris": []}}));
-    put(&assets, "ships/Ship_A/ship.json", json!({"points": 10}));
+    put(&assets, "ships/Ship_A/ship.json", json!({"points": 10, "guns": {"M1": {"gun": "Gun_S", "arc_deg": 90, "pos": [0, 0, 1], "rot": [0, 0, 0]}}}));
+    put(&assets, "ships/Ship_A/geometry.json", json!({"Hull": {"aabb": [[-1, -1, -1], [1, 1, 1]], "tris": []}}));
     put(&assets, "maps/m1/map.json", json!({"objects": [{"type": "Asteroid_Rock_Armed", "scene": "rock_big", "pos": [0, 0, 0]}]}));
     put(&assets, "data/collision.json", json!({"Asteroid_Rock_Armed": {"min": [-3, -3, -3], "max": [3, 3, 3]}, "Other": {"min": [-1, -1, -1], "max": [1, 1, 1]}}));
     put(&assets, "data/scenery.json", json!({"Asteroid_Rock_Armed": {"scene_origin": [0, 0, 1]}}));
@@ -160,5 +162,114 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
     let (b, bp) = (&bullets["Bullet_Mortar_Big"], &bullets["Bullet_Mortar"]);
     assert_eq!(b.damage["Wood"], [30.0, 40.0, 0.0, 0.0, 0.0]);
     assert_eq!((b.lifetime, bp.lifetime), (4.0, 4.0), "inherited");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// #96: a whole modder task across tabs (a new ship based on one of the game's, one value changed and one gun swapped, used in a new
+/// mission for a player with a rule that names it), through the functions the panels call, checked by what the engine reports.
+///
+/// No step needs a hand-written file. Where a widget hands the panel an edit (the ship form's field, a rule item's field), the test
+/// writes that one edit itself, as the first scenario does for the weapons form. The Missions tab's "New mission" always makes a new
+/// map of the mission's own (it passes no map to start from), so the mission is not put on the import's map `m1`.
+#[test]
+fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
+    use openprocyon_editor::mission::doc as mdoc;
+    use openprocyon_editor::mission::doc::MediaTable;
+    use openprocyon_editor::mission::project::{self as mproject, NewMission};
+    use openprocyon_editor::mission::rules::{self, Target};
+    use openprocyon_editor::mission::rules_view as rv;
+    use openprocyon_editor::mission::{ships, speech};
+    use openprocyon_editor::schema_form::{self as sf, Schema};
+
+    let (root, assets, m) = setup("mission");
+    let (mut p, _) = Project::create(&m, Some(assets.clone())).unwrap();
+
+    // 1. Ships & bases: "New ship..." based on Ship_A; its form changes the points; the 3D view fits the mortar on M1. Not saved yet.
+    let id = "Ship_A_Mk2".to_string();
+    ships_panel::new_ship_extending(&mut p, &id, "Ship_A").unwrap();
+    p.apply_form(&ship_rel(&id), &format!("Edit {id}"), vec![Edit::set(pointer(&["points"]), json!(25))], false).unwrap();
+    let (mut view, mut link) = (ship_view::ShipView::default(), ships_panel::Linked::default());
+    ships_panel::show_in_3d(&p, &id, &mut view, &mut link).unwrap();
+    view.commit("Fit Gun_Mortar on M1", vec![ship_view::place::set_gun("M1", "Gun_Mortar")]).unwrap();
+    assert_eq!(ships_panel::sync_view(&mut p, &mut view, &link), None);
+
+    // 2. Missions tab: "New mission" (its own new map), the human's player Navy, the ending "Survive a time to win" for Navy
+    let mid = "pebble_run";
+    let ask = NewMission { human: "Navy".into(), ending: Some("survive".into()), params: [("group".to_string(), "Navy".to_string())].into() };
+    mproject::new_mission_asked(&mut p, mid, None, &ask).unwrap();
+    // the ships section: its type picker offers the new, unsaved ship; "Add ship" adds one of it for Navy
+    let types = ships::ship_types(&p);
+    assert!(types.contains(&id), "the type picker offers the unsaved ship: {types:?}");
+    let mission = mproject::merged_mission(&p, mid).unwrap().clone();
+    let (ty, owner) = ships::new_ship_defaults(&mission, &types, &ships_panel::mod_ship_ids(&p)).expect("Add ship is offered");
+    assert_eq!(owner, "Navy");
+    assert_eq!(ty, id, "Add ship starts with the mod's own new class, so the type picker is not needed");
+    let at = ships::add_ship(&mut p, mid, &ty, &owner).unwrap();
+    let ship_name = mdoc::ships(mproject::merged_mission(&p, mid).unwrap())[at][mdoc::SHIP_NAME].as_str().unwrap().to_string();
+    // the rules view: "New rule", renamed; "Add condition" Group Destroyed, its group field set to Navy's new ship; "Add action" End
+    // Game, its message a new entry of the Messages section
+    let rel = mproject::rules_rel(&p, mid).unwrap();
+    let t = Target::of(&rel);
+    let schema = Schema::engine();
+    let r = rv::add_rule(&mut p, mid, &rel).unwrap();
+    rv::rename_rule(&mut p, &rel, r, "Flagship lost").unwrap();
+    rules::add_item(&mut p, &t, r, true, sf::new_item(schema.find(true, "Group Destroyed").expect("a Type of the rule schema"))).unwrap();
+    let field = |list: bool, name: &str| format!("{}{}", mdoc::rule_item_pointer(r, list, 0), pointer(&[name]));
+    let spec = sf::join_spec("Navy", Some(&ship_name));
+    p.apply_form(&rel, "Edit condition", vec![Edit::set(field(true, "Group Name"), json!(spec))], false).unwrap();
+    speech::add_entry(&mut p, mid, MediaTable::Messages, "flagship_lost").unwrap();
+    speech::set_field(&mut p, mid, MediaTable::Messages, "flagship_lost", None, Some(json!("The flagship is lost."))).unwrap();
+    rules::add_item(&mut p, &t, r, false, sf::new_item(schema.find(false, "End Game").expect("a Type of the rule schema"))).unwrap();
+    p.apply_form(&rel, "Edit action", vec![Edit::set(field(false, "Loser - Custom Message String ID"), json!("flagship_lost"))], false).unwrap();
+
+    // 3. Save
+    let report = p.save();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+    // 4. the engine's mod check, and the mission check `--check-mission` runs (on the overlay the game builds, its ships looked up there)
+    let findings = check_mod(&m, Some(&assets));
+    assert!(findings.is_empty(), "{:#?}", findings.iter().map(|f| format!("{:?} {} {} {}", f.level, f.file, f.path, f.message)).collect::<Vec<_>>());
+    let game = root.join("game");
+    overlay_into(&assets, std::slice::from_ref(&m), &game).unwrap();
+    // `--check-mission` is `rules::cli::check_map` over the game's asset tree: `check_map_in` with the overlay to look ships up in (the
+    // synthetic import has no sound folder, so sounds are not looked up)
+    let sound = |_: &str| false;
+    let problems = openprocyon::rules::cli::check_map_in(&game.join("maps").join(mid), Some((&game, &sound))).unwrap();
+    assert!(problems.is_empty(), "{:#?}", problems.iter().map(ToString::to_string).collect::<Vec<_>>());
+    // the same check on a copy of the mission whose ship names a class that does not exist reports it: the ships are looked up
+    let probe = root.join("probe").join(mid);
+    std::fs::create_dir_all(&probe).unwrap();
+    for f in ["map", "media"] {
+        std::fs::copy(game.join("maps").join(mid).join(format!("{f}.json")), probe.join(format!("{f}.json"))).unwrap();
+    }
+    let mut bogus = read_merged(&game, &format!("maps/{mid}/mission.json")).unwrap();
+    bogus["ships"][0]["type"] = json!("No_Such_Ship");
+    std::fs::write(probe.join("mission.json"), bogus.to_string()).unwrap();
+    let problems = openprocyon::rules::cli::check_map_in(&probe, Some((&game, &sound))).unwrap();
+    assert!(problems.iter().any(|p| p.to_string().contains("No_Such_Ship")), "{:#?}", problems.iter().map(ToString::to_string).collect::<Vec<_>>());
+    // and what the Missions tab shows (`checks::run`, the engine's `authoring::check_mission`), on the files as the game reads them
+    let read = |f: &str| read_merged(&game, &format!("maps/{mid}/{f}.json")).unwrap();
+    let shown = openprocyon_editor::checks::run(&read("mission"), &read("map"), &read("media"));
+    assert!(shown.is_empty(), "{:#?}", shown.iter().map(ToString::to_string).collect::<Vec<_>>());
+
+    // 5. read back through the engine: the game lists the mission, the human flies the new ship (Navy's only one), the ship resolves with
+    //    the changed value and the swapped gun, and a rule's group field names it
+    let listed = openprocyon::campaign::custom_missions_in(std::slice::from_ref(&m), &game.join("maps"));
+    assert!(listed.iter().any(|c| c.id == mid), "{:?}", listed.iter().map(|c| &c.id).collect::<Vec<_>>());
+    let mission = read("mission");
+    let mut placed = mission["ships"].as_array().cloned().unwrap_or_default();
+    let flown = openprocyon::campaign::human_ship(&mut placed, &mission["player_start"], None);
+    let ship = placed.iter().find(|s| s["id"].as_i64() == Some(flown)).expect("a ship of the mission");
+    assert_eq!((ship["type"].as_str(), ship["group"].as_str(), ship["name"].as_str()), (Some(id.as_str()), Some("Navy"), Some(ship_name.as_str())), "{mission}");
+    let class = resolved_ship(&game, &id).unwrap();
+    assert_eq!(class.points.value, 25, "the changed value");
+    assert_eq!(class.mounts.iter().map(|m| (m.label.as_str(), m.gun.as_str())).collect::<Vec<_>>(), [("M1", "Gun_Mortar")], "the swapped gun");
+    let mut named = vec![];
+    openprocyon::authoring::visit_fields(&mission, &mut |f| {
+        if f.kind() == "group" && f.pointer.starts_with("/rules/") && split_group(f.text) == ("Navy", Some(ship_name.as_str())) {
+            named.push((f.item_type(), f.role()));
+        }
+    });
+    assert_eq!(named, [("Group Destroyed", "condition")], "{mission}");
     let _ = std::fs::remove_dir_all(root);
 }
