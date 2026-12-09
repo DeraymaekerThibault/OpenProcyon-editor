@@ -545,29 +545,45 @@ pub struct Linked {
     generation: u64,
 }
 
-/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the models of [`class_models`]: the
-/// layers the view draws (and the mouse lands on) are those of the model the class is drawn with, the model's points (its gun and
-/// engine nodes) those of the model the engine derives them from. For one of your game's bases (a `geometry.json` and a scenery
-/// model, no `model.glb`) that is its scenery model and no model points: its points are all in its `ship.json`.
+/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, its hit layers as the engine builds the
+/// class from them (`authoring::class_geometry`: its `geometry.json`, else its model's), and the models of [`class_models`]: the
+/// model's points (its gun and engine nodes) are those of the model the engine derives them from, and the parts of the model the
+/// class is drawn with that are no hit layer are the view's backdrop. For one of your game's bases (a `geometry.json` and a scenery
+/// model, no `model.glb`) the layers are the geometry's, the scenery model's other parts (cranes, ...) the backdrop, and there are no
+/// model points: its points are all in its `ship.json`.
 pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String> {
     let doc = project.doc(&ship_rel(id)).ok_or_else(|| format!("{id}: not open"))?;
     loaded_from(&[&project.root, &project.dir], id, &doc.edited)
 }
 
-/// [`loaded_from_project`] for the class `id` whose merged `ship.json` is `ship`, its models looked up in `roots` in turn.
+/// [`loaded_from_project`] for the class `id` whose merged `ship.json` is `ship`, its files looked up in `roots` in turn. When the
+/// engine cannot build the layers in any root (no geometry and no readable model: the game would not load the class), the view
+/// falls back to the drawn model's parts as layers, so there is still something to look at.
 fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String> {
     let read = |p: &PathBuf| -> Result<derive::Facts, String> {
         let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
         derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))
     };
     let (drawn, points) = model_files(roots, id, ship);
-    let facts = match (&drawn, &points) {
-        (Some(d), Some(p)) if d == p => Some(read(d)?),
-        (Some(d), p) => Some(derive::Facts { layers: read(d)?.layers, points: p.as_ref().map(read).transpose()?.map(|f| f.points).unwrap_or_default() }),
-        (None, Some(p)) => Some(read(p)?),
-        (None, None) => None,
+    let same = points.is_some() && points == drawn;
+    let drawn_facts = drawn.as_ref().map(read).transpose()?;
+    let point_facts = if same { None } else { points.as_ref().map(read).transpose()? };
+    let (model_layers, model_points) = match (drawn_facts, point_facts) {
+        (Some(d), _) if same => (Some(d.layers), d.points),
+        (Some(d), p) => (Some(d.layers), p.map(|f| f.points).unwrap_or_default()),
+        (None, Some(p)) => (Some(p.layers), p.points),
+        (None, None) => (None, vec![]),
     };
-    Ok(Loaded { ship_id: id.to_string(), ship: ship.clone(), glb: drawn.or(points), facts })
+    let engine = roots.iter().find_map(|r| openprocyon::authoring::class_geometry(r, id, ship).ok());
+    let (facts, backdrop) = match (engine, model_layers) {
+        (Some(g), drawn) => {
+            let backdrop = drawn.unwrap_or_default().into_iter().filter(|m| !g.layers.iter().any(|l| l.name == m.name)).collect();
+            (Some(derive::Facts { layers: g.layers, points: model_points }), backdrop)
+        }
+        (None, Some(layers)) => (Some(derive::Facts { layers, points: model_points }), vec![]),
+        (None, None) => (None, vec![]),
+    };
+    Ok(Loaded { ship_id: id.to_string(), ship: ship.clone(), glb: drawn.or(points), facts, backdrop })
 }
 
 /// The model files of the ship class `id` whose merged `ship.json` is `ship` (saved or not), as the engine decides them
@@ -1296,6 +1312,35 @@ mod tests {
         (root, assets, m)
     }
 
+    /// One of your game's bases: a `geometry.json` and a scenery model with more mesh parts than the geometry has layers. The view's
+    /// layers (hover, sections, the "N layers" line) are exactly the geometry's, as the engine builds the class; the model's other
+    /// parts are the grey backdrop.
+    #[test]
+    fn a_game_base_shows_its_geometrys_layers_and_its_scenery_model_behind() {
+        let (root, assets, _) = setup("basegeometry");
+        write(&assets, "ships/Base_X/ship.json", r#"{"points": 0, "scene": "BaseX"}"#);
+        let tri = json!({"aabb": [[-1, 0, 0], [1, 0, 2]], "tris": [-1, 0, 0, 1, 0, 0, 0, 0, 2]});
+        write(&assets, "ships/Base_X/geometry.json", &json!({"Tower_Layer2": tri, "Hull_Main": tri}).to_string());
+        std::fs::create_dir_all(assets.join("models/bases")).unwrap();
+        std::fs::write(assets.join("models/bases/BaseX.glb"), test_glb::synthetic_with(&["Crane_Layer1", "Tower_Layer2", "Tower_Layer3"])).unwrap();
+        let ship = read_merged(&assets, &ship_rel("Base_X")).unwrap();
+        let loaded = loaded_from(&[&assets], "Base_X", &ship).unwrap();
+        let facts = loaded.facts.as_ref().expect("layers");
+        let names: Vec<&str> = facts.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["Hull_Main", "Tower_Layer2"], "the geometry's layers, sorted as the engine sorts them");
+        assert_eq!(crate::ship_view::layers_summary(loaded.facts.as_ref()), "2 layers");
+        let backdrop: Vec<&str> = loaded.backdrop.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(backdrop, ["Crane_Layer1", "Tower_Layer3"]);
+        assert!(facts.points.is_empty(), "no model of its own: its points are in ship.json");
+        assert_eq!(loaded.glb.as_deref(), Some(assets.join("models/bases/BaseX.glb").as_path()), "drawn with its scenery model");
+        // a ship with no geometry.json: its model's parts are its layers, nothing behind
+        let ship = read_merged(&assets, &ship_rel("Ship_A")).unwrap();
+        let loaded = loaded_from(&[&assets], "Ship_A", &ship).unwrap();
+        assert_eq!(loaded.facts.as_ref().map(|f| f.layers.len()), Some(1));
+        assert!(loaded.backdrop.is_empty() && !loaded.facts.unwrap().points.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn gun_names_skip_the_schema_key() {
         assert_eq!(gun_names(&json!({"$schema": "x", "G1": {}, "G2": {}})), ["G1", "G2"]);
@@ -1542,7 +1587,7 @@ mod tests {
         sync_view(&mut p, &mut view, &link);
         assert_eq!(view.ship["homing"], json!([1, 2, 3]), "one undo takes the typing back");
         // Loading anything else into the view unlinks it.
-        view.set(Loaded { ship_id: "Ship_A".into(), ship: json!({}), glb: None, facts: None });
+        view.set(Loaded { ship_id: "Ship_A".into(), ship: json!({}), glb: None, facts: None, backdrop: vec![] });
         view.commit("Move homing", vec![Edit::set("/homing", json!([9, 9, 9]))]).unwrap();
         sync_view(&mut p, &mut view, &link);
         assert_eq!(p.doc(&rel).unwrap().edited["homing"], json!([1, 2, 3]), "an unlinked view is left alone");

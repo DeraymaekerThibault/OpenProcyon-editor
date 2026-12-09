@@ -139,7 +139,10 @@ pub struct ShipView {
     /// The merged `ship.json`; edits are applied here as they are made.
     pub ship: Value,
     pub glb: Option<PathBuf>,
+    /// The hit layers (the engine's: `authoring::class_geometry`) and the model's points.
     pub facts: Option<Facts>,
+    /// The mesh parts of the drawn model that are no hit layer (a base's cranes): drawn grey behind the layers, never hovered.
+    pub backdrop: Vec<derive::Layer>,
     /// The selected point, by kind and label.
     pub selected: Option<(Kind, String)>,
     pub hovered_layer: Option<usize>,
@@ -193,6 +196,7 @@ impl Default for ShipView {
             ship: json!({}),
             glb: None,
             facts: None,
+            backdrop: vec![],
             selected: None,
             hovered_layer: None,
             hovered_point: None,
@@ -272,6 +276,7 @@ impl ShipView {
         self.base = Value::Null;
         self.glb = loaded.glb;
         self.facts = loaded.facts;
+        self.backdrop = loaded.backdrop;
         self.selected = None;
         self.hovered_layer = None;
         self.hovered_point = None;
@@ -295,6 +300,8 @@ pub struct Loaded {
     pub ship: Value,
     pub glb: Option<PathBuf>,
     pub facts: Option<Facts>,
+    /// [`ShipView::backdrop`].
+    pub backdrop: Vec<derive::Layer>,
 }
 
 /// Reads a ship from a folder (`ship.json` and `model.glb` in it), a `ship.json`, or a `.glb` (with a `ship.json` beside it if there
@@ -329,7 +336,7 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
         return Err(format!("{}: no ship.json and no model.glb found", dir.display()));
     }
     let ship_id = std::path::absolute(&dir).ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-    Ok(Loaded { ship_id, ship, glb, facts })
+    Ok(Loaded { ship_id, ship, glb, facts, backdrop: vec![] })
 }
 
 #[cfg(test)]
@@ -338,21 +345,28 @@ pub(crate) mod test_glb {
 
     /// A minimal binary glTF: one triangle mesh node `Hull_Main` and the empty nodes the hardpoint rules know, in glTF axes.
     pub fn synthetic() -> Vec<u8> {
+        synthetic_with(&[])
+    }
+
+    /// [`synthetic`] with more mesh nodes, named `extra`, each the same triangle.
+    pub fn synthetic_with(extra: &[&str]) -> Vec<u8> {
         let mut bin = vec![];
         for v in [[-1.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]] {
             for c in v {
                 bin.extend(c.to_le_bytes());
             }
         }
+        let mut nodes = vec![
+            json!({"name": "Hull_Main", "mesh": 0}),
+            json!({"name": "Gun_Mount_A", "translation": [1.0, 3.0, -2.0], "extras": {"kind": "GunPlacement"}}),
+            json!({"name": "Engine_1", "translation": [0.0, 1.0, 5.0]}),
+            json!({"name": "Tow_Front", "translation": [0.0, 1.0, -6.0]}),
+            json!({"name": "Homing", "translation": [0.0, 2.0, 0.0]}),
+        ];
+        nodes.extend(extra.iter().map(|n| json!({"name": n, "mesh": 0})));
         let doc = json!({
-            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1, 2, 3, 4]}],
-            "nodes": [
-                {"name": "Hull_Main", "mesh": 0},
-                {"name": "Gun_Mount_A", "translation": [1.0, 3.0, -2.0], "extras": {"kind": "GunPlacement"}},
-                {"name": "Engine_1", "translation": [0.0, 1.0, 5.0]},
-                {"name": "Tow_Front", "translation": [0.0, 1.0, -6.0]},
-                {"name": "Homing", "translation": [0.0, 2.0, 0.0]}
-            ],
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}],
+            "nodes": nodes,
             "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [-1.0, 0.0, 0.0], "max": [1.0, 2.0, 0.0]}],
             "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
@@ -493,7 +507,7 @@ mod tests {
     #[test]
     fn the_arc_typed_before_add_gun_is_the_arc_placed() {
         let mut v = ShipView::default();
-        v.set(Loaded { ship_id: "S".into(), ship: json!({"guns": {"A": {"gun": "G", "arc_deg": 45}}}), glb: None, facts: None });
+        v.set(Loaded { ship_id: "S".into(), ship: json!({"guns": {"A": {"gun": "G", "arc_deg": 45}}}), glb: None, facts: None, backdrop: vec![] });
         assert_eq!(v.new_arc, 45.0, "the box starts at the ship's last arc");
         v.set_guns(json!({"G": {}}), None);
         (v.new_arc, v.new_gun) = (120.0, "G".into());
@@ -508,7 +522,7 @@ mod tests {
     fn set_replaces_the_ship_and_clears_the_selection() {
         let step = Step { label: "x".into(), edits: vec![], typing: false };
         let mut v = ShipView { selected: Some((Kind::Homing, "homing".into())), pending: vec![step], ..Default::default() };
-        v.set(Loaded { ship_id: "S".into(), ship: json!({"a": 1}), glb: None, facts: None });
+        v.set(Loaded { ship_id: "S".into(), ship: json!({"a": 1}), glb: None, facts: None, backdrop: vec![] });
         assert_eq!((v.ship_id.as_str(), v.selected.is_none(), v.pending.len(), v.generation), ("S", true, 0, 1));
     }
 }

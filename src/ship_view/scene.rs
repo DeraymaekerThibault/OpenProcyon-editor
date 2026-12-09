@@ -34,6 +34,8 @@ struct HullMesh {
     layer: usize,
     /// A damaged variant of a section: faint, never highlighted.
     damage: bool,
+    /// A part of the drawn model that is no hit layer ([`ShipView::backdrop`]): grey, never highlighted.
+    backdrop: bool,
     material: Handle<StandardMaterial>,
 }
 
@@ -241,7 +243,8 @@ fn rebuild_meshes(
     for e in &old {
         commands.entity(e).despawn();
     }
-    for (i, layer) in view.facts.iter().flat_map(|f| f.layers.iter()).enumerate() {
+    let layers = view.facts.iter().flat_map(|f| f.layers.iter()).enumerate().map(|(i, l)| (i, l, false));
+    for (i, layer, backdrop) in layers.chain(view.backdrop.iter().map(|l| (usize::MAX, l, true))) {
         let damage = is_damage_layer(&layer.name);
         if damage && !view.show_damage {
             continue;
@@ -254,10 +257,16 @@ fn rebuild_meshes(
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
         // One colour per layer, spread around the hue circle.
-        let color = if damage { Color::hsla(0.0, 0.5, 0.5, 0.3) } else { Color::hsl((i as f32 * 47.0) % 360.0, 0.25, 0.62) };
+        let color = if damage {
+            Color::hsla(0.0, 0.5, 0.5, 0.3)
+        } else if backdrop {
+            Color::hsl(0.0, 0.0, 0.45)
+        } else {
+            Color::hsl((i as f32 * 47.0) % 360.0, 0.25, 0.62)
+        };
         let alpha_mode = if damage { AlphaMode::Blend } else { AlphaMode::Opaque };
         let material = materials.add(StandardMaterial { base_color: color, perceptual_roughness: 0.9, cull_mode: None, double_sided: true, alpha_mode, ..default() });
-        commands.spawn((HullMesh { layer: i, damage, material: material.clone() }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+        commands.spawn((HullMesh { layer: i, damage, backdrop, material: material.clone() }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
     }
 }
 
@@ -425,7 +434,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
 
 /// The hovered layer's mesh is lighter.
 fn highlight(view: Res<ShipView>, meshes: Query<&HullMesh>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    for m in meshes.iter().filter(|m| !m.damage) {
+    for m in meshes.iter().filter(|m| !m.damage && !m.backdrop) {
         if let Some(mut mat) = materials.get_mut(&m.material) {
             let hovered = view.hovered_layer == Some(m.layer);
             let color = Color::hsl((m.layer as f32 * 47.0) % 360.0, if hovered { 0.8 } else { 0.25 }, if hovered { 0.7 } else { 0.62 });

@@ -287,7 +287,7 @@ mod tests {
         };
         // as your game's bases are: geometry.json and a scene, no model.glb; the engine takes their points from their own folder
         put(assets.join("ships/Base_Old/ship.json"), br#"{"scene": "Base_Old", "guns": {"Tower_1": {"gun": "G", "pos": [1, 2, 3], "rot": [0, 0, 0], "arc_deg": 90}}}"#);
-        put(assets.join("ships/Base_Old/geometry.json"), b"{}");
+        put(assets.join("ships/Base_Old/geometry.json"), br#"{"Hull_Fort": {"aabb": [[0, 0, 0], [1, 1, 1]], "tris": []}}"#);
         let scenery = assets.join("models/scenery/Base_Old.glb");
         put(scenery.clone(), &std::fs::read(model_file(&root, "Base_Old.glb")).unwrap());
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
@@ -296,7 +296,9 @@ mod tests {
         // drawn with its scenery model (it was drawn with nothing before)...
         let facts = loaded.facts.as_ref().expect("the scenery model is drawn");
         assert!(loaded.glb.as_ref().is_some_and(|g| g.ends_with("models/scenery/Base_Old.glb")), "{:?}", loaded.glb);
-        assert!(facts.layers.iter().any(|l| l.name == "Hull_Fort"), "{:?}", facts.layers.iter().map(|l| &l.name).collect::<Vec<_>>());
+        // its layers are its geometry.json's, as the engine takes them
+        assert_eq!(facts.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Hull_Fort"]);
+        assert!(loaded.backdrop.iter().all(|l| l.name != "Hull_Fort"));
         // ...but the model's own nodes are no points of it: they are its ship.json's
         assert!(facts.points.is_empty() && !openprocyon::data::derive::read(&std::fs::read(&scenery).unwrap()).unwrap().points.is_empty(), "the test model has nodes");
         let hp = crate::ship_view::points::hardpoints(&loaded.ship, loaded.facts.as_ref());
