@@ -191,3 +191,45 @@ fn the_delete_list_names_missions_mines_dragons_and_the_computer_guns() {
     drop(p);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Remove on an inherited key: the saved file says it in `unset` (a ship's mount, a gun entry's key), the merged view lacks the key
+/// and the mod check stays clean.
+#[test]
+fn removing_an_inherited_key_saves_unset_and_the_check_stays_clean() {
+    let (root, base, m) = world("unset");
+    let ship = "ships/Ship_M/ship.json";
+    put(&m, ship, &json!({"extends": "Ship_A", "guns": {"M2": {"gun": "Gun_B", "arc_deg": 90, "pos": [0, 0, 0], "rot": [0, 0, 0]}}}));
+    put(&m, "data/weapons/guns.json", &json!({"Gun_N": {"extends": "Gun_A", "SoundName": "x"}, "Gun_P": {"extends": "Gun_N"}}));
+    let baseline = errors(&m, &base);
+    let mut p = Project::open(&m, Some(base.clone())).unwrap();
+    let i = p.open_doc(ship).unwrap();
+    assert!(p.docs[i].edited["guns"].get("M1").is_some(), "inherited from Ship_A");
+    // what the form's Remove on the inherited mount gives
+    let edits = openprocyon_editor::form::model::map_remove("/guns", &p.docs[i].edited["guns"], "M1");
+    p.do_step(ship, "Remove M1", edits).unwrap();
+    // a gun based on another: the inherited key removed through the tab's diff against the parent
+    let doc = p.doc(Table::Guns.rel()).cloned();
+    let doc = doc.unwrap_or_else(|| {
+        let i = p.open_doc(Table::Guns.rel()).unwrap();
+        p.docs[i].clone()
+    });
+    let view = w::entry_view(&doc, "Gun_P");
+    assert_eq!(view.shown["SoundName"], "x", "inherited from Gun_N");
+    let (e, warnings) = w::based_on_form_edits(&doc.edited["Gun_P"], &view.shown, "Gun_N", view.base.as_ref().unwrap(), &[Edit::remove("/SoundName")]).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    w::edit_entry(&mut p, Table::Guns, "Gun_P", e).unwrap();
+    let rep = p.save();
+    assert!(rep.errors.is_empty() && rep.warnings.is_empty(), "{rep:?}");
+    let file: Value = serde_json::from_slice(&std::fs::read(m.join(ship)).unwrap()).unwrap();
+    assert_eq!(file["unset"], json!(["/guns/M1"]), "{file}");
+    assert_eq!(saved(&m, Table::Guns)["Gun_P"], json!({"extends": "Gun_N", "unset": ["/SoundName"]}));
+    drop(p);
+    let mut p = Project::open(&m, Some(base.clone())).unwrap();
+    let i = p.open_doc(ship).unwrap();
+    assert!(p.docs[i].edited["guns"].get("M1").is_none() && p.docs[i].edited["guns"].get("M2").is_some(), "{}", p.docs[i].edited);
+    let t = table(&mut p, Table::Guns);
+    assert!(w::resolved(&t)["Gun_P"].get("SoundName").is_none() && w::resolved(&t)["Gun_N"]["SoundName"] == "x");
+    assert_eq!(new_errors(&m, &base, &baseline), Vec::<String>::new());
+    drop(p);
+    let _ = std::fs::remove_dir_all(&root);
+}

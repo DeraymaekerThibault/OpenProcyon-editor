@@ -14,8 +14,8 @@ use crate::edit::pointer;
 pub struct Diff {
     /// The file's content, or `None` when there is nothing to write (the document does not exist and nothing differs from `base`).
     pub file: Option<Value>,
-    /// Changes the file cannot express: a key `base` has that `edited` removed (a merge cannot delete a key).
-    /// PROVISIONAL: engine requirement: a way for an extending file to remove an inherited key.
+    /// Changes the file cannot express: a key `base` has that `edited` removed, in a file that cannot say so (a merged table: a merge
+    /// cannot delete a key; an `extends` file writes it in `unset` instead).
     pub warnings: Vec<String>,
 }
 
@@ -29,7 +29,7 @@ pub fn compute(kind: DocKind, base: &Value, edited: &Value, own: &Value, parent:
 /// whole: an entry added, deleted or changed is one diff entry; a list that cannot be written that way (an entry with no key, an
 /// order the merge cannot give) is written whole with `"merge": {"<list>": false}` and a warning.
 pub fn compute_with(rule: &dyn KeyedRule, rel: &str, kind: DocKind, base: &Value, edited: &Value, own: &Value, parent: Option<&str>) -> Diff {
-    let mut cx = Cx { sets: vec![], warnings: vec![], allow_set: false, keyed: vec![], merge_false: vec![] };
+    let mut cx = Cx { sets: vec![], warnings: vec![], allow_set: false, keyed: vec![], merge_false: vec![], unsets: None };
     if edited.is_null() {
         return Diff { file: None, warnings: vec![] };
     }
@@ -49,14 +49,16 @@ fn extends_file(rule: &dyn KeyedRule, rel: &str, base: &Value, edited: &Value, o
     let own_map = own.as_object();
     let own_parent = own_map.and_then(|m| m.get("extends")).and_then(Value::as_str);
     let parent = own_parent.or(parent);
-    // `extends`, `merge` and `set` are written by this function; the other own keys are kept.
+    // `extends`, `merge`, `set` and `unset` are written by this function; the other own keys are kept.
     let mut kept = own_map.cloned().unwrap_or_default();
     kept.shift_remove("extends");
     let own_set = kept.shift_remove("set");
     let own_merge = kept.shift_remove("merge");
-    // A file that inherits nothing is not merged with anything: nothing is keyed.
+    let own_unset = kept.shift_remove("unset");
+    // A file that inherits nothing is not merged with anything: nothing is keyed, nothing is inherited to remove.
     if parent.is_some() {
         cx.keyed = keyed::effective(rule, rel, own_merge.as_ref());
+        cx.unsets = Some(vec![]);
     }
     let body = body(base, edited, own_map.map(|_| &kept), cx);
     let mut sets: Vec<(String, Value)> = vec![];
@@ -82,7 +84,20 @@ fn extends_file(rule: &dyn KeyedRule, rel: &str, base: &Value, edited: &Value, o
             sets.push((ptr, v));
         }
     }
-    if own.is_null() && body.is_empty() && sets.is_empty() {
+    // `unset`: the file's own pointers while their key is still gone from the document (one put back is no longer removed), then
+    // the keys removed now.
+    let mut unsets: Vec<String> = match &own_unset {
+        Some(Value::Array(l)) => l.iter().filter_map(Value::as_str).filter(|p| edited.pointer(p).is_none()).map(String::from).collect(),
+        _ => vec![],
+    };
+    let mut removed_now = cx.unsets.take().unwrap_or_default();
+    removed_now.sort();
+    for ptr in removed_now {
+        if !unsets.contains(&ptr) {
+            unsets.push(ptr);
+        }
+    }
+    if own.is_null() && body.is_empty() && sets.is_empty() && unsets.is_empty() {
         return None;
     }
     let mut out = Map::new();
@@ -104,6 +119,9 @@ fn extends_file(rule: &dyn KeyedRule, rel: &str, base: &Value, edited: &Value, o
     if !sets.is_empty() {
         out.insert("set".into(), Value::Object(sets.into_iter().collect()));
     }
+    if !unsets.is_empty() {
+        out.insert("unset".into(), Value::Array(unsets.into_iter().map(Value::String).collect()));
+    }
     Some(Value::Object(out))
 }
 
@@ -116,6 +134,19 @@ struct Cx {
     keyed: Vec<(String, String)>,
     /// Keyed lists that had to be written whole: their pointers go in the file's `merge` as `false`.
     merge_false: Vec<String>,
+    /// Pointers of inherited keys the document removed, for the file's `unset`; `None`: the file cannot remove a key (a merged
+    /// table, a file that inherits nothing), the removal is a warning.
+    unsets: Option<Vec<String>>,
+}
+
+impl Cx {
+    /// The key at `path`, which the file below has, was removed.
+    fn removed(&mut self, path: &[String]) {
+        match &mut self.unsets {
+            Some(u) => u.push(pointer(path)),
+            None => self.warnings.push(removed(path)),
+        }
+    }
 }
 
 impl Cx {
@@ -162,7 +193,7 @@ fn diff_obj(base: Option<&Map<String, Value>>, edited: &Map<String, Value>, own:
                 }
                 out.insert(key.clone(), v);
             }
-            None if base.is_some_and(|b| b.contains_key(key)) => cx.warnings.push(removed(path)),
+            None if base.is_some_and(|b| b.contains_key(key)) => cx.removed(path),
             None => {}
         }
         path.pop();
@@ -170,7 +201,7 @@ fn diff_obj(base: Option<&Map<String, Value>>, edited: &Map<String, Value>, own:
     if let Some(base) = base {
         for key in base.keys().filter(|k| !edited.contains_key(*k) && !own.is_some_and(|o| o.contains_key(*k))) {
             path.push(key.clone());
-            cx.warnings.push(removed(path));
+            cx.removed(path);
             path.pop();
         }
     }
@@ -430,21 +461,31 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_inherited_key_is_a_warning_and_stays_out_of_the_file() {
+    fn a_removed_inherited_key_is_written_in_unset_and_the_engine_removes_it() {
         let base = ship();
         let mut edited = base.clone();
         edited["hull"].as_object_mut().unwrap().shift_remove("armour");
         edited.as_object_mut().unwrap().shift_remove("speed");
         edited["name"] = json!("N");
         let d = compute(DocKind::Extends, &base, &edited, &Value::Null, Some("Ship_X"));
-        assert_eq!(d.file, Some(json!({"extends": "Ship_X", "name": "N"})));
-        assert_eq!(d.warnings.len(), 2);
-        assert!(d.warnings.iter().any(|w| w.starts_with("/hull/armour")) && d.warnings.iter().any(|w| w.starts_with("/speed")), "{:?}", d.warnings);
-        // a key only the mod added can be removed again without a warning
+        assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+        let file = d.file.unwrap();
+        assert_eq!(file, json!({"extends": "Ship_X", "name": "N", "unset": ["/hull/armour", "/speed"]}));
+        assert_eq!(engine_result(REL, &base, &file, "unset"), edited);
+        // the file's own `unset` stays while the key is gone; a key put back leaves it
+        let mut back = edited.clone();
+        back["speed"] = base["speed"].clone();
+        let d = compute(DocKind::Extends, &base, &back, &file, Some("Ship_X"));
+        assert_eq!(d.file, Some(json!({"extends": "Ship_X", "name": "N", "unset": ["/hull/armour"]})));
+        // a key only the mod added can be removed again
         let own = json!({"extends": "Ship_X", "mine": 1});
         let d = compute(DocKind::Extends, &base, &base, &own, Some("Ship_X"));
         assert!(d.warnings.is_empty());
         assert_eq!(d.file, Some(json!({"extends": "Ship_X"})));
+        // a merged table cannot remove a key: still a warning
+        let d = compute(DocKind::Merged, &json!({"G": {"a": 1, "b": 2}}), &json!({"G": {"a": 1}}), &Value::Null, None);
+        assert_eq!(d.warnings.len(), 1, "{:?}", d.warnings);
+        assert!(d.file.is_none_or(|f| f.get("G").is_none_or(|g| g.get("unset").is_none())));
     }
 
     #[test]

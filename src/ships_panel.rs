@@ -801,7 +801,16 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, add_elsewhere: &[], read_only: true };
+                    let ctx = crate::form::FormCtx {
+                        base: Some(v),
+                        findings: &[],
+                        focus: None,
+                        hidden: &[],
+                        choices: &choices,
+                        add_elsewhere: &[],
+                        read_only: true,
+                        removes_inherited: false,
+                    };
                     crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
@@ -883,6 +892,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
             choices: &choices,
             add_elsewhere: ADD_ELSEWHERE,
             read_only: false,
+            removes_inherited: doc.kind == crate::project::DocKind::Extends,
         };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
@@ -1004,7 +1014,8 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             ui.text_edit_singleline(&mut st.new_id);
         });
         ui.horizontal(|ui| {
-            ui.label("Based on").on_hover_text("The new ship extends this one: it starts with all its values");
+            let (word, hover) = crate::weapons_panel::parent_label(&project_panel::schema_named("ship.schema.json"));
+            ui.label(word).on_hover_text(hover);
             let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
             egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
                 for id in listing {
@@ -1058,12 +1069,13 @@ pub fn prefixed(key: &str, edit: &crate::edit::Edit) -> crate::edit::Edit {
     crate::edit::Edit { pointer: format!("/{}{}", escape(key), edit.pointer), old: edit.old.clone(), new: edit.new.clone() }
 }
 
-/// The ship schema as the form shows it: without `extends` and `set`, the merge keywords. The form edits the merged ship (what the
-/// game sees); the project writes `extends` and `set` itself when it saves the diff, so offering them as fields would only confuse.
+/// The ship schema as the form shows it: without `extends`, `set` and `unset`, the merge keywords. The form edits the merged ship
+/// (what the game sees); the project writes them itself when it saves the diff, so offering them as fields would only confuse.
 pub fn form_schema(mut schema: Value) -> Value {
     if let Some(props) = schema["properties"].as_object_mut() {
-        props.shift_remove("extends");
-        props.shift_remove("set");
+        for k in ["extends", "set", "unset"] {
+            props.shift_remove(k);
+        }
     }
     schema
 }

@@ -229,7 +229,7 @@ pub fn entry_view(doc: &Doc, name: &str) -> EntryView {
 /// The form's `edits` of an entry based on `parent` (pointers inside the entry, made against `shown`, the entry as the game reads it)
 /// turned into edits of the entry as written, `raw`: what differs from `parent_value` (the parent as the game reads it) is written,
 /// what equals it is left out (the project's diff, as for a ship that extends another). Returns the edits (pointers inside the entry,
-/// one per top-level key that changes) and the diff's warnings (an inherited key cannot be removed).
+/// one per top-level key that changes, an inherited key removed going in the entry's `unset`) and the diff's warnings.
 pub fn based_on_form_edits(raw: &Value, shown: &Value, parent: &str, parent_value: &Value, edits: &[Edit]) -> Result<(Vec<Edit>, Vec<String>), String> {
     let mut next = shown.clone();
     for e in edits {
@@ -354,7 +354,7 @@ pub fn hidden_fields(table: Table, entry: &Value) -> Vec<String> {
     out
 }
 
-/// The label and hover text of the parent picker: the engine schema's title and description of an entry's `extends`.
+/// The label and hover text of the parent picker: the engine schema's title ("Based on") and description of `extends`.
 pub fn parent_label(schema: &Value) -> (String, String) {
     let node = crate::form::model::Node::from_schema(schema);
     match node.at("/extends") {
@@ -545,7 +545,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 ui.text_edit_singleline(st.new_name());
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label("Based on").on_hover_text(&parent_hover);
+                ui.label(&parent_word).on_hover_text(&parent_hover);
                 let current = st.new_parents[table as usize].clone();
                 egui::ComboBox::from_id_salt(("new-parent", table as usize)).selected_text(if current.is_empty() { "(pick one)" } else { current.as_str() }).show_ui(ui, |ui| {
                     for c in &choices {
@@ -659,6 +659,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         choices: &[],
                         add_elsewhere: &[],
                         read_only: false,
+                        removes_inherited: view.parent.is_some(),
                     };
                     let schema = &schemas[table as usize];
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
@@ -793,8 +794,16 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
                 ui.strong(&name);
                 let pointer = st.focus.take();
                 // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"
-                let ctx =
-                    crate::form::FormCtx { base: Some(&doc[&name]), findings: &[], focus: pointer.as_deref(), hidden: &[], choices: &[], add_elsewhere: &[], read_only: true };
+                let ctx = crate::form::FormCtx {
+                    base: Some(&doc[&name]),
+                    findings: &[],
+                    focus: pointer.as_deref(),
+                    hidden: &[],
+                    choices: &[],
+                    add_elsewhere: &[],
+                    read_only: true,
+                    removes_inherited: false,
+                };
                 crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
             });
         });
@@ -1015,9 +1024,9 @@ mod tests {
     fn the_parent_picker_reads_the_engine_schema_and_the_form_hides_extends_and_set() {
         for t in [Table::Guns, Table::Bullets] {
             let (word, hover) = parent_label(&form_schema(t));
-            assert!(!word.is_empty() && word != "extends" && !hover.is_empty(), "{t:?}: the engine's title and description: {word:?}");
+            assert!(word == "Based on" && !hover.is_empty(), "{t:?}: the engine's title and description: {word:?}");
             let hidden = hidden_fields(t, &json!({}));
-            assert!(hidden.contains(&"/extends".to_string()) && hidden.contains(&"/set".to_string()));
+            assert!(["/extends", "/set", "/unset"].iter().all(|k| hidden.contains(&k.to_string())));
         }
     }
 }
