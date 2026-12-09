@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::{ResMut, Resource};
 use bevy_egui::egui;
-use openprocyon::authoring::{ClassRole, ModEntry, SceneryKind, read_merged};
+use openprocyon::authoring::{ClassRole, ModEntry, SceneryKind, read_merged, read_resolved};
 use openprocyon::data::derive;
 use serde_json::{Value, json};
 
@@ -383,12 +383,7 @@ pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Resu
     if let Some(why) = class_name_refusal(project, id) {
         return Err(why);
     }
-    let i = project.open_new_doc(&ship_rel(id), Some(parent), Value::Null)?;
-    // Part of the creation, not an undo step.
-    for (key, v) in parent_folder_keys(project, parent, &project.docs[i].edited) {
-        project.docs[i].edited[key] = v;
-    }
-    Ok(())
+    project.open_new_doc(&ship_rel(id), Some(parent), Value::Null).map(|_| ())
 }
 
 /// Every name a new class cannot take: a class's ([`project_ship_ids`]), a `ships/<name>` folder's (with or without a ship.json, in
@@ -557,29 +552,6 @@ pub fn release_view(st: &mut State, view: &mut ShipView, link: &mut Linked) {
     }
 }
 
-/// The `model` / `geometry` a ship based on `parent` names so it uses the parent's files: `extends` copies the parent's keys, not its
-/// folder, and a ship that names none uses its own folder's (docs/data-format.md, "ship.json keys"). Leaves out a key the parent
-/// (`parent_ship`, its merged file) names already, which is inherited, and a key whose file (`model.glb`, `geometry.json`) the
-/// parent's folder does not have: the engine then draws the ship with the scenery model its inherited `scene` names, or builds the
-/// geometry from the model, as it does the parent's.
-pub(crate) fn parent_folder_keys(project: &Project, parent: &str, parent_ship: &Value) -> Vec<(&'static str, Value)> {
-    let dirs = [Some(&project.dir), Some(&project.root), project.import.as_ref()];
-    let has = |file: &str| dirs.into_iter().flatten().any(|d| d.join("ships").join(parent).join(file).is_file());
-    [("model", "model.glb"), ("geometry", "geometry.json")].into_iter().filter(|(k, file)| !parent_ship[*k].is_string() && has(file)).map(|(k, _)| (k, json!(parent))).collect()
-}
-
-/// What is below a ship's document, as Revert and the form's Reset take it back to: its `base`, plus, for a ship based on another,
-/// the parent's [`parent_folder_keys`], which the ship cannot do without.
-fn below(project: &Project, doc: &Doc) -> Value {
-    let mut base = doc.base.clone();
-    if let (Some(parent), false, true) = (doc.parent.as_deref(), doc.is_retail_layer(), base.is_object()) {
-        for (key, v) in parent_folder_keys(project, parent, &doc.base) {
-            base[key] = v;
-        }
-    }
-    base
-}
-
 // ---------------------------------------------------------------- the 3D link
 
 /// Which project ship the 3D view shows, so its edits go to that document. Cleared by loading anything else into the view.
@@ -720,11 +692,7 @@ fn refresh_guns(project: &Project, view: &mut ShipView) {
     }
     view.set_guns((*project_guns(project)).clone(), Some(&project.root));
     // your game's guns, resolved alike, so the picker can tell the mod's own guns and changed ones
-    let base = match project.doc(GUNS_REL) {
-        Some(d) => d.base.clone(),
-        None => project.import.as_deref().and_then(|i| read_merged(i, GUNS_REL).ok()).unwrap_or(Value::Null),
-    };
-    view.guns_base = crate::project::read::resolved(&base);
+    view.guns_base = project.import.as_deref().and_then(|i| read_resolved(i, GUNS_REL).ok()).unwrap_or(Value::Null);
     view.guns_from = Some(key);
 }
 
@@ -744,12 +712,11 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             let import = import.filter(|i| i.join(ship_rel(id)).is_file()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
             let ship = read_merged(import, &ship_rel(id)).map_err(|e| e.to_string())?;
             let loaded = loaded_from(&[import], id, &ship)?;
-            let import = Some(import);
             view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop));
             view.set(loaded);
-            let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| crate::project::read::resolved(&g));
+            let guns = read_resolved(import, GUNS_REL).unwrap_or(Value::Null);
             view.guns_base = guns.clone();
-            view.set_guns(guns, import);
+            view.set_guns(guns, Some(import));
             view.guns_from = None;
             *link = Linked::default();
             Ok(())
@@ -1106,7 +1073,6 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let mut revert = false;
     let mut ask_delete = false;
     let deletable = can_delete(project, &id);
-    let below = below(project, &project.docs[i]);
     let name = crate::ship_name::current(project, &id);
     let shown = crate::ship_name::shown(project, &id);
     let mut name_commit = None;
@@ -1115,11 +1081,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         ui.strong(format!("{id}{}", if doc.dirty { " (unsaved)" } else { "" }));
         let (note, how) = doc_note(doc, &id);
         ui.label(note).on_hover_text(how);
-        let can_revert = {
-            let mut d = doc.clone();
-            d.base = below.clone();
-            d.can_revert()
-        };
+        let can_revert = doc.can_revert();
         if can_revert || deletable {
             ui.horizontal(|ui| {
                 if can_revert
@@ -1149,7 +1111,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 .filter(|p| !pointer.as_deref().is_some_and(|f| f == p || f.starts_with(&format!("{p}/"))))
                 .collect(),
         };
-        let inherited = (!below.is_null()).then_some(&below);
+        let inherited = (!doc.base.is_null()).then_some(&doc.base);
         let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
         let ctx = crate::form::FormCtx {
             base: inherited,
@@ -1175,9 +1137,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     {
         st.status = e;
     }
-    // `below`, not `revert_file`: a ship based on another keeps the parent's model
-    let label = if project.docs[i].is_retail_layer() { format!("Revert {rel} to the original") } else { format!("Revert {rel} to its parent") };
-    if revert && let Err(e) = project.do_step(&rel, &label, vec![crate::edit::Edit::set("", below)]) {
+    if revert && let Err(e) = project.revert_file(&rel) {
         st.status = e;
     }
     if ask_delete {
@@ -1572,6 +1532,7 @@ mod tests {
     #[test]
     fn a_new_ship_extends_a_parent_and_is_written_after_a_change() {
         let (root, assets, m) = setup("extend");
+        std::fs::write(assets.join("ships/Ship_B/geometry.json"), "{}").unwrap();
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         assert!(new_ship_extending(&mut p, "bad/id", "Ship_A").is_err());
         assert!(new_ship_extending(&mut p, "Ship_A", "Ship_B").is_err(), "exists");
@@ -1581,15 +1542,14 @@ mod tests {
         assert_eq!(p.doc(&rel).unwrap().edited["points"], 10);
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), &list_ship_ids(&assets), "");
         assert!(rows.iter().any(|r| r.id == "Ship_A2" && r.status == ShipStatus::New && r.unsaved));
-        // the parent names no model: the new ship names the parent's, or its own (empty) folder would be looked in; the parent has
-        // no geometry.json, so none is named (the engine builds it from the model)
+        // the parent names no model: the engine's merge gives the new ship the parent's (its own folder has none); the parent has no
+        // geometry.json, so none is named (the engine builds it from the model). Both are below the document, as Revert goes back to.
         assert_eq!((&p.doc(&rel).unwrap().edited["model"], &p.doc(&rel).unwrap().edited["geometry"]), (&json!("Ship_A"), &Value::Null));
-        // what Revert and Reset go back to keeps the model
-        assert_eq!(below(&p, p.doc(&rel).unwrap()), p.doc(&rel).unwrap().edited);
+        assert_eq!(p.doc(&rel).unwrap().base, p.doc(&rel).unwrap().edited);
         p.do_edits(&rel, "Edit", vec![Edit::set("/physics/MaxSpeed", json!(12))]).unwrap();
         p.save();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
-        assert_eq!(saved, json!({"extends": "Ship_A", "model": "Ship_A", "physics": {"MaxSpeed": 12}}));
+        assert_eq!(saved, json!({"extends": "Ship_A", "physics": {"MaxSpeed": 12}}), "the model is inherited, not written");
         // saved, it is in the mod's extends list, yet a ship only the mod has: "added", not "changed"
         assert_eq!(p.entry().unwrap().extends, std::slice::from_ref(&rel));
         let rows = ship_rows(&list_ship_ids(&p.root), p.entry(), &p.dirty_rels(), &list_ship_ids(&assets), "");
@@ -1598,8 +1558,7 @@ mod tests {
         let doc = p.doc(&rel).unwrap();
         assert_eq!(doc_note(doc, "Ship_A2").0, "Based on Ship_A: only what differs from it is saved.");
         assert!(doc.can_revert() && !doc.is_retail_layer());
-        // a parent with its own geometry.json: it is named too
-        std::fs::write(assets.join("ships/Ship_B/geometry.json"), "{}").unwrap();
+        // a parent with its own geometry.json (written before the project was opened): it is named too
         new_ship_extending(&mut p, "Ship_B2", "Ship_B").unwrap();
         assert_eq!(p.doc(&ship_rel("Ship_B2")).unwrap().edited["geometry"], json!("Ship_B"));
         // Duplicate suggests the first free `_copy` name (a folder of that name is taken) and Create makes the copy
@@ -1613,13 +1572,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A copy of an armed asteroid under a name the engine reads otherwise inherits `takes_owner` and `armed` (the engine's
-    /// `authoring::extend`): they are below its document, so the file never repeats them, a key set to another value is written, and
-    /// one set back to the inherited value leaves the file. Reopened, nothing is unsaved.
+    /// A copy of an armed asteroid under a name the engine reads otherwise inherits `takes_owner` and `armed`, and the `model` /
+    /// `geometry` of its parent's folder files (the engine's `authoring::extend`): they are below its document, so the file never
+    /// repeats them, a key set to another value is written, and one set back to the inherited value leaves the file. Reopened,
+    /// nothing is unsaved.
     #[test]
     fn a_copy_saves_only_the_kind_keys_it_sets_itself() {
         let (root, assets, m) = setup("kind-keys");
         write(&assets, "ships/Asteroid_Rock_Armed/ship.json", r#"{"points": 0, "scene": "rock"}"#);
+        write(&assets, "ships/Asteroid_Rock_Armed/geometry.json", "{}");
+        std::fs::write(assets.join("ships/Asteroid_Rock_Armed/model.glb"), test_glb::synthetic()).unwrap();
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         let id = copy_suggestion(&p, "Asteroid_Rock_Armed");
         new_ship_extending(&mut p, &id, "Asteroid_Rock_Armed").unwrap();
@@ -1627,14 +1589,16 @@ mod tests {
         let file = || -> Value { serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap() };
         let edited = p.doc(&rel).unwrap().edited.clone();
         assert_eq!((&edited["takes_owner"], &edited["armed"]), (&json!(true), &json!(true)), "inherited: {edited}");
+        assert_eq!((&edited["model"], &edited["geometry"]), (&json!("Asteroid_Rock_Armed"), &json!("Asteroid_Rock_Armed")), "inherited: {edited}");
         p.do_edits(&rel, "Edit", vec![Edit::set("/points", json!(3))]).unwrap();
         assert!(p.save().errors.is_empty());
         assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3}));
         // reopened: nothing to save, and the inherited keys are still shown
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         p.open_doc(&rel).unwrap();
         assert!(p.dirty_rels().is_empty() && !p.doc(&rel).unwrap().dirty);
         assert_eq!(p.doc(&rel).unwrap().edited["takes_owner"], json!(true));
+        assert_eq!(p.doc(&rel).unwrap().edited["geometry"], json!("Asteroid_Rock_Armed"));
         let report = p.save();
         assert!(report.written.is_empty() && report.errors.is_empty(), "{report:?}");
         // a kind key of its own is written; undo takes it out of the file, redo puts it back
@@ -1651,6 +1615,29 @@ mod tests {
         p.do_edits(&rel, "Edit", vec![Edit::set("/takes_owner", json!(true))]).unwrap();
         assert!(p.save().errors.is_empty());
         assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3, "kind": "base"}));
+        // the same for the inherited geometry: another value is written, the inherited one leaves the file
+        p.do_edits(&rel, "Edit", vec![Edit::set("/geometry", json!("Ship_A"))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file()["geometry"], json!("Ship_A"));
+        p.do_edits(&rel, "Edit", vec![Edit::set("/geometry", json!("Asteroid_Rock_Armed"))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3, "kind": "base"}));
+        // a class with a scene of its own inherits neither key (the engine's merge): they are not below it either, so an edit saves
+        // no `unset` for them
+        drop(p);
+        let own = json!({"extends": "Asteroid_Rock_Armed", "scene": "other_rock"});
+        write(&m, "ships/Rock_Own_Scene/ship.json", &own.to_string());
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        let rel = ship_rel("Rock_Own_Scene");
+        p.open_doc(&rel).unwrap();
+        let doc = p.doc(&rel).unwrap();
+        for key in ["model", "geometry"] {
+            assert!(doc.base.get(key).is_none() && doc.edited.get(key).is_none(), "{key}: {} / {}", doc.base, doc.edited);
+        }
+        p.do_edits(&rel, "Edit", vec![Edit::set("/points", json!(4))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
+        assert_eq!(saved, json!({"extends": "Asteroid_Rock_Armed", "scene": "other_rock", "points": 4}));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -34,7 +34,7 @@ pub struct SceneryType {
     /// `has_collision` as the scan found it: an entry inherited through `extends` (the overlay writes it) counts.
     pub scanned_collision: bool,
     pub has_docks: bool,
-    /// What the engine says the type is (`ClassKind::in_root`: its class's kind keys, else the class it extends, else its name);
+    /// What the engine says the type is (`authoring::SceneryType::class_kind`: its class's kind, else its name);
     /// `None` for a type the engine does not list (a model of the mod's own), which is what its name says ([`SceneryType::kind`]).
     pub class_kind: Option<ClassKind>,
 }
@@ -98,7 +98,7 @@ pub fn scan(root: &Path) -> Catalogue {
     let mut scenery: Vec<SceneryType> = openprocyon::authoring::scenery_types(root)
         .into_iter()
         .map(|t| SceneryType {
-            class_kind: Some(ClassKind::in_root(root, &t.name)),
+            class_kind: Some(t.class_kind),
             // a type no map pairs with a scene yet (a new scenery class) is offered with its class's
             scenes: if t.scenes.is_empty() { t.class_scene.into_iter().collect() } else { t.scenes },
             name: t.name,

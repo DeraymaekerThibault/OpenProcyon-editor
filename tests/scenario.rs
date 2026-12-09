@@ -72,7 +72,7 @@ fn new_weapon(p: &mut Project, table: Table, name: &str, parent: &str) {
 fn form_edit(p: &mut Project, table: Table, name: &str, field: &str, value: Value) {
     let i = p.open_doc(table.rel()).unwrap();
     let doc = &p.docs[i];
-    let view = w::entry_view(doc, name);
+    let view = w::entry_view(p, doc, name);
     let (parent, parent_value) = (view.parent.clone().unwrap(), view.base.clone().unwrap());
     let (edits, warnings) = w::based_on_form_edits(&doc.edited[name], &view.shown, &parent, &parent_value, &[Edit::set(pointer(&[field]), value)]).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -93,7 +93,7 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
     new_weapon(&mut p, Table::Guns, "Gun_Mortar_Long", "Gun_Mortar");
     form_edit(&mut p, Table::Guns, "Gun_Mortar_Long", "MaximumRange_Range", json!(900));
     let i = p.open_doc(Table::Guns.rel()).unwrap();
-    let view = w::entry_view(&p.docs[i], "Gun_Mortar_Long");
+    let view = w::entry_view(&p, &p.docs[i], "Gun_Mortar_Long");
     let raw = p.docs[i].edited["Gun_Mortar_Long"].clone();
     let (pick, warnings) = w::bullet_pick_edits(&view, &raw, "Gun_Mortar_Long", "BulletTypeName_Primary", "Bullet_Mortar_Big").unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -121,11 +121,14 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
     let report = p.save();
     assert!(report.errors.is_empty(), "{:?}", report.errors);
 
-    // the copy is one file: no per-class table of the mod has an entry for it
+    // the copy is one small file: no per-class table of the mod has an entry for it, and its ship.json names no model or geometry
+    // (the parent's geometry.json comes through `extends`)
     for rel in class_tables() {
         let file: Value = std::fs::read(m.join(rel)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
         assert!(file.get(&id).is_none(), "{rel} of the mod has an entry for {id}");
     }
+    let file: Value = serde_json::from_slice(&std::fs::read(m.join(ship_rel(&id))).unwrap()).unwrap();
+    assert!(file.get("model").is_none() && file.get("geometry").is_none(), "{file}");
 
     // 4. the engine's mod check: no problems
     let findings = check_mod(&m, Some(&assets));
