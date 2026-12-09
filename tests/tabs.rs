@@ -1119,5 +1119,7 @@ fn the_new_ship_and_new_base_sections_stay_in_the_window_when_opened() {
     let last = "New base from your own model (.glb)...";
     let bottom = rig.texts().iter().find(|d| d.text == last).unwrap_or_else(|| panic!("no {last:?}")).rect.max.y;
     assert!(bottom <= height, "the last button of New base ends at {bottom}, the window at {height}");
+    let row = rig.texts().iter().find(|d| d.text.starts_with("Ship_Retail")).map(|d| d.rect.max.y);
+    assert!(row.is_some_and(|y| y <= height), "a ship of the list still shows: {row:?}");
     let _ = std::fs::remove_dir_all(&root);
 }

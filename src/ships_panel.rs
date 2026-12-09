@@ -903,7 +903,8 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
     }
 }
 
-/// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
+/// The left column of the tab: filter, the ship list, and "New ship..." and "New base..." in their own scroll area under it (its
+/// messages go to the window's status line).
 fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], kinds: &[(ClassRole, usize)], rows: &[ShipRow], height: f32) {
     let top = ui.cursor().top();
     if ps.project.is_none() {
@@ -926,7 +927,8 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
         delete: Some("Delete ship..."),
     };
-    // the filter box above the list, and the sections below it at their last height: an opened section pushes the list up
+    // the filter box above the list (40 px: entity_list's filter row and gaps), and the sections below it at their last height:
+    // an opened section pushes the list up (one frame late, while it opens)
     let list_height = (height - (ui.cursor().top() - top) - 40.0 - st.below_list).max(120.0);
     match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), list_height, menu) {
         Some(crate::entity_list::Act::Select(id)) => {
@@ -955,7 +957,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         None => {}
     }
     // the sections scroll on their own when even the shortest list leaves them too little room
-    let room = (height - (ui.cursor().top() - top)).max(60.0);
+    let room = (height - (ui.cursor().top() - top)).max(0.0);
     let shown = egui::ScrollArea::vertical().id_salt("ship-new-sections").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
         if ps.project.is_some() {
             new_ship_ui(ui, st, ps, listing);
