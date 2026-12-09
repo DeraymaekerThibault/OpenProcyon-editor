@@ -201,7 +201,8 @@ fn mount_form(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
             message: "Required: a gun mount needs a firing arc.".into(),
         });
     }
-    let ctx = crate::form::FormCtx { base: base.as_ref(), findings: &notes, focus: None, hidden: &hidden, choices: &[], add_elsewhere: &[], read_only: false };
+    let ctx =
+        crate::form::FormCtx { base: base.as_ref(), findings: &notes, focus: None, hidden: &hidden, choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
     let (edits, typing) = crate::form::show_typed(ui, mount_schema(), &entry, &ctx, egui::Id::new(("ship3d mount form", &view.ship_id, &h.label)));
     let edits: Vec<Edit> = edits.into_iter().map(|e| Edit { pointer: format!("{ptr}{}", e.pointer), ..e }).collect();
     commit(view, format!("Edit {}", h.label), edits, typing);

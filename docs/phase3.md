@@ -339,7 +339,7 @@ the rest is merged, the editor drops its other PROVISIONAL mirrors (`project::me
 2. The resolved ship as the loader sees it: hardpoints with their source (ship.json or model node), points, speed, mass, hit points,
    mounts after derivation. (P4, P5)
 3. `authoring::merge_rule(rel)` and the merged-path list; the parent file of an `extends` file (in the report or `read_parent`). (P3)
-4. A way for an extending file to remove an inherited key, or a statement that there is none. (P3)
+4. A way for an extending file to remove an inherited key, or a statement that there is none. (P3) Done: `unset` (OpenProcyon#919); the editor writes it.
 5. A way to move one derived engine or wake without restating the array; a `ship.json` key for boarding points. (P5)
 6. Public `mount_rotation` and its inverse, and the inverse of `data::conv`. (P5)
 7. Crew nodes of the model in `derive::Facts`; the crew node kinds as a public list. (P5)

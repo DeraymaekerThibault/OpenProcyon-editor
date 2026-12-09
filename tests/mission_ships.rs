@@ -55,6 +55,7 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     put(&assets, "maps/mission01/media.json", &json!({"speech": {}, "messages": {}, "ship_names": {}}));
     put(&assets, "ships/Ship_A/ship.json", &json!({"points": 1}));
     put(&assets, "ships/Ship_B/ship.json", &json!({"points": 1}));
+    put(&assets, "ships/Base_Navy/ship.json", &json!({"points": 0, "scene": "Base_Navy"}));
     put(&m, "mod.json", &json!({"id": "t", "name": "T", "format": 1}));
     put(&m, "maps/gates/map.json", &json!({"name": "Gates", "objects": [{"type": "Island04", "id": 10, "pos": [1, 2, 3]}, {"type": "Rock"}], "mines": [{"id": 11}]}));
     put(&m, "maps/gates/mission.json", &retail());
@@ -97,8 +98,21 @@ fn one_step(p: &mut Project, f: impl FnOnce(&mut Project)) {
 fn ship_types_come_from_the_overlay_and_the_mod() {
     let (p, _) = opened("types");
     let t = ships::ship_types(&p);
-    assert_eq!(t, ["Mine_Own", "Ship_A", "Ship_B"]);
+    assert_eq!(t, ["Mine_Own", "Ship_A", "Ship_B"], "a base's class is no ship to place");
+    // the Ships tab lists every class, ships and bases apart
+    let all = openprocyon_editor::ships_panel::project_ship_ids(&p);
+    assert!(all.contains(&"Base_Navy".to_string()));
+    let rows = openprocyon_editor::ships_panel::ship_rows(&all, None, &[], &[], "");
+    use openprocyon::authoring::SceneryKind;
+    assert_eq!(openprocyon_editor::ships_panel::kind_counts(&rows), [(SceneryKind::Other, 3), (SceneryKind::Base, 1)]);
+    assert_eq!(openprocyon_editor::ships_panel::kind_word(SceneryKind::Base), "Bases");
+    // a kind with no class left falls back to ships (else the list is empty and its switch hidden)
+    let kinds = openprocyon_editor::ships_panel::kind_counts(&rows);
+    assert_eq!(openprocyon_editor::ships_panel::shown_kind(&kinds, SceneryKind::Base), SceneryKind::Base);
+    assert_eq!(openprocyon_editor::ships_panel::shown_kind(&kinds, SceneryKind::Island), SceneryKind::Other);
     assert!(ships::unknown_type(&t, "Ship_Z") && !ships::unknown_type(&t, "Ship_A"));
+    // a mission that already places a base's class: known, not flagged as dropped
+    assert!(!ships::unknown_type(&all, "Base_Navy") && ships::unknown_type(&all, "Ship_Z"));
     assert!(!ships::unknown_type(&[], "anything"), "no import found: no warning");
 }
 
@@ -338,7 +352,7 @@ fn a_retail_mission_is_saved_as_a_diff_and_unkeyed_lists_refuse() {
 #[test]
 fn the_picker_lists_ships_first_and_a_new_ship_starts_as_a_ship_of_the_humans_side() {
     let types: Vec<String> = ["Asteroid_Large_Armed", "Base_Navy", "Island_A", "Ship_A", "Ship_B"].map(String::from).to_vec();
-    assert_eq!(ships::picker_order(&types), ["Ship_A", "Ship_B", "Base_Navy", "Asteroid_Large_Armed", "Island_A"]);
+    assert_eq!(ships::picker_order(&types), ["Ship_A", "Ship_B", "Base_Navy", "Island_A", "Asteroid_Large_Armed"]);
     // the human is Hero; no ships yet: the mod's own ship, else the first Ship_ of the import
     let m = json!({"players": ["Raiders", "Hero"], "player_start": {"name": "Hero"}, "ships": []});
     assert_eq!(ships::new_ship_defaults(&m, &types, &[]), Some(("Ship_A".to_string(), "Hero".to_string())));

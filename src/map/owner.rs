@@ -140,25 +140,14 @@ pub fn place_refusal(project: &mut Project, id: &str, ty: &str, owner: Option<us
 }
 
 /// Whether the ship class `ty` (as the mod has it now: the open document, else the overlay's file) arms an object of that type: the
-/// engine's `authoring::scenery_types` asked about a scratch folder holding only that class, so the rule stays the engine's.
+/// engine's `authoring::is_armed`.
 fn class_armed(project: &Project, ty: &str) -> bool {
     let rel = crate::ships_panel::ship_rel(ty);
     let class = match project.doc(&rel) {
-        Some(d) => d.edited.clone(),
-        None => openprocyon::authoring::read_merged(&project.root, &rel).unwrap_or(Value::Null),
+        Some(d) => Some(d.edited.clone()),
+        None => openprocyon::authoring::read_merged(&project.root, &rel).ok(),
     };
-    if !class.is_object() {
-        return false;
-    }
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = crate::overlay::scratch(&format!("base-class-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = crate::project::guard::remove_dir_all(&dir, None);
-    // the type is listed by its collision key; the class is the only file read for `armed`
-    let written = crate::project::guard::write(&dir.join(&rel), class.to_string(), None)
-        .and_then(|()| crate::project::guard::write(&dir.join("data/collision.json"), json!({ty: {}}).to_string(), None));
-    let armed = written.is_ok() && openprocyon::authoring::scenery_types(&dir).iter().any(|t| t.name == ty && t.armed);
-    let _ = crate::project::guard::remove_dir_all(&dir, None);
-    armed
+    openprocyon::authoring::is_armed(ty, class.as_ref().filter(|c| c.is_object()))
 }
 
 /// Places an object of the catalogue's type `t` at `at` on map `id` as one undo step and returns its index: [`place_refusal`] first;

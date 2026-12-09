@@ -29,21 +29,18 @@ use crate::project::Project;
 
 // ---- reading ----
 
-/// The ship classes a mission can place: the engine's `authoring::ship_classes` of the overlay (import and mod), and of the mod
-/// folder for a ship it gained since the overlay was built; sorted.
+/// The ship classes a mission or map places as ships: the engine's `authoring::ship_classes` of the overlay (import and mod), and of
+/// the mod folder for a ship it gained since the overlay was built, without the classes of scenery objects (bases, islands,
+/// asteroids, wrecks: [`crate::ships_panel::is_ship_class`]), which a map places through the scenery browser; sorted.
 pub fn ship_types(project: &Project) -> Vec<String> {
-    crate::ships_panel::project_ship_ids(project)
+    crate::ships_panel::project_ship_ids(project).into_iter().filter(|t| crate::ships_panel::is_ship_class(t)).collect()
 }
 
-/// The types in the order a picker lists them: ships first (`Ship_...`), then bases (`Base_...`), then everything else (islands,
-/// rocks, asteroids), each part sorted as `types` is. PROVISIONAL: the grouping goes by the prefix of the folder name (the naming
-/// of the retail data, docs/data-format.md); the ships' folders carry no kind of their own.
+/// The types in the order a picker lists them: ships first, then the classes of scenery objects by kind (bases, islands, asteroids,
+/// wrecks: the engine's `authoring::scenery_kind`, [`crate::ships_panel::CLASS_KINDS`]), each part sorted as `types` is.
+/// PROVISIONAL: the kind goes by the start of the class's name ([`crate::ships_panel::CLASS_KINDS`]).
 pub fn picker_order(types: &[String]) -> Vec<String> {
-    let part = |t: &String| match () {
-        () if t.starts_with("Ship_") => 0,
-        () if t.starts_with("Base_") => 1,
-        () => 2,
-    };
+    let part = |t: &String| crate::ships_panel::CLASS_KINDS.iter().position(|k| *k == crate::ships_panel::class_kind(t));
     let mut out: Vec<String> = types.to_vec();
     out.sort_by_key(part); // stable: sorted inside each part
     out
@@ -51,13 +48,13 @@ pub fn picker_order(types: &[String]) -> Vec<String> {
 
 /// What "Add ship" starts with: the owner is the human's player (`player_start.name`) when the mission has it among its players,
 /// else the first player; the type is that owner's latest ship's type, else the first ship of the mod's own `ships/` folders, else
-/// the first ship type of the import ([`picker_order`]: a `Ship_` before an island). `None` with no player or no type.
+/// the first ship type of the import ([`picker_order`]: a ship before an island). `None` with no player or no type.
 pub fn new_ship_defaults(mission: &Value, types: &[String], mod_types: &[String]) -> Option<(String, String)> {
     let players = mdoc::players(mission);
     let owner = mdoc::player_start_name(mission).filter(|n| players.contains(n)).or_else(|| players.first().copied())?;
     let own_latest = mdoc::ships(mission).iter().rev().find(|s| mdoc::ship_group(s) == Some(owner)).and_then(mdoc::ship_type).filter(|t| types.iter().any(|x| x == t));
     let ordered = picker_order(types);
-    let is_ship = |t: &&String| t.starts_with("Ship_");
+    let is_ship = |t: &&String| crate::ships_panel::is_ship_class(t);
     let ty = own_latest.map(str::to_string).or_else(|| picker_order(mod_types).iter().find(is_ship).cloned()).or_else(|| ordered.first().cloned())?;
     Some((ty, owner.to_string()))
 }
@@ -109,7 +106,7 @@ pub fn human_ship_line(mission: &Value) -> String {
     }
 }
 
-/// Whether `ty` is not among `types` (the ship would be dropped silently by the game). `types` empty (no import found) never warns.
+/// Whether `ty` is not among `types`, every class of the game and the mod (the ship would be dropped silently by the game). `types` empty (no import found) never warns.
 pub fn unknown_type(types: &[String], ty: &str) -> bool {
     !types.is_empty() && !types.iter().any(|t| t == ty)
 }
@@ -622,6 +619,8 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
     let Ok((m, _)) = open(project, &id) else { return };
     let types = ship_types(project);
     let picker_types = picker_order(&types);
+    // a ship of a base's or an island's class (which the pickers no longer offer) is still a class the game knows
+    let classes = crate::ships_panel::project_ship_ids(project);
     let players: Vec<String> = mdoc::players(m).into_iter().map(str::to_string).collect();
     let mut ops: Vec<Op> = vec![];
 
@@ -708,7 +707,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                 if let Some(t) = type_picker(ui, egui::Id::new(("ship_type", &id, i)), ty, &picker_types) {
                     ops.push(Op::ShipType(i, t));
                 }
-                if unknown_type(&types, ty) {
+                if unknown_type(&classes, ty) {
                     ui.colored_label(crate::theme::WARNING, "⚑ unknown type: the game drops this ship")
                         .on_hover_text("The types are the ships of your game and of the mod (the ships/ folders)");
                 }

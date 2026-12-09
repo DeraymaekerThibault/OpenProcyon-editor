@@ -223,7 +223,7 @@ fn merged_map(project: &crate::project::Project, id: &str) -> serde_json::Value 
 }
 
 /// The maps and ships of the open project for the pickers: the maps of the Maps tab's list ([`crate::map::project::list_maps`]) and
-/// the ships of the Ships tab's ([`crate::ships_panel::project_ship_ids`]), marked as those lists mark them. Memoised by the
+/// the ships of the Ships tab's ([`crate::ships_panel::project_ship_ids`], the ship classes only), marked as those lists mark them. Memoised by the
 /// project's cache key ([`crate::memo`]). Empty without a project (the tab plays a mod, so it shows no pickers then).
 pub fn choices(project: Option<&crate::project::Project>) -> Choices {
     let Some(project) = project else { return Choices::default() };
@@ -250,8 +250,10 @@ fn choices_now(project: &crate::project::Project) -> Choices {
         .collect();
     let in_mod = crate::ships_panel::mod_ship_ids(project);
     let (original, _) = crate::ships_panel::original_and_deletable(project);
+    // the ship the player sails: a ship class, not a base's or an island's
     let mut ships: Vec<Choice> = crate::ships_panel::project_ship_ids(project)
         .into_iter()
+        .filter(|id| crate::ships_panel::is_ship_class(id))
         .map(|id| {
             let tag = match (in_mod.contains(&id), original.contains(&id)) {
                 (true, true) => "changed",

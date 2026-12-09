@@ -1214,14 +1214,27 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_inherited_key_is_reported_by_save() {
+    fn a_removed_inherited_key_is_saved_in_unset_and_one_a_merged_table_cannot_remove_is_reported() {
         let (root, assets, m) = setup("warn");
-        let mut p = Project::open(&m, Some(assets)).unwrap();
-        p.do_edits("ships/Ship_X/ship.json", "Drop speed", vec![Edit::remove("/speed"), Edit::set("/name", json!("Y"))]).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        let ship = "ships/Ship_X/ship.json";
+        p.do_edits(ship, "Drop speed", vec![Edit::remove("/speed"), Edit::set("/name", json!("Y"))]).unwrap();
         let rep = p.save();
-        assert_eq!(rep.written.len(), 1);
+        assert_eq!((rep.written.len(), rep.warnings.len()), (1, 0), "{rep:?}");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(m.join(ship)).unwrap()).unwrap();
+        assert_eq!(file, json!({"extends": "Ship_X", "name": "Y", "unset": ["/speed"]}));
+        drop(p);
+        // opened again: the merged view lacks the key
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let i = p.open_doc(ship).unwrap();
+        assert!(p.docs[i].edited.get("speed").is_none() && p.docs[i].edited["name"] == "Y" && !p.docs[i].dirty, "{}", p.docs[i].edited);
+        // a merged table's entry cannot lose a key: reported
+        let guns = "data/weapons/guns.json";
+        p.open_doc(guns).unwrap();
+        p.do_edits(guns, "Drop range", vec![Edit::remove("/Gun_A/range")]).unwrap();
+        let rep = p.save();
         assert_eq!(rep.warnings.len(), 1);
-        assert!(rep.warnings[0].starts_with("ships/Ship_X/ship.json: /speed"), "{rep:?}");
+        assert!(rep.warnings[0].starts_with("data/weapons/guns.json: /Gun_A/range"), "{rep:?}");
         drop(p);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1265,13 +1278,15 @@ mod tests {
     #[test]
     fn the_check_folder_gets_an_unsaved_file_that_saves_as_it_is_even_when_its_folder_holds_nothing_else() {
         let (root, assets, m) = setup("checknothing");
-        write(&m, "ships/Ship_X/ship.json", r#"{"extends": "Ship_X", "speed": 5}"#);
+        let guns = "data/weapons/guns.json";
+        write(&m, guns, r#"{"Gun_A": {"speed": 5}}"#);
         let mut p = Project::open(&m, Some(assets)).unwrap();
-        // a key of the retail ship taken away: the file cannot say so, so it saves as it is, and the edit is a warning
-        p.do_step("ships/Ship_X/ship.json", "Remove name", vec![Edit::remove("/name")]).unwrap();
-        assert_eq!(p.doc("ships/Ship_X/ship.json").unwrap().plan().0, Plan::Nothing);
+        p.open_doc(guns).unwrap();
+        // a key of the retail entry taken away: a merged table cannot say so, so it saves as it is, and the edit is a warning
+        p.do_step(guns, "Remove range", vec![Edit::remove("/Gun_A/range")]).unwrap();
+        assert_eq!(p.doc(guns).unwrap().plan().0, Plan::Nothing);
         let out = p.check_dir().unwrap();
-        assert_eq!(std::fs::read_to_string(out.join("ships/Ship_X/ship.json")).unwrap(), r#"{"extends": "Ship_X", "speed": 5}"#);
+        assert_eq!(std::fs::read_to_string(out.join(guns)).unwrap(), r#"{"Gun_A": {"speed": 5}}"#);
         drop(p);
         let _ = std::fs::remove_dir_all(root);
     }

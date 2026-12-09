@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::{ResMut, Resource};
 use bevy_egui::egui;
-use openprocyon::authoring::{ModEntry, read_merged};
+use openprocyon::authoring::{ModEntry, SceneryKind, read_merged};
 use openprocyon::data::derive;
 use serde_json::{Value, json};
 
@@ -63,6 +63,44 @@ pub fn ship_rel(id: &str) -> String {
 pub fn ship_id_of(rel: &str) -> Option<&str> {
     let rest = rel.strip_prefix("ships/")?.strip_suffix("/ship.json")?;
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
+}
+
+/// The kinds of ship class the tab lists apart, in the list's order: ships (a class the engine's `authoring::scenery_kind` calls no
+/// scenery: [`SceneryKind::Other`]), then the classes of scenery objects (bases, islands, asteroids, wrecks).
+/// PROVISIONAL: the engine's kind goes by the start of the class's name (the retail naming); there is no "is a ship" answer.
+pub const CLASS_KINDS: [SceneryKind; 5] = [SceneryKind::Other, SceneryKind::Base, SceneryKind::Island, SceneryKind::Asteroid, SceneryKind::Wreck];
+
+/// The word for the classes of `kind` in the list's kind switch.
+pub fn kind_word(kind: SceneryKind) -> &'static str {
+    match kind {
+        SceneryKind::Other => "Ships",
+        SceneryKind::Base => "Bases",
+        SceneryKind::Island => "Islands",
+        SceneryKind::Asteroid => "Asteroids",
+        SceneryKind::Wreck => "Wrecks",
+    }
+}
+
+/// The kind of the ship class `id` (the engine's `authoring::scenery_kind`).
+pub fn class_kind(id: &str) -> SceneryKind {
+    openprocyon::authoring::scenery_kind(id)
+}
+
+/// Whether the class `id` is a ship (sails, is placed as a ship), not the class of a scenery object (a base, an island, an asteroid,
+/// a wreck), which a map places through the scenery browser. PROVISIONAL: any class [`class_kind`] calls no scenery is taken for a ship.
+pub fn is_ship_class(id: &str) -> bool {
+    class_kind(id) == SceneryKind::Other
+}
+
+/// The kinds the list can show and how many of `rows` each has: ships always, another kind when it has a class.
+pub fn kind_counts(rows: &[ShipRow]) -> Vec<(SceneryKind, usize)> {
+    CLASS_KINDS.iter().map(|k| (*k, rows.iter().filter(|r| class_kind(&r.id) == *k).count())).filter(|(k, n)| *n > 0 || *k == SceneryKind::Other).collect()
+}
+
+/// The kind the list shows when `wanted` was picked and `kinds` ([`kind_counts`]) are there: `wanted`, or ships when it has no class
+/// left (its last one deleted, another mod opened), so the list is not left empty with its switch hidden.
+pub fn shown_kind(kinds: &[(SceneryKind, usize)], wanted: SceneryKind) -> SceneryKind {
+    if kinds.iter().any(|(k, _)| *k == wanted) { wanted } else { SceneryKind::Other }
 }
 
 /// Every ship id with a `ships/<id>/ship.json` below `root`, sorted: the engine's `authoring::ship_classes` (the loader's own list).
@@ -465,41 +503,56 @@ pub struct Linked {
     generation: u64,
 }
 
-/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the model `ships/<model or id>/model.glb`
-/// read from the mod folder first, then the overlay (so a model copied in this session shows before the first save); for a class with
-/// no model of its own, the scenery model its `scene` names ([`scene_model`]).
-/// PROVISIONAL: the model is looked up by the rule of `docs/data-format.md` (`model` names another ship's folder).
+/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the models of [`class_models`]: the
+/// layers the view draws (and the mouse lands on) are those of the model the class is drawn with, the model's points (its gun and
+/// engine nodes) those of the model the engine derives them from. For one of your game's bases (a `geometry.json` and a scenery
+/// model, no `model.glb`) that is its scenery model and no model points: its points are all in its `ship.json`.
 pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String> {
     let doc = project.doc(&ship_rel(id)).ok_or_else(|| format!("{id}: not open"))?;
-    let model = doc.edited.get("model").and_then(Value::as_str).unwrap_or(id);
-    let sub = format!("ships/{model}/model.glb");
-    let path = [project.dir.join(&sub), project.root.join(&sub)].into_iter().find(|p| p.is_file());
-    // a class with no model and no geometry of its own (a base) is drawn with the scenery model its `scene` names and takes its points
-    // from it; one with a geometry (your game's bases) does not take them from it in the engine, so it is not drawn with it either
-    let geo = format!("ships/{}/geometry.json", doc.edited.get("geometry").and_then(Value::as_str).unwrap_or(id));
-    let own_geometry = doc.edited.get("geometry").is_some_and(|g| !g.is_null()) || [&project.dir, &project.root].iter().any(|d| d.join(&geo).is_file());
-    let path = path.or_else(|| if own_geometry { None } else { doc.edited.get("scene").and_then(Value::as_str).and_then(|s| scene_model(project, s)) });
-    let (glb, facts) = match path {
-        Some(p) => {
-            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let facts = derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))?;
-            (Some(p), Some(facts))
-        }
-        None => (None, None),
-    };
-    Ok(Loaded { ship_id: id.to_string(), ship: doc.edited.clone(), glb, facts })
+    loaded_from(&[&project.root, &project.dir], id, &doc.edited)
 }
 
-/// The scenery model `<scene>.glb` anywhere under `models/` of the mod folder, then of the overlay: what a class with no `model.glb`
-/// of its own (a base) is drawn with and takes its layers and hardpoints from (the engine's docs/modding.md "A base from its scenery
-/// model"). PROVISIONAL: the editor's own walk of `models/`, as the map's 3D view finds a scene; the engine's lookup is not public.
-pub fn scene_model(project: &Project, scene: &str) -> Option<PathBuf> {
-    let file = format!("{scene}.glb");
-    [&project.dir, &project.root].into_iter().find_map(|d| {
-        let mut found = std::collections::HashMap::new();
-        crate::map::view3d::walk_glb(&d.join("models"), 0, &mut found);
-        found.remove(&file)
-    })
+/// [`loaded_from_project`] for the class `id` whose merged `ship.json` is `ship`, its models looked up in `roots` in turn.
+fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String> {
+    let read = |p: &PathBuf| -> Result<derive::Facts, String> {
+        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))
+    };
+    let (drawn, points) = model_files(roots, id, ship);
+    let facts = match (&drawn, &points) {
+        (Some(d), Some(p)) if d == p => Some(read(d)?),
+        (Some(d), p) => Some(derive::Facts { layers: read(d)?.layers, points: p.as_ref().map(read).transpose()?.map(|f| f.points).unwrap_or_default() }),
+        (None, Some(p)) => Some(read(p)?),
+        (None, None) => None,
+    };
+    Ok(Loaded { ship_id: id.to_string(), ship: ship.clone(), glb: drawn.or(points), facts })
+}
+
+/// The model files of the ship class `id` whose merged `ship.json` is `ship` (saved or not), as the engine decides them
+/// (`authoring::class_models`): the one it is drawn with (its own `ships/<model or id>/model.glb`, else the scenery model its `scene`
+/// names) and the one its section layers and hardpoints are derived from (the drawn one for a base with no geometry of its own, else
+/// its own `model.glb`). `None` for a file that is missing (the points model of your game's bases, whose points come from their
+/// `geometry.json` and `ship.json`). Looked up in the overlay, then in the mod folder, for a model put there since the overlay was
+/// last built.
+pub fn class_models(project: &Project, id: &str, ship: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
+    model_files(&[&project.root, &project.dir], id, ship)
+}
+
+/// [`class_models`] looked up in `roots` in turn. The engine decides the points model by whether the class has a geometry of its
+/// own in that root; one root having it (the game's base in the overlay) decides it for all, so a mod folder that holds only a copy of
+/// the scenery model (and not the game's `geometry.json`) does not give points the game never takes.
+fn model_files(roots: &[&Path], id: &str, ship: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
+    let decided: Vec<(&Path, openprocyon::authoring::ClassModels)> = roots.iter().map(|d| (*d, openprocyon::authoring::class_models(d, id, ship))).collect();
+    let geometry_points = decided.iter().find(|(_, m)| m.points != m.drawn).map(|(_, m)| m.points.clone());
+    let existing = |d: &Path, rel: &str| Some(d.join(rel)).filter(|p| p.is_file());
+    let drawn = decided.iter().find_map(|(d, m)| existing(d, &m.drawn));
+    let points = decided.iter().find_map(|(d, m)| existing(d, geometry_points.as_deref().unwrap_or(&m.points)));
+    (drawn, points)
+}
+
+/// The model file the class `id` (`ship`, merged) is drawn with ([`class_models`]).
+pub fn class_model(project: &Project, id: &str, ship: &Value) -> Option<PathBuf> {
+    class_models(project, id, ship).0
 }
 
 /// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("the mod's own ship"), a retail
@@ -565,8 +618,10 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             show_in_3d(p, id, view, link)
         }
         None => {
-            let dir = import.map(|i| i.join("ships").join(id)).filter(|d| d.is_dir()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
-            let loaded = crate::ship_view::load(&dir)?;
+            let import = import.filter(|i| i.join(ship_rel(id)).is_file()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
+            let ship = read_merged(import, &ship_rel(id)).map_err(|e| e.to_string())?;
+            let loaded = loaded_from(&[import], id, &ship)?;
+            let import = Some(import);
             view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
             view.set(loaded);
             let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
@@ -637,6 +692,8 @@ pub struct State {
     schema: Option<Value>,
     /// Edit the mounts of fixed guns in the form too (off: listed read-only above it, [`crate::ship_view::guns`]).
     pub edit_fixed: bool,
+    /// Which kind of class the list shows ([`CLASS_KINDS`]); `None`: ships.
+    pub kind: Option<SceneryKind>,
     /// The ship being asked about in the delete window, and what the window shows.
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
@@ -646,6 +703,17 @@ pub struct State {
 }
 
 impl State {
+    /// Selects the class `id`, and shows its kind in the list.
+    pub fn select(&mut self, id: &str) {
+        self.kind = Some(class_kind(id));
+        self.selected = Some(id.to_string());
+    }
+
+    /// The kind of class the list shows.
+    pub fn kind(&self) -> SceneryKind {
+        self.kind.unwrap_or(SceneryKind::Other)
+    }
+
     /// Forgets the selected ship (another mod was opened: its form is not the new mod's).
     pub fn forget(&mut self) {
         self.selected = None;
@@ -659,7 +727,7 @@ impl State {
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
     pub fn take_focus(&mut self, focus: &Focus) -> bool {
         let Some(id) = ship_id_of(&focus.rel) else { return false };
-        self.selected = Some(id.to_string());
+        self.select(id);
         self.focus = Some(focus.pointer.clone());
         true
     }
@@ -693,14 +761,17 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         Some(p) => original_and_deletable(p).0.into_iter().collect(),
         None => listing.clone(),
     };
-    let rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
+    let all_rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
+    let kinds = kind_counts(&all_rows);
+    st.kind = Some(shown_kind(&kinds, st.kind()));
+    let rows: Vec<ShipRow> = all_rows.into_iter().filter(|r| class_kind(&r.id) == st.kind()).collect();
     // The list on the left and the form on the right, each with its own scroll area at the height left in the window, so the form
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
     let list_width = 260.0f32.min(ui.available_width() * 0.4);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            list_column(ui, st, ps, &listing, &rows, height);
+            list_column(ui, st, ps, &listing, &kinds, &rows, height);
         });
         ui.separator();
         let width = ui.available_width();
@@ -739,9 +810,19 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
 }
 
 /// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
-fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], rows: &[ShipRow], height: f32) {
+fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], kinds: &[(SceneryKind, usize)], rows: &[ShipRow], height: f32) {
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
+    }
+    // ships, and the classes of scenery objects apart (bases, islands, ...: placed on a map through the scenery browser)
+    if kinds.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            for (k, n) in kinds {
+                if ui.selectable_label(st.kind() == *k, format!("{} ({n})", kind_word(*k))).clicked() {
+                    st.kind = Some(*k);
+                }
+            }
+        });
     }
     let deletable = ps.project.as_ref().map(|p| original_and_deletable(p).1).unwrap_or_default();
     let list: Vec<crate::entity_list::Row> =
@@ -761,7 +842,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 let id = crate::entity_list::copy_name(&from, "_", &taken);
                 match new_ship_extending(p, &id, &from) {
                     Ok(()) => {
-                        st.selected = Some(id.clone());
+                        st.select(&id);
                         st.focus = None;
                         st.status = format!("{id} is based on {from} and uses its model; save to add it to the mod.");
                     }
@@ -784,7 +865,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             Some(Ok(id)) => {
                 st.status =
                     format!("Made the base {id}: add its guns and boarding points in the 3D view, its dock points in the Maps tab's 3D view (\"Scenery points\"), and save.");
-                st.selected = Some(id);
+                st.select(&id);
                 st.focus = None;
             }
             Some(Err(e)) => st.status = e,
@@ -811,7 +892,16 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
                     let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
-                    let ctx = crate::form::FormCtx { base: Some(v), findings: &[], focus: None, hidden: &[], choices: &choices, add_elsewhere: &[], read_only: true };
+                    let ctx = crate::form::FormCtx {
+                        base: Some(v),
+                        findings: &[],
+                        focus: None,
+                        hidden: &[],
+                        choices: &choices,
+                        add_elsewhere: &[],
+                        read_only: true,
+                        removes_inherited: false,
+                    };
                     crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
                 });
             }
@@ -893,6 +983,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
             choices: &choices,
             add_elsewhere: ADD_ELSEWHERE,
             read_only: false,
+            removes_inherited: doc.kind == crate::project::DocKind::Extends,
         };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));
     });
@@ -1014,10 +1105,11 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             ui.text_edit_singleline(&mut st.new_id);
         });
         ui.horizontal(|ui| {
-            ui.label("Based on").on_hover_text("The new ship extends this one: it starts with all its values");
+            let (word, hover) = crate::weapons_panel::parent_label(&project_panel::schema_named("ship.schema.json"));
+            ui.label(word).on_hover_text(hover);
             let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
             egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
-                for id in listing {
+                for id in listing.iter().filter(|i| is_ship_class(i)) {
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });
@@ -1027,7 +1119,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 let id = st.new_id.trim().to_string();
                 match new_ship_extending(p, &id, &st.new_parent) {
                     Ok(()) => {
-                        st.selected = Some(id);
+                        st.select(&id);
                         st.status = "Started: it uses the model of the ship it is based on; save to add it to the mod.".into();
                     }
                     Err(e) => st.status = e,
@@ -1054,7 +1146,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             let id = st.new_id.trim().to_string();
             match new_ship_from_glb(p, &id, &file, &st.new_race) {
                 Ok(()) => {
-                    st.selected = Some(id);
+                    st.select(&id);
                     st.status = "Copied the model into the mod; set the ship's values and save.".into();
                 }
                 Err(e) => st.status = e,
@@ -1068,12 +1160,13 @@ pub fn prefixed(key: &str, edit: &crate::edit::Edit) -> crate::edit::Edit {
     crate::edit::Edit { pointer: format!("/{}{}", escape(key), edit.pointer), old: edit.old.clone(), new: edit.new.clone() }
 }
 
-/// The ship schema as the form shows it: without `extends` and `set`, the merge keywords. The form edits the merged ship (what the
-/// game sees); the project writes `extends` and `set` itself when it saves the diff, so offering them as fields would only confuse.
+/// The ship schema as the form shows it: without `extends`, `set` and `unset`, the merge keywords. The form edits the merged ship
+/// (what the game sees); the project writes them itself when it saves the diff, so offering them as fields would only confuse.
 pub fn form_schema(mut schema: Value) -> Value {
     if let Some(props) = schema["properties"].as_object_mut() {
-        props.shift_remove("extends");
-        props.shift_remove("set");
+        for k in ["extends", "set", "unset"] {
+            props.shift_remove(k);
+        }
     }
     schema
 }
