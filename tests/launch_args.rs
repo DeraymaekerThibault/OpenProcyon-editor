@@ -64,6 +64,8 @@ fn the_mod_check_output_is_read() {
     assert_eq!(c.findings[0].line(), "ships/A/ship.json: guns.G: no such gun");
     assert_eq!(c.findings[1].line(), "unchecked");
     assert!(parse_mod_check("not json").is_err());
+    let old = parse_mod_check(r#"{"findings": [{"level": "error", "file": "data/weapons/guns.json", "path": "Gun_A.range", "message": "m"}]}"#).unwrap();
+    assert_eq!(old.findings[0].pointer, "/Gun_A", "a game without pointers still names the entry");
     assert!(parse_mod_check("{}").is_err());
 }
 

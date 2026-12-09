@@ -330,11 +330,12 @@ For the engine's `authoring` API, in the order they block the editor most:
 
 Requirements 1, 3 (merge rule and `extends` parent), 6, 7 and 9 are implemented on the engine branch `ccr-6c36e1b6-zoviru` (commit
 `4a5b1a9`: `Finding.pointer`, `unknown_key_findings`, `merge_rule` / `extends_parent` / `MERGED`, `game_to_bevy` / `bevy_to_game` /
-`mount_rotation` / `mount_rot`, crew nodes as `CrewNode` points of `derive::Facts`, `crew_kind` / `CREW_KINDS`), not merged yet. Once
-it is, the editor drops its PROVISIONAL mirrors (`edit::dotted_to_pointer` for findings: dropped, `project::merge_kind`'s path list,
+`mount_rotation` / `mount_rot`, crew nodes as `CrewNode` points of `derive::Facts`, `crew_kind` / `CREW_KINDS`). Requirement 1
+(`Finding.pointer`, `unknown_key_findings`) is in the pinned engine and the editor uses it (`edit::dotted_to_pointer` is gone). Once
+the rest is merged, the editor drops its other PROVISIONAL mirrors (`project::merge_kind`'s path list,
 `ship_view::coords` inverse and `mount_rotation`, the crew kind list) and draws the model's crew nodes.
 
-1. A JSON pointer in every `Finding` (the dotted `path` is ambiguous). (P2)
+1. A JSON pointer in every `Finding` (the dotted `path` is ambiguous). (P2) Done.
 2. The resolved ship as the loader sees it: hardpoints with their source (ship.json or model node), points, speed, mass, hit points,
    mounts after derivation. (P4, P5)
 3. `authoring::merge_rule(rel)` and the merged-path list; the parent file of an `extends` file (in the report or `read_parent`). (P3)
