@@ -252,27 +252,39 @@ Limits:
 
 ## 5. A new gun and bullet
 
-A gun fires a bullet, so make the bullet first.
+A gun fires a bullet, so make the bullet first. A new gun or bullet is always based on one that exists (an original one of your
+game, or one of your mod): it starts with all of that entry's values, and your mod saves only what you change. So the game never
+gets a half-filled entry, and your mod carries none of the game's own data.
 
 ### The bullet
 
 1. Click the "Weapons" tab, then "Bullets" at the top ("Guns" switches back).
-2. Under the list, type a name in the "New bullet" box, for example `Bullet_Test`.
-3. Click "New bullet from scratch". The bullet opens in a form on the right, nearly empty.
-4. Fill in every field marked `*`. For the sort of values to use, click an original bullet in the list and read its form.
-5. Click "Save". The Problems drawer names any required field still empty.
+2. Under the list, type a name in the "Name" box, for example `Bullet_Test`.
+3. In "Based on", pick the bullet to start from, then click "New bullet". The bullet opens in a form on the right with the values
+   of the one it is based on. Each field shows whether it is inherited, changed or added, and "Reset" takes a change back.
+4. Change what should differ.
+5. Click "Save".
 
-Do not use "Duplicate selected" (or right-click, "Duplicate") on an original bullet or gun: the copy is saved whole, so your mod
-would carry the game's own data. The editor warns you when you do it.
+"Duplicate selected" (or right-click, "Duplicate") does the same with the selected entry: the copy is based on it, so a later change
+of that entry reaches the copy too. At the top of the form of an entry only your mod has, "Extends entry" picks another entry to
+base it on; it lists only entries that would not make a circle.
 
 ### The gun
 
 1. Click "Guns" at the top of the Weapons tab.
-2. Type a name in the "New gun" box, for example `Gun_Test`, and click "New gun from scratch".
+2. Type a name in the "Name" box, for example `Gun_Test`, pick a gun in "Based on" and click "New gun".
 3. At the top of the gun's form, "Bullet" is a list of the bullets: choose yours.
-4. Fill in every field marked `*`. Gun fields have plain names (for example "Muzzle speed" for `MuzzleSpeed`); hover them for what they mean
-   where the game's description has it.
+4. Change what should differ. Gun fields have plain names (for example "Muzzle speed" for `MuzzleSpeed`); hover them for what they
+   mean where the game's description has it.
 5. Click "Save".
+
+### Delete a gun or bullet
+
+A gun or bullet only your mod has (tagged "[added]") has "Delete gun..." (or "Delete bullet...") at the top of its form, and in the
+list's right-click menu. While anything still uses it, the editor does not delete it and lists what does: the ships whose mounts fit
+the gun, the guns that fire the bullet, the maps that lay the bullet as a mine, and the entries based on it. Change those first. A
+delete is one step: Undo brings the entry back. Original guns and bullets cannot be deleted; "Revert ... to original" takes your
+change of them back.
 
 ### Mount it on the ship
 
@@ -576,8 +588,8 @@ text of the licence you chose before you share the mod. The export warns only wh
 ### What you may share
 
 - Share only what you made: your values, your models, your sounds, your maps and missions.
-- Never share game files, files converted from the game, or copies of original entries ("Duplicate" on an original gun or bullet
-  copies the game's data).
+- Never share game files, files converted from the game, or copies of the game's data (a new or duplicated gun or bullet is based on
+  the original by name and carries none of its values).
 - Never share screenshots or videos that show the game's art (its models and textures), including the preview picture when it
   shows them.
 - The export does not check what is in your mod folder. You are responsible for what you share.

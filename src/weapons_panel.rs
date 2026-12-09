@@ -131,12 +131,18 @@ pub fn entry_rows(doc: &Doc, filter: &str) -> Vec<EntryRow> {
         .collect()
 }
 
-/// The edit that adds the entry `name` (a new gun or bullet from scratch), as one step: every required field that the entry's schema
-/// `schema` gives a default is written ([`crate::form::model::with_required_defaults`]), the rest is left to fill in. Refused for an
-/// empty or existing name.
-pub fn new_entry_edits(table: &Value, name: &str, schema: &Value) -> Result<Vec<Edit>, String> {
+/// The edit that adds the entry `name` based on `parent` (a new gun or bullet, or a duplicate): `{"extends": "<parent>"}` and nothing
+/// else, so the entry inherits every value of its parent, a later change of the parent included, and the mod saves only what is
+/// changed in it. Refused for an empty or existing name, or a parent `table` does not have.
+pub fn based_on_edits(table: &Value, name: &str, parent: &str) -> Result<Vec<Edit>, String> {
     let name = check_new_name(table, name)?;
-    Ok(vec![Edit::set(format!("/{}", escape(name)), crate::form::model::with_required_defaults(schema, json!({})))])
+    if parent.is_empty() {
+        return Err(format!("Pick the entry '{name}' is based on."));
+    }
+    if table.get(parent).is_none() || parent.starts_with('$') {
+        return Err(format!("'{parent}' is not in the table."));
+    }
+    Ok(vec![Edit::set(format!("/{}", escape(name)), json!({ "extends": parent }))])
 }
 
 /// `name` trimmed, refused when empty or already an entry of `table`.
@@ -145,18 +151,170 @@ fn check_new_name<'a>(table: &Value, name: &'a str) -> Result<&'a str, String> {
     if name.is_empty() {
         return Err("Give the new entry a name.".into());
     }
-    if table.get(name).is_some() {
+    if table.get(name).is_some() || name.starts_with('$') {
         return Err(format!("'{name}' exists already."));
     }
     Ok(name)
 }
 
-/// The edit that adds `new` as a copy of the entry `from`'s values.
-/// PROVISIONAL: a copy of a retail entry is retail data once saved whole (the diff writes a new key in full); the tab warns.
+/// The edit that adds `new` as a copy of the entry `from`: an entry based on it ([`based_on_edits`]), for an original entry and the
+/// mod's own alike, so the copy carries none of the game's data and a later change of `from` flows through to it.
 pub fn duplicate_edits(table: &Value, from: &str, new: &str) -> Result<Vec<Edit>, String> {
-    let Some(value) = table.get(from) else { return Err(format!("'{from}' is not in the table.")) };
-    let new = check_new_name(table, new)?;
-    Ok(vec![Edit::set(format!("/{}", escape(new)), value.clone())])
+    if table.get(from).is_none() {
+        return Err(format!("'{from}' is not in the table."));
+    }
+    based_on_edits(table, new, from)
+}
+
+/// The parent an entry names (`extends`), if any.
+pub fn parent_of(entry: &Value) -> Option<&str> {
+    entry.get("extends").and_then(Value::as_str)
+}
+
+/// The entries of `table` (in file order) that the entry `name` may be based on: every entry but `name` itself and those based on
+/// it, directly or through others (the engine refuses a circle). With `name` `None` (a new entry): every entry.
+pub fn parent_choices(table: &Value, name: Option<&str>) -> Vec<String> {
+    let Some(map) = table.as_object() else { return vec![] };
+    let leads_to_name = |start: &str| {
+        let mut at = start;
+        let mut seen = 0;
+        loop {
+            if Some(at) == name {
+                return true;
+            }
+            match map.get(at).and_then(parent_of) {
+                Some(p) if seen < map.len() => {
+                    at = p;
+                    seen += 1;
+                }
+                _ => return false,
+            }
+        }
+    };
+    map.keys().filter(|k| !k.starts_with('$') && !leads_to_name(k)).cloned().collect()
+}
+
+/// The table `table` with every entry's `extends` resolved as the game reads it (the engine's `authoring::extend_entries`); an entry
+/// that cannot be resolved stays as written (the mod check says why).
+pub fn resolved(table: &Value) -> serde_json::Map<String, Value> {
+    let mut map = table.as_object().cloned().unwrap_or_default();
+    map.shift_remove("$schema");
+    openprocyon::authoring::extend_entries(&mut map);
+    map
+}
+
+/// What the form of the entry `name` of `doc` shows and compares with: the entry as the game reads it (its `extends` resolved), and
+/// what it is laid over: for an entry based on another, that parent as the game reads it (and its name); for an original entry, the
+/// import's; for a whole entry of the mod, nothing.
+pub struct EntryView {
+    pub shown: Value,
+    pub base: Option<Value>,
+    pub parent: Option<String>,
+}
+
+pub fn entry_view(doc: &Doc, name: &str) -> EntryView {
+    let raw = doc.edited.get(name).cloned().unwrap_or(Value::Null);
+    match parent_of(&raw).map(str::to_string) {
+        Some(p) => {
+            let table = resolved(&doc.edited);
+            let shown = table.get(name).cloned().unwrap_or(raw);
+            EntryView { shown, base: table.get(&p).cloned(), parent: Some(p) }
+        }
+        None => EntryView { shown: raw, base: doc.base.get(name).cloned(), parent: None },
+    }
+}
+
+/// The form's `edits` of an entry based on `parent` (pointers inside the entry, made against `shown`, the entry as the game reads it)
+/// turned into edits of the entry as written, `raw`: what differs from `parent_value` (the parent as the game reads it) is written,
+/// what equals it is left out (the project's diff, as for a ship that extends another). Returns the edits (pointers inside the entry,
+/// one per top-level key that changes) and the diff's warnings (an inherited key cannot be removed).
+pub fn based_on_form_edits(raw: &Value, shown: &Value, parent: &str, parent_value: &Value, edits: &[Edit]) -> Result<(Vec<Edit>, Vec<String>), String> {
+    let mut next = shown.clone();
+    for e in edits {
+        crate::edit::apply(&mut next, e)?;
+    }
+    let diff = crate::project::diff::compute(crate::project::DocKind::Extends, parent_value, &next, raw, Some(parent));
+    let new_raw = diff.file.unwrap_or_else(|| json!({ "extends": parent }));
+    let (old, new) = (raw.as_object().cloned().unwrap_or_default(), new_raw.as_object().cloned().unwrap_or_default());
+    let mut out: Vec<Edit> = old.keys().filter(|k| !new.contains_key(*k)).map(|k| Edit::remove(format!("/{}", escape(k)))).collect();
+    out.extend(new.iter().filter(|(k, v)| old.get(*k) != Some(*v)).map(|(k, v)| Edit::set(format!("/{}", escape(k)), v.clone())));
+    Ok((out, diff.warnings))
+}
+
+/// What else uses the entry `name` of `table`, in the game the mod makes (the import under the mod, with the mod's unsaved edits),
+/// one sentence each: for a gun, the ships whose mounts fit it; for a bullet, the guns that fire it and the maps that lay it as a
+/// mine; for both, the entries based on it. An entry something uses cannot be deleted: the game would refuse the mod.
+pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
+    let merged = |rel: &str| project.doc(rel).map(|d| d.edited.clone()).or_else(|| openprocyon::authoring::read_merged(&project.root, rel).ok()).unwrap_or(Value::Null);
+    let mut out = vec![];
+    match table {
+        Table::Guns => {
+            let mut ids = openprocyon::authoring::ship_classes(&project.root);
+            ids.extend(project.docs.iter().filter_map(|d| crate::ships_panel::ship_id_of(&d.rel)).map(str::to_string));
+            ids.sort();
+            ids.dedup();
+            for id in ids {
+                let ship = merged(&crate::ships_panel::ship_rel(&id));
+                let mut mounts: Vec<&str> = ship
+                    .get("guns")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, m)| m.get("gun").and_then(Value::as_str) == Some(name))
+                    .map(|(k, _)| k.as_str())
+                    .collect();
+                if !mounts.is_empty() {
+                    mounts.sort();
+                    out.push(format!("Ship {id} fits it on {} {}", if mounts.len() == 1 { "mount" } else { "mounts" }, crate::delete::and_list(&mounts)));
+                }
+            }
+        }
+        Table::Bullets => {
+            for (gun, entry) in resolved(&merged(Table::Guns.rel())) {
+                let keys: Vec<String> = bullet_fields(&entry).into_iter().filter(|k| entry.get(k).and_then(Value::as_str) == Some(name)).collect();
+                if !keys.is_empty() {
+                    out.push(format!("Gun {gun} fires it ({})", keys.iter().map(|k| bullet_word(k)).collect::<Vec<_>>().join(", ")));
+                }
+            }
+            let mut maps: Vec<String> = std::fs::read_dir(project.root.join("maps")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+            maps.sort();
+            for id in maps {
+                let map = merged(&format!("maps/{id}/map.json"));
+                if map.get("mines").and_then(Value::as_array).into_iter().flatten().any(|m| m.get("type").and_then(Value::as_str) == Some(name)) {
+                    out.push(format!("Map {id} lays it as a mine"));
+                }
+            }
+        }
+    }
+    let own = merged(table.rel());
+    for (k, v) in own.as_object().into_iter().flatten() {
+        if parent_of(v) == Some(name) {
+            out.push(format!("{} {k} is based on it", capitalised(table.word())));
+        }
+    }
+    out
+}
+
+fn capitalised(word: &str) -> String {
+    let mut c = word.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The edit that deletes the entry `name`, which only the mod has: refused for an original entry (Revert takes the mod's change of
+/// it back) and while anything uses it ([`users`]), with the list.
+pub fn delete_edits(project: &Project, table: Table, name: &str) -> Result<Vec<Edit>, String> {
+    let doc = project.doc(table.rel()).ok_or_else(|| format!("{} is not open", table.rel()))?;
+    if doc.edited.get(name).is_none() {
+        return Err(format!("'{name}' is not in the table."));
+    }
+    if doc.base.get(name).is_some() {
+        return Err(format!("{name} is an original {} of your game: it cannot be deleted (Revert takes the mod's change of it back).", table.word()));
+    }
+    let users = users(project, table, name);
+    if !users.is_empty() {
+        return Err(format!("{name} cannot be deleted while it is used: the game would refuse the mod. {}.", users.join("; ")));
+    }
+    Ok(vec![Edit::remove(format!("/{}", escape(name)))])
 }
 
 /// The keys of an entry that name a bullet (`BulletTypeName_Primary` always; any other `BulletTypeName*` the entry has).
@@ -169,9 +327,23 @@ pub fn bullet_fields(gun: &Value) -> Vec<String> {
     keys
 }
 
-/// The pointers (inside the entry) of the fields the tab draws itself as pickers, so the form leaves them out: a gun's bullet fields.
+/// The pointers (inside the entry) of the fields the tab draws itself as pickers, so the form leaves them out: a gun's bullet fields
+/// and the entry's parent (`extends`, picked from the table's entries); and `set`, which the tab's save of an entry based on another
+/// writes itself.
 pub fn hidden_fields(table: Table, entry: &Value) -> Vec<String> {
-    if table == Table::Guns { bullet_fields(entry).iter().map(|k| format!("/{}", escape(k))).collect() } else { vec![] }
+    let mut out: Vec<String> = if table == Table::Guns { bullet_fields(entry).iter().map(|k| format!("/{}", escape(k))).collect() } else { vec![] };
+    out.extend(["/extends".to_string(), "/set".to_string()]);
+    out
+}
+
+/// The label and hover text of the parent picker: the engine schema's title and description of an entry's `extends`.
+pub fn parent_label(schema: &Value) -> (String, String) {
+    let node = crate::form::model::Node::from_schema(schema);
+    match node.at("/extends") {
+        Some(n) if !n.title.is_empty() => (n.title.clone(), n.description.clone()),
+        Some(n) => ("extends".into(), n.description.clone()),
+        None => ("extends".into(), String::new()),
+    }
 }
 
 /// The label of the bullet picker `key`: the key, with the required mark (tinted while no bullet is picked) when `required` (the
@@ -200,13 +372,6 @@ pub fn bullet_pick_edit(gun: &str, key: &str, bullet: &str) -> Edit {
     Edit::set(format!("/{}/{}", escape(gun), escape(key)), json!(bullet))
 }
 
-/// The warning shown when `from` is duplicated: a copy of a retail entry is a new key, which a mod saves whole, so the mod would carry
-/// the game's data. `None` for an entry the import does not have (the mod's own). PROVISIONAL (the engine has no way to copy an entry
-/// by reference).
-pub fn duplicate_warning(doc: &Doc, from: &str) -> Option<String> {
-    doc.base.get(from).map(|_| format!("{from} is an original entry of your game: its copy is saved whole, so the mod would carry the game's data. Change what you need and delete what you keep unchanged, or start from scratch."))
-}
-
 /// The tab's own state.
 #[derive(Resource, Default)]
 pub struct State {
@@ -214,6 +379,10 @@ pub struct State {
     pub selected: Option<String>,
     filter: String,
     new_names: [String; 2],
+    /// The "Based on" pick of the new-entry row, one per table.
+    new_parents: [String; 2],
+    /// The entry asked about in the delete window: (table, name, what uses it).
+    confirm: Option<(Table, String, Vec<String>)>,
     /// The last action's message; the editor moves it to the window's status line.
     pub status: String,
     focus: Option<String>,
@@ -226,11 +395,17 @@ impl State {
         self.selected = None;
         self.focus = None;
         self.status.clear();
+        self.confirm = None;
     }
 
     /// The name box of the table that is shown: guns and bullets each keep their own text.
     pub fn new_name(&mut self) -> &mut String {
         &mut self.new_names[self.table as usize]
+    }
+
+    /// The entry the new entry of the table that is shown is based on.
+    pub fn new_parent(&mut self) -> &mut String {
+        &mut self.new_parents[self.table as usize]
     }
 
     /// A click in the problems list: selects the entry and sets the field to focus. Returns whether the file is a weapon table.
@@ -296,15 +471,18 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     let mut edits: Vec<Edit> = vec![];
     let mut label = String::new();
     let mut typing = false;
+    let mut ask_delete: Option<String> = None;
     let height = (crate::ships_panel::remaining_height(ui) - 8.0).max(300.0);
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
+    let (parent_word, parent_hover) = parent_label(&schemas[table as usize]);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(egui::vec2(list_width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
             let rows = entry_rows(&project.docs[i], "");
             let list: Vec<crate::entity_list::Row> =
-                rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false, deletable: false }).collect();
-            let hover = "A copy of this entry under a new name (an original entry's copy carries the game's data: change what you need)";
-            let menu = crate::entity_list::Menu { duplicate: Some(hover), delete: None };
+                rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false, deletable: r.added }).collect();
+            let hover = "A new entry based on this one: it inherits every value, and only what you change in it is saved";
+            let delete = format!("Delete {}...", table.word());
+            let menu = crate::entity_list::Menu { duplicate: Some(hover), delete: Some(&delete) };
             match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), menu) {
                 Some(crate::entity_list::Act::Select(name)) => {
                     st.selected = Some(name);
@@ -317,24 +495,39 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Ok(e) => {
                             edits = e;
                             label = format!("Duplicate {from} as {name}");
-                            st.status = duplicate_warning(&project.docs[i], &from).unwrap_or_default();
                             st.selected = Some(name);
                         }
                         Err(e) => st.status = e,
                     }
                 }
-                // the weapons list offers no Delete (a gun or bullet entry is removed in its form)
-                Some(crate::entity_list::Act::Delete(_)) | None => {}
+                Some(crate::entity_list::Act::Delete(name)) => ask_delete = Some(name),
+                None => {}
             }
+            let choices = parent_choices(&project.docs[i].edited, None);
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("New {}", table.word()));
+                ui.label("Name");
                 ui.text_edit_singleline(st.new_name());
-                if ui.button(format!("New {} from scratch", table.word())).clicked() {
-                    match new_entry_edits(&project.docs[i].edited, &st.new_names[table as usize], &schemas[table as usize]) {
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Based on").on_hover_text(&parent_hover);
+                let current = st.new_parents[table as usize].clone();
+                egui::ComboBox::from_id_salt(("new-parent", table as usize)).selected_text(if current.is_empty() { "(pick one)" } else { current.as_str() }).show_ui(ui, |ui| {
+                    for c in &choices {
+                        if ui.selectable_label(*c == current, c).clicked() {
+                            st.new_parents[table as usize] = c.clone();
+                        }
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                let ready = !st.new_names[table as usize].trim().is_empty() && !st.new_parents[table as usize].is_empty();
+                if crate::layout::add_if(ui, ready, "Type a name and pick the entry it is based on first.", egui::Button::new(format!("New {}", table.word()))).clicked() {
+                    let name = st.new_names[table as usize].trim().to_string();
+                    match based_on_edits(&project.docs[i].edited, &name, &st.new_parents[table as usize]) {
                         Ok(e) => {
                             edits = e;
-                            label = format!("New {} {}", table.word(), st.new_names[table as usize].trim());
-                            st.selected = Some(st.new_names[table as usize].trim().to_string());
+                            label = format!("New {} {name}", table.word());
+                            st.selected = Some(name);
                         }
                         Err(e) => st.status = e,
                     }
@@ -346,18 +539,13 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Ok(e) => {
                             edits = e;
                             label = format!("Duplicate {from} as {}", st.new_names[table as usize].trim());
-                            st.status = duplicate_warning(&project.docs[i], &from).unwrap_or_default();
                             st.selected = Some(st.new_names[table as usize].trim().to_string());
                         }
                         Err(e) => st.status = e,
                     }
                 }
             });
-            ui.weak(format!(
-                "A new {} from scratch must set every field marked {} before the game loads it; they come first in its form.",
-                table.word(),
-                crate::form::widgets::REQUIRED_MARK
-            ));
+            ui.weak(format!("A new {0} starts with every value of the {0} it is based on; change what differs.", table.word()));
         });
         ui.separator();
         let width = ui.available_width();
@@ -366,11 +554,13 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 if let Some(name) = st.selected.clone().filter(|n| project.docs[i].edited.get(n).is_some()) {
                     let doc = &project.docs[i];
                     ui.strong(&name);
-                    let entry = &doc.edited[&name];
+                    let raw = &doc.edited[&name];
+                    let view = entry_view(doc, &name);
+                    let entry = &view.shown;
                     let pointer_of_entry = format!("/{}", escape(&name));
                     // The entry's own button stays where it is (disabled when there is nothing to take back); the file's is above the list.
                     if doc.base.get(&name).is_some() {
-                        let changed = doc.base.get(&name).is_some_and(|b| b != entry);
+                        let changed = doc.base.get(&name).is_some_and(|b| b != raw);
                         if ui
                             .add_enabled(changed, egui::Button::new(format!("Revert {name} to original")))
                             .on_disabled_hover_text("Nothing to revert: this entry is as in the game.")
@@ -379,9 +569,29 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         {
                             revert = Some(Some(pointer_of_entry.clone()));
                         }
+                    } else {
+                        // only the mod has it: its parent is picked from the table, and it can be deleted
+                        ui.horizontal(|ui| {
+                            ui.label(&parent_word).on_hover_text(&parent_hover);
+                            let current = parent_of(raw).unwrap_or("").to_string();
+                            egui::ComboBox::from_id_salt(("parent-pick", &name))
+                                .selected_text(if current.is_empty() { "(none: a whole entry)" } else { current.as_str() })
+                                .show_ui(ui, |ui| {
+                                    for c in parent_choices(&doc.edited, Some(&name)) {
+                                        if ui.selectable_label(c == current, &c).clicked() && c != current {
+                                            edits = vec![Edit::set(format!("{pointer_of_entry}/extends"), json!(c))];
+                                            label = format!("Edit {name}");
+                                        }
+                                    }
+                                });
+                            if ui.button(format!("Delete {}...", table.word())).on_hover_text(format!("Remove {name} from the mod (Undo brings it back)")).clicked() {
+                                ask_delete = Some(name.clone());
+                            }
+                        });
                     }
-                    // an entry the import does not have is new: it must set the engine's required fields (`x-required-new`)
-                    let required = if doc.base.get(&name).is_none() { crate::form::model::required_new(&schemas[table as usize]) } else { vec![] };
+                    // a whole entry the import does not have must set the engine's required fields (`x-required-new`); one based on
+                    // another inherits them
+                    let required = if doc.base.get(&name).is_none() && view.parent.is_none() { crate::form::model::required_new(&schemas[table as usize]) } else { vec![] };
                     if table == Table::Guns {
                         for key in bullet_fields(entry) {
                             let current = entry.get(&key).and_then(Value::as_str).unwrap_or("");
@@ -399,10 +609,9 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         }
                     }
                     let pointer = st.focus.take();
-                    let inherited = doc.base.get(&name);
                     let hidden = hidden_fields(table, entry);
                     let ctx = crate::form::FormCtx {
-                        base: inherited,
+                        base: view.base.as_ref(),
                         findings: &entry_notes(&notes, &name),
                         focus: pointer.as_deref(),
                         hidden: &hidden,
@@ -414,8 +623,20 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
                     if !shown.is_empty() {
                         typing = shown_typing;
-                        edits = prefix_edits(&name, shown);
                         label = format!("Edit {name}");
+                        match (&view.parent, &view.base) {
+                            // based on another entry: what equals the parent is left out of the entry as written
+                            (Some(p), Some(pv)) => match based_on_form_edits(raw, entry, p, pv, &shown) {
+                                Ok((e, warnings)) => {
+                                    edits = prefix_edits(&name, e);
+                                    if !warnings.is_empty() {
+                                        st.status = warnings.join(" ");
+                                    }
+                                }
+                                Err(e) => st.status = e,
+                            },
+                            _ => edits = prefix_edits(&name, shown),
+                        }
                     }
                 } else {
                     ui.label(format!("Select a {}.", table.word()));
@@ -423,6 +644,9 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             });
         });
     });
+    if let Some(name) = ask_delete {
+        st.confirm = Some((table, name.clone(), users(project, table, &name)));
+    }
     if let Some(r) = revert {
         let done = match r {
             Some(pointer) => project.revert_at(rel, &pointer),
@@ -436,6 +660,53 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         && let Err(e) = project.apply_form(rel, &label, edits, typing)
     {
         st.status = e;
+    }
+    delete_window(ui.ctx(), st, project);
+}
+
+/// Asks [`State::confirm`]'s question: an entry something uses is not deleted (the window lists what uses it and offers only Close);
+/// otherwise Delete removes it from the table as one undoable step.
+fn delete_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
+    let Some((table, name, users)) = st.confirm.clone() else { return };
+    let mut close = false;
+    let mut delete = false;
+    let modal = egui::Modal::new(egui::Id::new("weapon-delete-confirm")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        if users.is_empty() {
+            ui.heading(format!("Delete {} {name}?", table.word()));
+            ui.label(format!("This removes {name} from the mod's {}. Undo brings it back.", table.rel()));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                delete = ui.add(egui::Button::new(egui::RichText::new("Delete").color(crate::theme::DANGER))).clicked();
+                close = ui.button("Cancel").clicked();
+            });
+        } else {
+            ui.heading(format!("{name} cannot be deleted"));
+            ui.colored_label(crate::theme::WARNING, format!("{} It is used, and the game would refuse the mod without it:", crate::theme::WARNING_MARK));
+            for u in &users {
+                ui.label(format!("  • {u}"));
+            }
+            ui.label("Change or remove these first.");
+            ui.add_space(8.0);
+            close = ui.button("Close").clicked();
+        }
+    });
+    if delete {
+        match delete_edits(project, table, &name) {
+            Ok(e) => match project.do_step(table.rel(), &format!("Delete {} {name}", table.word()), e) {
+                Ok(()) => {
+                    if st.selected.as_deref() == Some(name.as_str()) {
+                        st.selected = None;
+                    }
+                    st.status = format!("Deleted {} {name}.", table.word());
+                }
+                Err(e) => st.status = e,
+            },
+            Err(e) => st.status = e,
+        }
+        st.confirm = None;
+    } else if close || modal.should_close() {
+        st.confirm = None;
     }
 }
 
@@ -578,9 +849,8 @@ mod tests {
         let i = p.open_doc(Table::Guns.rel()).unwrap();
         assert!(entry_rows(&p.docs[i], "").iter().all(|r| !r.changed && !r.added));
         let table = p.docs[i].edited.clone();
-        let schema = form_schema(Table::Guns);
-        assert!(new_entry_edits(&table, " ", &schema).is_err() && new_entry_edits(&table, "Gun_A", &schema).is_err());
-        p.do_edits(Table::Guns.rel(), "new", new_entry_edits(&table, "Gun_N", &schema).unwrap()).unwrap();
+        assert!(based_on_edits(&table, " ", "Gun_A").is_err() && based_on_edits(&table, "Gun_A", "Gun_B").is_err());
+        p.do_edits(Table::Guns.rel(), "new", based_on_edits(&table, "Gun_N", "Gun_A").unwrap()).unwrap();
         p.do_edits(Table::Guns.rel(), "dup", duplicate_edits(&table, "Gun_B", "Gun_C").unwrap()).unwrap();
         edit_entry(&mut p, Table::Guns, "Gun_A", vec![Edit::set("/MuzzleSpeed", json!(11))]).unwrap();
         let rows = entry_rows(&p.docs[i], "gun");
@@ -637,9 +907,9 @@ mod tests {
         st.table = Table::Guns;
         assert_eq!(st.new_name(), "Gun_N");
         let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Alt": "B2", "MuzzleSpeed": 1});
-        assert_eq!(hidden_fields(Table::Guns, &gun), ["/BulletTypeName_Primary", "/BulletTypeName_Alt"], "the combo boxes draw these, the form skips them");
-        assert!(hidden_fields(Table::Bullets, &gun).is_empty());
-        assert_eq!(hidden_fields(Table::Guns, &json!({})), ["/BulletTypeName_Primary"], "the primary picker is always there");
+        assert_eq!(hidden_fields(Table::Guns, &gun), ["/BulletTypeName_Primary", "/BulletTypeName_Alt", "/extends", "/set"], "the combo boxes draw these, the form skips them");
+        assert_eq!(hidden_fields(Table::Bullets, &gun), ["/extends", "/set"]);
+        assert_eq!(hidden_fields(Table::Guns, &json!({})), ["/BulletTypeName_Primary", "/extends", "/set"], "the primary picker is always there");
     }
 
     #[test]
@@ -650,14 +920,25 @@ mod tests {
     }
 
     #[test]
-    fn the_duplicate_warning_is_for_retail_entries_only() {
-        let (root, assets, m) = setup("dupwarn");
-        let mut p = Project::open(&m, Some(assets)).unwrap();
-        edit_entry(&mut p, Table::Guns, "Gun_N", vec![Edit::set("/MuzzleSpeed", json!(1))]).unwrap();
-        let doc = p.doc(Table::Guns.rel()).unwrap();
-        assert!(duplicate_warning(doc, "Gun_A").unwrap().contains("original entry"));
-        assert!(duplicate_warning(doc, "Gun_N").is_none(), "the mod's own entry is no retail data");
-        drop(p);
-        let _ = std::fs::remove_dir_all(root);
+    fn a_duplicate_is_based_on_its_original_whether_the_game_or_the_mod_has_it() {
+        let table = json!({"Gun_A": {"MuzzleSpeed": 10}, "Gun_N": {"extends": "Gun_A", "MuzzleSpeed": 3}});
+        let mut doc = table.clone();
+        for from in ["Gun_A", "Gun_N"] {
+            for e in duplicate_edits(&table, from, &format!("{from} copy")).unwrap() {
+                crate::edit::apply(&mut doc, &e).unwrap();
+            }
+        }
+        assert_eq!((&doc["Gun_A copy"], &doc["Gun_N copy"]), (&json!({"extends": "Gun_A"}), &json!({"extends": "Gun_N"})));
+        assert_eq!(resolved(&doc)["Gun_N copy"], json!({"MuzzleSpeed": 3}), "a later change of the original flows through");
+    }
+
+    #[test]
+    fn the_parent_picker_reads_the_engine_schema_and_the_form_hides_extends_and_set() {
+        for t in [Table::Guns, Table::Bullets] {
+            let (word, hover) = parent_label(&form_schema(t));
+            assert!(!word.is_empty() && word != "extends" && !hover.is_empty(), "{t:?}: the engine's title and description: {word:?}");
+            let hidden = hidden_fields(t, &json!({}));
+            assert!(hidden.contains(&"/extends".to_string()) && hidden.contains(&"/set".to_string()));
+        }
     }
 }
