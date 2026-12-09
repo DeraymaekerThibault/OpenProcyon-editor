@@ -326,16 +326,17 @@ mod tests {
         assert!(is_armed(&id, Some(&class)));
         assert_eq!(class_role(&game, &id, &class), ClassRole::Scenery(SceneryKind::Asteroid));
         let ship = resolved_ship(&game, &id).unwrap();
-        assert!(ship.mounts.iter().any(|m| m.gun == "Gun_Mortar_Long"), "{:?}", ship.mounts);
+        assert!(ship.mounts.iter().any(|mount| mount.gun == "Gun_Mortar_Long"), "{:?}", ship.mounts);
         // the loader's guns and bullets: the new mortar's own value, the rest through `extends`
         let (guns, bullets) = openprocyon::data::load_weapons(&game);
         let (g, parent) = (&guns["Gun_Mortar_Long"], &guns["Gun_Mortar"]);
         assert_eq!(g.range[2], 900.0, "the changed value");
         assert_eq!((g.mount_type.as_deref(), g.lob, g.range[0]), (parent.mount_type.as_deref(), parent.lob, parent.range[0]), "the mortar's, inherited");
+        assert_eq!((g.mount_type.as_deref(), g.lob.is_some(), g.range[0]), (Some("Heavy"), true, 100.0), "the fixture's mortar values, read");
         assert_eq!(g.bullet, "Bullet_Mortar_Big");
         let (b, bp) = (&bullets["Bullet_Mortar_Big"], &bullets["Bullet_Mortar"]);
         assert_eq!(b.damage["Wood"], [30.0, 40.0, 0.0, 0.0, 0.0]);
-        assert_eq!(b.lifetime, bp.lifetime, "inherited");
+        assert_eq!((b.lifetime, bp.lifetime), (4.0, 4.0), "inherited");
         let _ = std::fs::remove_dir_all(root);
     }
 
