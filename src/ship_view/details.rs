@@ -47,16 +47,12 @@ pub fn show(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
             ui.label(egui::RichText::new(&h.label).strong()).on_hover_text(source_text(h));
         }
     });
-    if h.kind == Kind::Boarding {
-        ui.weak("Read-only: boarding points come only from the model.").on_hover_text("ship.json has no key for boarding points");
-        return;
-    }
     if locked {
         ui.label("Fixed gun: part of the ship. Tick \"Edit fixed guns\" below to change it.");
     }
     ui.add_enabled_ui(!locked, |ui| {
         match &lock {
-            Some(why) if !matches!(h.kind, Kind::TowTower | Kind::TowTowee | Kind::Homing) => {
+            Some(why) if !matches!(h.kind, Kind::TowTower | Kind::TowTowee | Kind::Homing | Kind::Boarding) => {
                 ui.weak(why);
             }
             Some(_) => {}

@@ -19,6 +19,7 @@ pub mod maps_panel;
 pub mod memo;
 pub mod mission;
 pub mod missions_panel;
+pub mod new_base;
 pub mod new_mod;
 pub mod overlay;
 pub mod playtest_panel;

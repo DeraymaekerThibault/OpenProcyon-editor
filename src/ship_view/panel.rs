@@ -9,7 +9,7 @@ use bevy_egui::egui;
 use std::path::Path;
 
 /// The kinds the "Add" buttons offer, with their button text.
-const ADDABLE: [(Kind, &str); 7] = [
+const ADDABLE: [(Kind, &str); 8] = [
     (Kind::Gun, "gun"),
     (Kind::Engine, "engine"),
     (Kind::Wake, "wake"),
@@ -17,6 +17,7 @@ const ADDABLE: [(Kind, &str); 7] = [
     (Kind::TowTower, "tow tower"),
     (Kind::TowTowee, "tow towee"),
     (Kind::Homing, "homing"),
+    (Kind::Boarding, "boarding point"),
 ];
 
 /// Height of the status area: room for about two wrapped lines, scrolling beyond that.

@@ -261,7 +261,7 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str
     // everything that can refuse the ship runs before the model is copied: a refusal leaves nothing in the mod to block a retry
     let schema = form_schema(project_panel::schema_named("ship.schema.json"));
     let initial = crate::form::model::with_required_defaults(&schema, json!({"race": race.trim(), "points": 0, "skirmish": false}));
-    let initial = with_loader_core_hp(id, &bytes, initial)?;
+    let initial = with_loader_core_hp(id, &bytes, "", initial)?;
     let dest = project.dir.join("ships").join(id).join("model.glb");
     let made = crate::project::guard::write(&dest, &bytes, project.import.as_deref())
         // the editor's own write: take the file into the layer list now, so the next poll does not announce it as an outside change
@@ -277,7 +277,9 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str
 /// `ship` (a new ship's `ship.json`, its model `model`) with `core_hp`, if unset, as the engine's loader fills it in for this model:
 /// the value `authoring::resolved_ship` gives, read from a scratch folder holding only this ship. The engine's number, not the editor's.
 /// (The other required fields, the physics numbers, have schema defaults: [`crate::form::model::with_required_defaults`].)
-fn with_loader_core_hp(id: &str, model: &[u8], mut ship: Value) -> Result<Value, String> {
+/// `model_rel` is where the model lies in that folder: empty for the ship's own `ships/<id>/model.glb`, else (a base drawn with its
+/// scenery model, whose `ship.json` names it as `scene`) the scenery model's path, which the engine then finds by its `scene`.
+pub(crate) fn with_loader_core_hp(id: &str, model: &[u8], model_rel: &str, mut ship: Value) -> Result<Value, String> {
     if !crate::form::model::is_empty_value(ship.get("core_hp")) {
         return Ok(ship);
     }
@@ -285,7 +287,8 @@ fn with_loader_core_hp(id: &str, model: &[u8], mut ship: Value) -> Result<Value,
     let dir = crate::overlay::scratch(&format!("new-ship-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = crate::project::guard::remove_dir_all(&dir, None);
     let folder = dir.join("ships").join(id);
-    let resolved = crate::project::guard::write(&folder.join("model.glb"), model, None)
+    let model_at = if model_rel.is_empty() { folder.join("model.glb") } else { dir.join(model_rel) };
+    let resolved = crate::project::guard::write(&model_at, model, None)
         .and_then(|()| crate::project::guard::write(&folder.join("ship.json"), ship.to_string(), None))
         // the error names the scratch folder, which the player never chose: show the path from it, `ships/<id>/...`
         .and_then(|()| {
@@ -463,13 +466,19 @@ pub struct Linked {
 }
 
 /// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the model `ships/<model or id>/model.glb`
-/// read from the mod folder first, then the overlay (so a model copied in this session shows before the first save).
+/// read from the mod folder first, then the overlay (so a model copied in this session shows before the first save); for a class with
+/// no model of its own, the scenery model its `scene` names ([`scene_model`]).
 /// PROVISIONAL: the model is looked up by the rule of `docs/data-format.md` (`model` names another ship's folder).
 pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String> {
     let doc = project.doc(&ship_rel(id)).ok_or_else(|| format!("{id}: not open"))?;
     let model = doc.edited.get("model").and_then(Value::as_str).unwrap_or(id);
     let sub = format!("ships/{model}/model.glb");
     let path = [project.dir.join(&sub), project.root.join(&sub)].into_iter().find(|p| p.is_file());
+    // a class with no model and no geometry of its own (a base) is drawn with the scenery model its `scene` names and takes its points
+    // from it; one with a geometry (your game's bases) does not take them from it in the engine, so it is not drawn with it either
+    let geo = format!("ships/{}/geometry.json", doc.edited.get("geometry").and_then(Value::as_str).unwrap_or(id));
+    let own_geometry = doc.edited.get("geometry").is_some_and(|g| !g.is_null()) || [&project.dir, &project.root].iter().any(|d| d.join(&geo).is_file());
+    let path = path.or_else(|| if own_geometry { None } else { doc.edited.get("scene").and_then(Value::as_str).and_then(|s| scene_model(project, s)) });
     let (glb, facts) = match path {
         Some(p) => {
             let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -479,6 +488,18 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
         None => (None, None),
     };
     Ok(Loaded { ship_id: id.to_string(), ship: doc.edited.clone(), glb, facts })
+}
+
+/// The scenery model `<scene>.glb` anywhere under `models/` of the mod folder, then of the overlay: what a class with no `model.glb`
+/// of its own (a base) is drawn with and takes its layers and hardpoints from (the engine's docs/modding.md "A base from its scenery
+/// model"). PROVISIONAL: the editor's own walk of `models/`, as the map's 3D view finds a scene; the engine's lookup is not public.
+pub fn scene_model(project: &Project, scene: &str) -> Option<PathBuf> {
+    let file = format!("{scene}.glb");
+    [&project.dir, &project.root].into_iter().find_map(|d| {
+        let mut found = std::collections::HashMap::new();
+        crate::map::view3d::walk_glb(&d.join("models"), 0, &mut found);
+        found.remove(&file)
+    })
 }
 
 /// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("the mod's own ship"), a retail
@@ -494,10 +515,18 @@ pub fn ship_origin(project: &Project, id: &str) -> &'static str {
     }
 }
 
+/// The boarding table: the boarding points of the types it lists.
+const BOARDING_REL: &str = "data/boarding.json";
+
 /// Fills the 3D view with the project's ship `id` and links the two.
 pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut Linked) -> Result<(), String> {
     let loaded = loaded_from_project(project, id)?;
     view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref()));
+    // the engine takes the boarding points of a type its boarding table lists from the table, not from `boarding` (check_mod warns)
+    let table = project.doc(BOARDING_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, BOARDING_REL).ok()).unwrap_or(Value::Null);
+    if !table[id].is_null() {
+        view.status.push_str(&format!(". {BOARDING_REL} lists {id}: the game takes its boarding points from there, so its `boarding` list is ignored"));
+    }
     view.set(loaded);
     view.base = project.doc(&ship_rel(id)).map_or(Value::Null, |d| d.base.clone());
     view.guns_from = None;
@@ -599,6 +628,8 @@ pub struct State {
     new_parent: String,
     /// The race of a ship made from your own model (one of [`new_ship_races`]); empty until picked.
     new_race: String,
+    /// "New base...": the name and race typed.
+    new_base: crate::new_base::Form,
     /// The last action's message; the editor moves it to the window's status line.
     pub status: String,
     compare_with: String,
@@ -719,7 +750,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
         delete: Some("Delete ship..."),
     };
-    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 120.0).max(120.0), menu) {
+    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 150.0).max(120.0), menu) {
         Some(crate::entity_list::Act::Select(id)) => {
             st.selected = Some(id);
             st.focus = None;
@@ -747,6 +778,18 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     }
     if ps.project.is_some() {
         new_ship_ui(ui, st, ps, listing);
+    }
+    if let Some(p) = &mut ps.project {
+        match crate::new_base::ui(ui, &mut st.new_base, p) {
+            Some(Ok(id)) => {
+                st.status =
+                    format!("Made the base {id}: add its guns and boarding points in the 3D view, its dock points in the Maps tab's 3D view (\"Scenery points\"), and save.");
+                st.selected = Some(id);
+                st.focus = None;
+            }
+            Some(Err(e)) => st.status = e,
+            None => {}
+        }
     }
 }
 
@@ -1231,7 +1274,7 @@ mod tests {
         // the minimal ship, and every required field that has a default in the schema: those defaults, none other
         let schema = form_schema(project_panel::schema_named("ship.schema.json"));
         let defaults = crate::form::model::with_required_defaults(&schema, json!({"race": "Navy", "points": 0, "skirmish": false}));
-        let want = with_loader_core_hp("Mine", &other, defaults).unwrap();
+        let want = with_loader_core_hp("Mine", &other, "", defaults).unwrap();
         assert_eq!(p.doc(&ship_rel("Mine")).unwrap().edited, want);
         let node = crate::form::model::Node::from_schema(&schema);
         for ptr in crate::form::model::required_new(&schema) {

@@ -19,7 +19,7 @@ pub fn move_point(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: 
     }
     match &hp.source {
         Source::Json(ptr) => Ok(vec![match hp.kind {
-            Kind::TowTower | Kind::TowTowee | Kind::Homing => Edit::set(ptr.clone(), pos_value(new_pos)),
+            Kind::TowTower | Kind::TowTowee | Kind::Homing | Kind::Boarding => Edit::set(ptr.clone(), pos_value(new_pos)),
             _ => Edit::set(format!("{ptr}/pos"), pos_value(new_pos)),
         }]),
         Source::Model(_) => from_model(ship, facts, hp, new_pos, new_mount),
@@ -77,7 +77,11 @@ fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64
             Ok(vec![Edit::set("/engines", Value::Array(list))])
         }
         Kind::Boarding => {
-            Err("boarding points come only from the model: the ship's file has no place for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
+            // `boarding` replaces the model's nodes, so the whole list is written from them with this one moved
+            let mut list = boarding_from_model(facts);
+            let at = model_boarding_at(&list, hp)?;
+            list[at] = pos_value(new_pos);
+            Ok(vec![Edit::set("/boarding", Value::Array(list))])
         }
         Kind::Crew(_) => Err("this crew place comes only from the model: it has no entry in the ship's file to move".into()),
     }
@@ -86,6 +90,16 @@ fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64
 /// One `{"label"}` entry per model engine port: the engine derives pos, rot, fx and layer of an entry from the node of that name.
 fn engines_from_model(facts: Option<&Facts>) -> Vec<Value> {
     facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == "EnginePortPlacement").map(|p| json!({"label": p.name})).collect()
+}
+
+/// The model's boarding points as a `boarding` list (positions, ship frame, game axes), in the engine's order.
+fn boarding_from_model(facts: Option<&Facts>) -> Vec<Value> {
+    facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == "BoardingEffectPoint").map(|p| pos_value(p.pos)).collect()
+}
+
+/// The place of the model's boarding point `hp` in `list` (the model's boarding nodes), from its label: nodes may share a name.
+fn model_boarding_at(list: &[Value], hp: &Hardpoint) -> Result<usize, String> {
+    super::points::boarding_index(&hp.label).filter(|&i| i < list.len()).ok_or_else(|| format!("boarding {} is not in the model", hp.label))
 }
 
 /// Why a click-to-add of `kind` would be refused right now, whatever the position: shown before the click. `None` when it can work.
@@ -195,7 +209,9 @@ pub fn free_name(ship: &Value, facts: Option<&Facts>, kind: Kind) -> String {
         taken.extend(facts.into_iter().flat_map(|f| f.points.iter()).filter(|p| p.kind == "GunPlacement").map(|p| p.name.clone()));
     }
     match kind {
-        Kind::TowTower | Kind::TowTowee | Kind::Homing | Kind::Boarding => String::new(),
+        Kind::TowTower | Kind::TowTowee | Kind::Homing => String::new(),
+        // boarding points have no name: the one added is the last of the list
+        Kind::Boarding => super::points::boarding_label(points.iter().filter(same).count()),
         Kind::Crew(_) => {
             // the pattern comes from the places of this crew kind (another kind's names start otherwise, so they never clash)
             let prefix = fallback_stem(kind);
@@ -227,7 +243,7 @@ fn model_node<'a>(facts: Option<&'a Facts>, kind: Kind, label: &str) -> Option<&
 /// - a mount the parent has cannot be removed by a mod, so not renamed either.
 pub fn name_lock(base: &Value, facts: Option<&Facts>, hp: &Hardpoint) -> Option<String> {
     match (&hp.source, hp.kind) {
-        (_, Kind::Boarding) => Some("Boarding points come only from the model.".into()),
+        (_, Kind::Boarding) => Some("A boarding point has no name: it is a place in the ship's boarding list.".into()),
         (_, Kind::TowTower | Kind::TowTowee | Kind::Homing) => Some("A ship has one of these: it has no name to change.".into()),
         (Source::Model(n), _) => Some(format!("It is the model's own point {n}: the name is how the game finds that point, so it stays.")),
         (Source::Json(_), Kind::Gun | Kind::Engine) if model_node(facts, hp.kind, &hp.label).is_some() => Some(format!(
@@ -296,7 +312,15 @@ fn index_of(ptr: &str) -> Option<usize> {
 pub fn delete_point(ship: &Value, base: &Value, facts: Option<&Facts>, hp: &Hardpoint) -> Result<Vec<Edit>, String> {
     let model_only = |n: &str| format!("It is the model's own point {n}: the ship's file cannot take it away (remove it from the model instead).");
     match (&hp.source, hp.kind) {
-        (_, Kind::Boarding) => Err("Boarding points come only from the model.".into()),
+        (Source::Json(ptr), Kind::Boarding) => {
+            let i = index_of(ptr).ok_or("not a list entry")?;
+            Ok(crate::form::model::array_remove("/boarding", ship.get("boarding").ok_or("the list is gone")?, i))
+        }
+        (Source::Model(_), Kind::Boarding) => {
+            let mut list = boarding_from_model(facts);
+            list.remove(model_boarding_at(&list, hp)?);
+            Ok(vec![Edit::set("/boarding", Value::Array(list))])
+        }
         (Source::Json(_), Kind::Gun) => {
             if base.pointer(&format!("/guns/{}", escape(&hp.label))).is_some() {
                 return Err(INHERITED_MOUNT.into());
@@ -340,6 +364,7 @@ pub fn delete_hover(hp: &Hardpoint) -> String {
         (Source::Model(_), Kind::Engine) => "The model's engines are written into the ship's file without this one. One step for Undo.".into(),
         (Source::Model(_), Kind::Flag) => "The model's flags are written into the ship's file without this one. One step for Undo.".into(),
         (Source::Model(_), Kind::Wake) => "The model's wakes are written into the ship's file without this one. One step for Undo.".into(),
+        (Source::Model(_), Kind::Boarding) => "The model's boarding points are written into the ship's file without this one. One step for Undo.".into(),
         (Source::Json(_), Kind::Gun) => "Takes the mount out of the ship's file (a model point of the same name stays). One step for Undo.".into(),
         _ => "Takes the point out of the ship's file. One step for Undo.".into(),
     }
@@ -459,9 +484,14 @@ pub fn add_point(ship: &Value, facts: Option<&Facts>, kind: Kind, label: &str, p
         }
         Kind::TowTower | Kind::TowTowee => Ok(vec![tow(ship, facts, kind, pos)?]),
         Kind::Homing => Ok(vec![Edit::set("/homing", pos_value(pos))]),
-        Kind::Boarding => {
-            Err("boarding points come only from the model: the ship's file has no place for them (PROVISIONAL, engine requirement: a ship.json key for boarding points)".into())
-        }
+        // `boarding` replaces the model's nodes: the first point added to a ship with nodes writes them with it
+        Kind::Boarding => Ok(vec![if ship.get("boarding").is_some_and(Value::is_array) {
+            Edit::set("/boarding/-", pos_value(pos))
+        } else {
+            let mut list = boarding_from_model(facts);
+            list.push(pos_value(pos));
+            Edit::set("/boarding", Value::Array(list))
+        }]),
     }
 }
 
@@ -594,10 +624,22 @@ mod tests {
     }
 
     #[test]
-    fn a_model_wake_moves_as_the_model_list_and_boarding_is_refused_with_a_reason() {
+    fn model_boarding_points_of_the_same_name_are_moved_and_deleted_by_their_place() {
+        let mut f = facts();
+        f.points.push(point("BoardingEffectPoint", "Boarding_1", [3.0, 0.0, 1.0], 0.0));
+        let out = moved_only(&json!({}), Some(&f), Kind::Boarding, "point 2", [5.0, 5.0, 5.0]);
+        assert_eq!(out["boarding"], json!([[2.0, 0.0, 1.0], [5.0, 5.0, 5.0]]));
+        let hp = pick(&json!({}), Some(&f), Kind::Boarding, "point 2");
+        let gone = run(&json!({}), &delete_point(&json!({}), &Value::Null, Some(&f), &hp).unwrap());
+        assert_eq!(gone["boarding"], json!([[2.0, 0.0, 1.0]]));
+    }
+
+    #[test]
+    fn a_model_wake_and_boarding_point_move_as_the_model_list() {
         let f = facts();
-        let hp = pick(&json!({}), Some(&f), Kind::Boarding, "Boarding_1");
-        assert!(move_point(&json!({}), Some(&f), &hp, [1.0, 1.0, 1.0], PICK).unwrap_err().contains("boarding"));
+        // `boarding` replaces the model's nodes: the move writes them all, this one moved, and the point keeps its label
+        let out = moved_only(&json!({}), Some(&f), Kind::Boarding, "point 1", [1.0, 1.0, 1.0]);
+        assert_eq!(out["boarding"], json!([[1.0, 1.0, 1.0]]));
         // the engine gives a wake without fx the hull size's effect, so the model's wakes are written as label and pos
         let out = moved_only(&json!({}), Some(&f), Kind::Wake, "Wake_1", [1.0, 1.0, 1.0]);
         assert_eq!(out["wakes"], json!([{"label": "Wake_1", "pos": [1.0, 1.0, 1.0]}]));
@@ -688,6 +730,7 @@ mod tests {
         assert_eq!(free_name(&json!({}), Some(&f), Kind::Engine), "Engine_2");
         assert_eq!(free_name(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), None, Kind::Wake), "Wake_1", "a made-up label is no pattern");
         assert_eq!(free_name(&json!({}), Some(&f), Kind::Homing), "");
+        assert_eq!(free_name(&json!({}), Some(&f), Kind::Boarding), "point 2", "the label the point added gets");
         // crew places: Crew_<Kind>_ and the suffix numbering of that kind
         let crew = json!({"crew_nodes": [{"name": "Crew_Walk_P_0", "pos": [0, 0, 0]}, {"name": "Crew_Gun_A", "pos": [0, 0, 0]}]});
         assert_eq!(free_name(&crew, None, Kind::Crew(CrewKind::Walk)), "Crew_Walk_P_1");
@@ -736,7 +779,7 @@ mod tests {
         let base = json!({"guns": {"Mine": {"gun": "G"}}});
         assert!(name_lock(&base, Some(&f), &mine).is_some_and(|w| w.contains("cannot take a mount away")), "the parent has it");
         assert!(rename_point(&ship, &base, Some(&f), &mine, "Other").is_err());
-        for (k, l) in [(Kind::Homing, "homing"), (Kind::Boarding, "Boarding_1")] {
+        for (k, l) in [(Kind::Homing, "homing"), (Kind::Boarding, "point 1")] {
             assert!(name_lock(&Value::Null, Some(&f), &pick(&json!({}), Some(&f), k, l)).is_some());
         }
     }
@@ -798,7 +841,21 @@ mod tests {
         assert!(add_point(&json!({}), None, Kind::TowTower, "", [0.0; 3]).is_err());
         let out = run(&json!({}), &add_point(&json!({}), None, Kind::Homing, "", [1.0, 2.0, 3.0]).unwrap());
         assert_eq!(out["homing"], json!([1.0, 2.0, 3.0]));
-        assert!(add_point(&json!({}), None, Kind::Boarding, "b", [0.0; 3]).is_err());
+        // the ship's `boarding` list (ship frame, game axes): the first point written with the model's nodes, then appended
+        let out = run(&json!({}), &add_point(&json!({}), Some(&f), Kind::Boarding, "", [0.0, 3.0, 1.0]).unwrap());
+        assert_eq!(out["boarding"], json!([[2.0, 0.0, 1.0], [0.0, 3.0, 1.0]]));
+        let out = run(&out, &add_point(&out, Some(&f), Kind::Boarding, "", [1.0, 1.0, 1.0]).unwrap());
+        assert_eq!(out["boarding"].as_array().unwrap().len(), 3);
+        let hp = pick(&out, Some(&f), Kind::Boarding, "point 2");
+        assert_eq!((hp.pos, &hp.source), ([0.0, 3.0, 1.0], &Source::Json("/boarding/1".into())));
+        let moved = moved_only(&out, Some(&f), Kind::Boarding, "point 2", [5.0, 5.0, 5.0]);
+        assert_eq!(moved["boarding"][1], json!([5.0, 5.0, 5.0]));
+        let gone = run(&out, &delete_point(&out, &Value::Null, Some(&f), &hp).unwrap());
+        assert_eq!(gone["boarding"], json!([[2.0, 0.0, 1.0], [1.0, 1.0, 1.0]]));
+        // a model point is deleted by writing the model's list without it
+        let node = pick(&json!({}), Some(&f), Kind::Boarding, "point 1");
+        assert_eq!(delete_point(&json!({}), &Value::Null, Some(&f), &node).unwrap(), vec![Edit::set("/boarding", json!([]))]);
+        assert_eq!(add_refusal(&json!({}), None, Kind::Boarding, ""), None);
     }
 
     #[test]

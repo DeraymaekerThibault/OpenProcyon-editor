@@ -86,8 +86,8 @@ Place the points in 3D:
    twice, check the points went back, redo.
 6. Save again.
 
-Boarding points cannot be placed (the view says so). Moving an engine, wake or flag that only the model has writes the model's
-list of them into the ship's file, with the moved one at its new place.
+Moving an engine, wake, flag or boarding point that only the model has writes the model's list of them into the ship's file, with
+the moved one at its new place. "Add boarding point" adds one to the ship's `boarding` list.
 
 ## 3. New bullet, then new gun
 
@@ -166,6 +166,16 @@ list of them into the ship's file, with the moved one at its new place.
    game files in your mod.
 3. Click "Choose where to save..." and pick a place.
 4. Unzip the result into the game's `mods/` folder and check `mods/<id>/mod.json` exists.
+
+## 8. A base (optional)
+
+1. Ships tab, "New base...": type `Fort` and check both buttons are greyed out with "not a base's name" on hover. Type
+   `Base_Fort`, pick a race, click "New base from your own model (.glb)..." and pick a `.glb` you made. `Base_Fort` is selected.
+2. "3D view": your model is drawn. Pick a gun, "Add gun", click the model; "Add boarding point", click the model. Save.
+3. Maps tab: a new map, one player ("Player" in the Add group). "Scenery...", click `Base_Fort`; click the plan without choosing
+   "Belongs to" first ("nobody"): refused, nothing placed. Choose the player in "Belongs to", click the plan: placed, with an id.
+   (A base with no guns may be placed for nobody: the problems list then shows the game's warning about it.)
+4. Save and Check: no error, and no warning about `Base_Fort`.
 
 ## Report back
 
