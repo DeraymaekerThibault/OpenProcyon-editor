@@ -48,7 +48,7 @@ const IN_FLIGHT: usize = 4;
 
 /// The world transform of a scenery object: the engine's own rule (`authoring::scenery_transform` with `authoring::game_rotation`): the
 /// translation is `pos` in Bevy axes minus the rotated origin, the origin being the object's `scene_origin`, else its type's in
-/// `scenery` (`data/scenery.json` as the overlay holds it: the scene's root node offset), else zero; the rotation is the game's 3x3
+/// `scenery` (`data/scenery.json` as the project sees it, [`super::project::scenery`]: the scene's root node offset), else zero; the rotation is the game's 3x3
 /// `rot` matrix changed to Bevy axes. The editor calls them instead of restating them; a test pins the behaviour.
 pub fn placement(object: &Value, scenery: &Value) -> Transform {
     openprocyon::authoring::scenery_transform(object, openprocyon::authoring::game_rotation(&object["rot"]), scenery)
