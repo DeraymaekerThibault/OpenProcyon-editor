@@ -131,7 +131,10 @@ This makes a mod that changes one number on an original ship, then plays it.
    Campaign, Gameplay, Visuals, Sound or Other; "Custom..." takes your own word) and choose a "Licence" (CC-BY-4.0 is the
    default). The Mod tab's "Category" field offers the same list later.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
-5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
+5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]". Above it, "Ships",
+   "Bases", "Islands" and "Asteroids" (with how many of each) switch the list between the ships and the classes of your game's
+   scenery objects: a base, an island or an asteroid has a ship class too (its guns, hit points and points), but a map places it
+   through the scenery browser, not as a ship.
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
 7. Change one number whose effect you can see, for example "Core hit points". The field now says "changed", the
    ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
@@ -180,6 +183,12 @@ To make a ship from an existing one instead, open "New ship...", type the "Id", 
 "Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
 also right-click a ship in the list and click "Duplicate". The new ship is tagged "[added]", before and after you save it (only
 your mod has it); its "Revert to parent" takes your changes back to the ship it is based on.
+
+**Removing what a ship inherits.** In a ship your mod changes or bases on another, a gun mount (or another entry) the parent has
+can be removed too: open it and click "Remove" (on a one-line entry, under "..."). Your mod's file then lists it under `unset`,
+and the game leaves it out of the ship. Adding an entry of that name back takes it out of that list.
+The same works for a gun or bullet based on another (chapter 5). Only an original entry of `guns.json` or `bullets.json` your mod
+changes in place cannot lose a key: saving says so, and the key stays.
 
 ### Delete a ship of your mod
 
@@ -286,8 +295,11 @@ base it on; it lists only entries that would not make a circle.
 ### Delete a gun or bullet
 
 A gun or bullet only your mod has (tagged "[added]") has "Delete gun..." (or "Delete bullet...") at the top of its form, and in the
-list's right-click menu. While anything still uses it, the editor does not delete it and lists what does: the ships whose mounts fit
-the gun, the guns that fire the bullet, the maps that lay the bullet as a mine, and the entries based on it. Change those first. A
+list's right-click menu. While anything still uses it, the editor does not delete it and lists what does (the game's own list, with
+your unsaved changes): the ships whose mounts fit the gun, the missions that offer it on the Arms screen, the computer captains' gun
+list (`data/ai/weapons.json`), the guns that fire the bullet (also through the gun they are based on), the maps that lay the bullet
+as a mine, the missions and skirmish scripts that lay it with a "Place Mines" action or whose dragons breathe it, and the entries
+based on it. Change those first. A
 delete is one step: Undo brings the entry back. Original guns and bullets cannot be deleted; "Revert ... to original" takes your
 change of them back.
 
@@ -376,7 +388,8 @@ points from it.
    already in the Scenery window, "Use the mod's model <name>" uses it. The editor writes `ships/<name>/ship.json` with the
    scenery model (`scene`), the race and what the game needs to load it (its core hit points as the game works them out from the
    model); it is saved with your next Save. A copy of one of your game's models is refused, as for scenery.
-3. With the base selected, click "3D view": the base's scenery model is drawn. Choose a gun in "A new mount gets:" and use "Add
+3. With the base selected (under "Bases" in the list), click "3D view": the base's scenery model is drawn. Your game's bases,
+   islands and asteroids show theirs too; their points are all in their `ship.json`, none come from the model. Choose a gun in "A new mount gets:" and use "Add
    gun" for its guns, and "Add boarding point" for where boarders cross (see "Place its points in 3D"). A base with no gun stays
    plain scenery: it never fires and cannot be boarded.
 4. Dock points: in the Maps tab's 3D view, tick "Scenery points", select a placed base and click "Add dock point" (see "The 3D view
@@ -418,7 +431,7 @@ A map that is not open (the "Open map" box under "Skirmish" is off) gives each p
 player on the map.
 
 1. In the "Add" group, choose whose ship it is in the "owner..." list and its type in the type list next to it (the ships of your
-   game and of your mod). The "Ship" button stays greyed until both are chosen; hover over it to see what is missing.
+   game and of your mod; bases, islands and asteroids are placed with "Scenery..." instead). The "Ship" button stays greyed until both are chosen; hover over it to see what is missing.
 2. Click "Ship", then click the plan where the ship goes. Shift keeps placing; Esc stops.
 3. The plan labels each ship with its owner, for example `Ship_A #3 (Alpha)`. Select, drag, "Duplicate" and "Delete" work as for
    scenery.
@@ -491,7 +504,7 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
 2. Under "Players" are your player and any other the ending named; click "Add player" for more. Rename them in their boxes if
    you like. Under "Alliances", a pair that is not ticked are enemies.
 3. Under "The human's start", "Player" is the player you fly as (your player from "New mission"); change it here.
-4. Under "Ships", click "Add ship". Choose its "Type" (a ship of your game or your mod) and its "Owner" (a player), and give it a
+4. Under "Ships", click "Add ship". Choose its "Type" (a ship of your game or your mod; not a base's or an island's class) and its "Owner" (a player), and give it a
    "Name". Add a ship for the other player too.
 5. Under "Groups", click "Add group". Open it, rename it, and add your ship with "Add member...". Rules and templates talk about
    groups, not single ships.
