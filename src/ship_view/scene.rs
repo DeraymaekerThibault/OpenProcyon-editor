@@ -13,6 +13,7 @@ use super::points::{CrewKind, Hardpoint, Kind, Source, is_damage_layer};
 use super::{ShipView, ViewInput};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::Viewport;
+use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use openprocyon::data::derive::{Facts, Layer};
@@ -54,6 +55,11 @@ struct GunCache {
 
 #[derive(Component)]
 struct ShipCamera;
+
+/// The render layer of the view's gizmos, which only [`ShipCamera`] sees: gizmos draw on every camera that shares their layer,
+/// and egui's 2D camera (layer 0) would draw a flat copy of the points that does not turn with the orbit. The map's 3D view uses
+/// layer 1 ([`crate::map::view3d::LAYER`]).
+pub const LAYER: usize = 2;
 
 /// The orbit camera's state: spherical coordinates around `target` (Bevy axes).
 #[derive(Resource)]
@@ -196,33 +202,47 @@ pub fn arc_points(centre: Vec3, facing: Vec3, arc_deg: f32, radius: f32, n: usiz
     (0..=n.max(1)).map(|i| centre + Quat::from_rotation_y(-half + 2.0 * half * i as f32 / n.max(1) as f32) * flat * radius).collect()
 }
 
-/// A camera distance that frames the model: from the box (game axes) of the layers and the `backdrop` (all that is drawn) the centre
-/// in Bevy axes and a distance.
+/// The orbit's centre and a camera distance that frames the model, in Bevy axes. The centre is that of the box of the hit layers,
+/// the part one edits (a base's scenery model reaches far below and beside its buildings); the distance takes in all that is drawn,
+/// the `backdrop` too. Damage variants are left out; with no hit layer the backdrop alone is framed.
 pub fn frame(facts: Option<&Facts>, backdrop: &[Layer]) -> (Vec3, f32) {
-    let drawn: Vec<&Layer> = facts.iter().flat_map(|f| f.layers.iter()).chain(backdrop).filter(|l| !is_damage_layer(&l.name)).collect();
-    if drawn.is_empty() {
-        return (Vec3::ZERO, 40.0);
-    }
-    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for l in drawn {
-        for k in 0..3 {
-            lo[k] = lo[k].min(l.aabb[0][k]);
-            hi[k] = hi[k].max(l.aabb[1][k]);
-        }
-    }
+    let shown = |l: &&Layer| !is_damage_layer(&l.name);
+    let layers: Vec<&Layer> = facts.iter().flat_map(|f| f.layers.iter()).filter(shown).collect();
+    let behind: Vec<&Layer> = backdrop.iter().filter(shown).collect();
+    let bounds = |ls: &[&Layer]| {
+        ls.iter().fold(None, |acc: Option<([f64; 3], [f64; 3])>, l| {
+            let (mut lo, mut hi) = acc.unwrap_or((l.aabb[0], l.aabb[1]));
+            for k in 0..3 {
+                lo[k] = lo[k].min(l.aabb[0][k]);
+                hi[k] = hi[k].max(l.aabb[1][k]);
+            }
+            Some((lo, hi))
+        })
+    };
+    let Some((lo, hi)) = bounds(&layers).or_else(|| bounds(&behind)) else { return (Vec3::ZERO, 40.0) };
     let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
-    let radius = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt() as f32 / 2.0;
+    // the farthest corner of anything drawn from the centre
+    let radius = layers
+        .iter()
+        .chain(&behind)
+        .flat_map(|l| (0..8).map(move |c: usize| std::array::from_fn::<f64, 3, _>(|k| l.aabb[(c >> k) & 1][k])))
+        .map(|p| (0..3).map(|k| (p[k] - centre[k]).powi(2)).sum::<f64>().sqrt())
+        .fold(0.0, f64::max) as f32;
     (to_bevy(centre), (radius * 2.6).max(4.0))
 }
 
 fn setup(mut commands: Commands, mut gizmos: ResMut<GizmoConfigStore>) {
     // Points are inside the hull: draw them over it.
-    gizmos.config_mut::<DefaultGizmoConfigGroup>().0.depth_bias = -1.0;
+    let (points, _) = gizmos.config_mut::<DefaultGizmoConfigGroup>();
+    points.depth_bias = -1.0;
+    points.render_layers = RenderLayers::layer(LAYER);
     let (handles, _) = gizmos.config_mut::<HandleGizmos>();
     handles.depth_bias = -1.0;
+    handles.render_layers = RenderLayers::layer(LAYER);
     handles.line.width = 4.0;
     // Below egui's camera (order 0), so the panels and labels stay on top; inactive until the tab is shown.
-    commands.spawn((ShipCamera, Camera3d::default(), Camera { order: -1, is_active: false, ..default() }, Transform::default()));
+    // It sees the meshes (layer 0) and the view's gizmos (`LAYER`).
+    commands.spawn((ShipCamera, Camera3d::default(), Camera { order: -1, is_active: false, ..default() }, Transform::default(), RenderLayers::from_layers(&[0, LAYER])));
     commands.spawn((DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(-30.0, 60.0, 40.0).looking_at(Vec3::ZERO, Vec3::Y)));
 }
 
@@ -588,6 +608,7 @@ mod tests {
         assert_eq!(frame(Some(&f), &[far("HullDamage_Crane")]), frame(Some(&f), &[]));
         assert!(frame(Some(&f), &[far("Crane")]).1 > d);
         assert_ne!(frame(None, &[far("Crane")]), (Vec3::ZERO, 40.0), "a model with no hit layer is still framed");
+        assert_eq!(frame(Some(&f), &[far("Crane")]).0, c, "the orbit turns around the hit layers, not the backdrop's box");
     }
 
     #[test]
