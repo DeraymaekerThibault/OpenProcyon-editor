@@ -240,18 +240,18 @@ pub fn check_model_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// Every name a scenery type or model goes by under the folder `dir` (your game's import, the mod, or the overlay of both): the
+/// Every name a scenery type or model goes by under the folder `dir` (your game's import, or the overlay of the mod over it): the
 /// types and scenes of its maps, the file names of every `.glb` under its `models/` (the editor finds a model by its file name
-/// anywhere there), and the types of its `data/collision.json`, `docks.json`, `crew_nodes.json` and `scenery.json`; lower case.
-fn names_in(dir: &Path) -> BTreeSet<String> {
+/// anywhere there), and the types of its `data/collision.json`, `docks.json`, `crew_nodes.json` and `scenery.json` as `table`
+/// reads them; lower case.
+fn names_in(dir: &Path, table: impl Fn(&str) -> Value) -> BTreeSet<String> {
     let cat = super::catalogue::scan(dir);
     let mut out: BTreeSet<String> = cat.scenery.iter().flat_map(|t| std::iter::once(&t.name).chain(&t.scenes)).map(|s| s.to_lowercase()).collect();
     let mut files = HashMap::new();
     super::view3d::walk_glb(&dir.join("models"), 0, &mut files);
     out.extend(files.keys().map(|f| Path::new(f).file_stem().map_or(f.as_str(), |s| s.to_str().unwrap_or(f)).to_lowercase()));
     for rel in ["data/collision.json", "data/docks.json", "data/crew_nodes.json", "data/scenery.json"] {
-        let v: Option<Value> = std::fs::read_to_string(dir.join(rel)).ok().and_then(|t| serde_json::from_str(&t).ok());
-        out.extend(v.as_ref().and_then(Value::as_object).into_iter().flat_map(|o| o.keys()).map(|k| k.to_lowercase()));
+        out.extend(table(rel).as_object().into_iter().flat_map(|o| o.keys()).map(|k| k.to_lowercase()));
     }
     out
 }
@@ -274,11 +274,12 @@ pub fn import_model_as(project: &mut crate::project::Project, file: &Path, name:
     check_model_name(&name)?;
     let key = name.to_lowercase();
     if let Some(import) = project.import.as_deref()
-        && names_in(import).contains(&key)
+        && names_in(import, |rel| openprocyon::authoring::read_merged(import, rel).unwrap_or_default()).contains(&key)
     {
         return Err(format!("{name} is already a name of your game's scenery: give the file another name and pick it again."));
     }
-    if names_in(&project.dir).contains(&key) || names_in(&project.root).contains(&key) {
+    // the overlay holds the mod's files, and the tables are read as the project sees them now (unsaved entries included)
+    if names_in(&project.root, |rel| project.view(rel)).contains(&key) {
         return Err(format!("{name} is already a name of the mod's scenery: give the file another name and pick it again."));
     }
     let bytes = std::fs::read(file).map_err(|e| format!("{}: cannot be read: {e}", file.display()))?;
@@ -385,15 +386,15 @@ pub struct Previews {
 }
 
 impl Previews {
-    /// Another root (or a rescan) forgets everything read.
-    pub fn set_root(&mut self, root: &Path) {
-        if self.root.as_deref() == Some(root) {
+    /// Reads models under `root`, placed by `scenery` (`data/scenery.json` as the project sees it, [`super::project::scenery`]).
+    /// Another root, another scenery or a rescan forgets everything read.
+    pub fn set_root(&mut self, root: &Path, scenery: &Value) {
+        if self.root.as_deref() == Some(root) && self.scenery == *scenery {
             return;
         }
         self.reset();
         self.root = Some(root.to_path_buf());
-        self.scenery =
-            std::fs::read_to_string(root.join("data/scenery.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        self.scenery = scenery.clone();
     }
 
     /// Forgets everything; a model still being read goes to a mailbox nobody reads any more.
@@ -402,7 +403,7 @@ impl Previews {
         *self = Previews { generation, ..Previews::default() };
     }
 
-    /// `data/scenery.json` of the root (each type's `scene_origin`), as [`super::view3d::placement`] wants it.
+    /// `data/scenery.json` as [`Previews::set_root`] was given it (each type's `scene_origin`), as [`super::view3d::placement`] wants it.
     pub fn scenery(&self) -> &Value {
         &self.scenery
     }
@@ -939,7 +940,7 @@ mod tests {
         std::fs::create_dir_all(root.join("models/scenery")).unwrap();
         std::fs::write(root.join("models/scenery/Box.glb"), cube([0.0; 3], [1.0; 4])).unwrap();
         let mut p = Previews::default();
-        p.set_root(&root);
+        p.set_root(&root, &Value::Null);
         p.want(&ty("Box", "Box", 0));
         p.want(&ty("Gone", "Gone", 0));
         assert!(matches!(p.get("Gone"), Some(Slot::Failed(e)) if e.contains("no Gone.glb")));

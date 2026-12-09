@@ -182,7 +182,7 @@ mod tests {
         let scene = crate::map::view2d::build_scene(&map);
         let cat = crate::map::catalogue::scan(&root);
         let mut previews = Previews::default();
-        previews.set_root(&root);
+        previews.set_root(&root, &Value::Null);
         let mut cache = Cache::default();
         let key = || (("p".to_string(), 1, 1), "red".to_string());
         assert!(cache.get(key(), &map, &scene, &cat, &mut previews).is_empty(), "nothing read yet");

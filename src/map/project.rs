@@ -35,6 +35,15 @@ pub fn map_rel(id: &str) -> Result<String, String> {
     if ok { Ok(format!("maps/{id}/{}", doc::MAP_FILE)) } else { Err(format!("'{id}' is not a map id (letters, digits, _ - and . only)")) }
 }
 
+/// `data/scenery.json` (each scenery type's `scene_origin`) as the project sees it now ([`Project::view`]: unsaved edits included),
+/// `Null` when there is none. Memoised by the project's cache key ([`crate::memo`]): the plan and the 3D view ask every frame.
+pub fn scenery(project: &Project) -> std::rc::Rc<Value> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, std::rc::Rc<Value>> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || std::rc::Rc::new(project.view("data/scenery.json"))))
+}
+
 fn read_name(path: &Path) -> Option<String> {
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     doc::name(&v).map(str::to_string)
@@ -273,13 +282,7 @@ pub fn can_delete_map(project: &Project, id: &str) -> bool {
 /// unsaved. PROVISIONAL: only those files are looked in.
 pub fn map_dependants(project: &Project, id: &str) -> Vec<String> {
     let mut out = vec![];
-    let mut others: std::collections::BTreeSet<String> = std::fs::read_dir(project.dir.join("maps"))
-        .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default();
-    let map_of = |rel: &str| rel.strip_prefix("maps/")?.split_once('/').map(|(m, _)| m.to_string());
-    others.extend(project.docs.iter().filter(|d| !d.edited.is_null()).filter_map(|d| map_of(&d.rel)));
-    others.remove(id);
-    for o in others {
+    for o in project.own_map_ids().into_iter().filter(|o| o != id) {
         for file in [doc::MAP_FILE, doc::MISSION_FILE, doc::SCRIPT_FILE, doc::MEDIA_FILE] {
             let rel = format!("maps/{o}/{file}");
             let own = match project.doc(&rel) {

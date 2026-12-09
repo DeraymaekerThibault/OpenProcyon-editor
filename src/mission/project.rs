@@ -166,10 +166,7 @@ fn list_missions_now(project: &Project) -> Vec<MissionEntry> {
 
 /// The map's `name`: the open document's, else the overlay's file.
 fn map_name(project: &Project, id: &str) -> Option<String> {
-    let rel = map_rel(id).ok()?;
-    let from_doc = project.doc(&rel).filter(|d| !d.edited.is_null()).map(|d| d.edited.clone());
-    let v = from_doc.or_else(|| openprocyon::authoring::read_merged(&project.root, &rel).ok())?;
-    crate::map::doc::name(&v).map(str::to_string)
+    crate::map::doc::name(&project.view(&map_rel(id).ok()?)).map(str::to_string)
 }
 
 /// Opens the mission `id`: its rules file ([`rules_rel`]: `mission.json`, or a skirmish map's `script.json`), `media.json` and

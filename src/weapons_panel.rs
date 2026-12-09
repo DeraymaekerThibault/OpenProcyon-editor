@@ -251,11 +251,9 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
         Table::Guns => WeaponTable::Guns,
         Table::Bullets => WeaponTable::Bullets,
     };
-    // the open documents' classes and maps: one the mod made but has not saved has no folder in the overlay yet (the engine counts
-    // an id that is also a folder once)
-    let classes: Vec<String> = project.docs.iter().filter_map(|d| crate::ships_panel::ship_id_of(&d.rel)).map(str::to_string).collect();
-    let mut maps: Vec<String> = project.docs.iter().filter_map(|d| d.rel.strip_prefix("maps/")?.split_once('/').map(|(m, _)| m.to_string())).collect();
-    maps.dedup();
+    // the classes and maps the unsaved ones included: one the mod made but has not saved has no folder in the overlay yet (the engine
+    // counts an id that is also a folder once)
+    let (classes, maps) = (crate::ships_panel::project_ship_ids(project), project.own_map_ids());
     let found = weapon_users_among(&project.root, &read, &classes, &maps, wt, name);
     let last = |ptr: &str| tokens(ptr).last().cloned().unwrap_or_default();
     let mission = |file: &str, id: &str| if file.ends_with("script.json") { format!("The skirmish script of map {id}") } else { format!("Mission {id}") };
@@ -381,14 +379,14 @@ pub fn bullet_pick_edit(gun: &str, key: &str, bullet: &str) -> Edit {
 
 /// The edits of a bullet pick in the form of gun `gun` shown as `view` (written as `raw`): for a gun based on another, through the
 /// diff against its parent, as every other field ([`based_on_form_edits`]), so a pick equal to the parent's is left out and the gun
-/// inherits the parent's bullet again; otherwise [`bullet_pick_edit`].
-pub fn bullet_pick_edits(view: &EntryView, raw: &Value, gun: &str, key: &str, bullet: &str) -> Result<Vec<Edit>, String> {
+/// inherits the parent's bullet again; otherwise [`bullet_pick_edit`]. With the edits, the warnings [`based_on_form_edits`] gives.
+pub fn bullet_pick_edits(view: &EntryView, raw: &Value, gun: &str, key: &str, bullet: &str) -> Result<(Vec<Edit>, Vec<String>), String> {
     match (&view.parent, &view.base) {
         (Some(p), Some(pv)) => {
-            let (e, _) = based_on_form_edits(raw, &view.shown, p, pv, &[Edit::set(format!("/{}", escape(key)), json!(bullet))])?;
-            Ok(prefix_edits(gun, e))
+            let (e, warnings) = based_on_form_edits(raw, &view.shown, p, pv, &[Edit::set(format!("/{}", escape(key)), json!(bullet))])?;
+            Ok((prefix_edits(gun, e), warnings))
         }
-        _ => Ok(vec![bullet_pick_edit(gun, key, bullet)]),
+        _ => Ok((vec![bullet_pick_edit(gun, key, bullet)], vec![])),
     }
 }
 
@@ -626,9 +624,12 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                                     for b in &bullets {
                                         if ui.selectable_label(b == current, b).clicked() && b != current {
                                             match bullet_pick_edits(&view, raw, &name, &key, b) {
-                                                Ok(e) => {
+                                                Ok((e, warnings)) => {
                                                     edits = e;
                                                     label = format!("Edit {name}");
+                                                    if !warnings.is_empty() {
+                                                        st.status = warnings.join(" ");
+                                                    }
                                                 }
                                                 Err(e) => st.status = e,
                                             }
@@ -981,12 +982,17 @@ mod tests {
         let table = resolved(&doc);
         let view = EntryView { shown: table["Gun_N"].clone(), base: Some(table["Gun_A"].clone()), parent: Some("Gun_A".into()) };
         let mut after = doc.clone();
-        for e in bullet_pick_edits(&view, &doc["Gun_N"], "Gun_N", "BulletTypeName_Primary", "B1").unwrap() {
+        let (edits, warnings) = bullet_pick_edits(&view, &doc["Gun_N"], "Gun_N", "BulletTypeName_Primary", "B1").unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for e in edits {
             crate::edit::apply(&mut after, &e).unwrap();
         }
         assert_eq!(after["Gun_N"], json!({"extends": "Gun_A"}), "the gun inherits its parent's bullet again");
         let whole = EntryView { shown: doc["Gun_A"].clone(), base: None, parent: None };
-        assert_eq!(bullet_pick_edits(&whole, &doc["Gun_A"], "Gun_A", "BulletTypeName_Primary", "B2").unwrap(), [bullet_pick_edit("Gun_A", "BulletTypeName_Primary", "B2")]);
+        assert_eq!(
+            bullet_pick_edits(&whole, &doc["Gun_A"], "Gun_A", "BulletTypeName_Primary", "B2").unwrap(),
+            (vec![bullet_pick_edit("Gun_A", "BulletTypeName_Primary", "B2")], vec![])
+        );
     }
 
     #[test]

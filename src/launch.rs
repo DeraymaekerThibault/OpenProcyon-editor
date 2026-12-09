@@ -694,7 +694,16 @@ sleep 30
         .unwrap();
         std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let started = std::time::Instant::now();
-        let e = version_within(&bin, std::time::Duration::from_millis(300)).unwrap_err();
+        // a test running beside this one may fork while the script is still open for writing, and the exec then fails with "Text
+        // file busy" (ETXTBSY) until that child execs: try again
+        let mut e = String::new();
+        for _ in 0..50 {
+            e = version_within(&bin, std::time::Duration::from_millis(300)).unwrap_err();
+            if !e.contains("Text file busy") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert!(e.contains("did not answer"), "{e}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
         let _ = std::fs::remove_dir_all(&d);

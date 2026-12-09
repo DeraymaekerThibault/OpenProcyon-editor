@@ -48,7 +48,7 @@ const IN_FLIGHT: usize = 4;
 
 /// The world transform of a scenery object: the engine's own rule (`authoring::scenery_transform` with `authoring::game_rotation`): the
 /// translation is `pos` in Bevy axes minus the rotated origin, the origin being the object's `scene_origin`, else its type's in
-/// `scenery` (`data/scenery.json` as the overlay holds it: the scene's root node offset), else zero; the rotation is the game's 3x3
+/// `scenery` (`data/scenery.json` as the project sees it, [`super::project::scenery`]: the scene's root node offset), else zero; the rotation is the game's 3x3
 /// `rot` matrix changed to Bevy axes. The editor calls them instead of restating them; a test pins the behaviour.
 pub fn placement(object: &Value, scenery: &Value) -> Transform {
     openprocyon::authoring::scenery_transform(object, openprocyon::authoring::game_rotation(&object["rot"]), scenery)
@@ -311,8 +311,6 @@ pub struct Models {
     inbox: Inbox,
     /// Bumped when a model arrives or the set is reset.
     pub rev: u64,
-    /// `data/scenery.json` of the root, the scene origins that place scenery (an empty object when there is none).
-    pub scenery: Value,
 }
 
 pub(crate) fn walk_glb(dir: &Path, depth: usize, out: &mut HashMap<String, PathBuf>) {
@@ -343,7 +341,7 @@ impl Models {
         }
     }
 
-    /// Looks for models and scene origins under `root`; another root forgets what was read.
+    /// Looks for models under `root`; another root forgets what was read.
     pub fn set_root(&mut self, root: &Path) {
         if self.root.as_deref() == Some(root) {
             return;
@@ -354,11 +352,6 @@ impl Models {
             inbox_clear(&self.inbox);
         }
         self.root = Some(root.to_path_buf());
-        self.scenery = std::fs::read_to_string(root.join("data/scenery.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
     }
 
     /// Starts reading the model of `scene` (its `.glb` by file name) when nobody has.
@@ -528,9 +521,11 @@ pub struct View3d {
 }
 
 impl View3d {
-    /// What the tab tells the view each frame: the plan's scene and selection. Starts reading the models the scenery names, and frames
+    /// What the tab tells the view each frame: the plan's scene and selection, and `scenery` (`data/scenery.json` as the project sees
+    /// it, [`super::project::scenery`]: the scene origins that place scenery). Starts reading the models the scenery names, and frames
     /// the camera on the first frame of another map. `(grid, half)`: the plan's grid step and the world square's half side.
-    pub fn feed(&mut self, root: &Path, map_id: &str, map: &Value, scene: &Scene, sel: &Selection, (grid, half): (Option<f32>, f32)) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn feed(&mut self, root: &Path, scenery: &Value, map_id: &str, map: &Value, scene: &Scene, sel: &Selection, (grid, half): (Option<f32>, f32)) {
         self.models.set_root(root);
         self.models.pump();
         self.half = half;
@@ -538,7 +533,7 @@ impl View3d {
             self.fit_for = Some(map_id.to_string());
             self.orbit = Orbit::fit(half);
         }
-        let now = items(map, scene, &self.models.scenery);
+        let now = items(map, scene, scenery);
         if now != self.items {
             self.items = now;
             self.items_rev += 1;
@@ -636,7 +631,7 @@ pub fn toolbar(ui: &mut egui::Ui, v3: &mut View3d) {
     {
         v3.frame_selection();
     }
-    if ui.button("Reload models").on_hover_text("Read the GLBs and data/scenery.json again (a mod added or changed one)").clicked() {
+    if ui.button("Reload models").on_hover_text("Read the GLBs again (a mod added or changed one)").clicked() {
         v3.models.reset();
     }
     let (ready, loading, missing) = v3.models.counts();
@@ -1233,11 +1228,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         put_glb(&root, "models/scenery/islands/Isle.glb", &cube([0.0; 3], [1.0; 4]));
         put_glb(&root, "models/other/Broken.glb", b"not a glb");
-        std::fs::create_dir_all(root.join("data")).unwrap();
-        std::fs::write(root.join("data/scenery.json"), r#"{"Isle": {"scene_origin": [0, 0, 1]}}"#).unwrap();
         let mut m = Models::default();
         m.set_root(&root);
-        assert_eq!(m.scenery["Isle"]["scene_origin"][2], 1);
         for s in ["Isle", "Broken", "Absent"] {
             m.want(s);
         }
@@ -1257,7 +1249,7 @@ mod tests {
         let other = root.join("elsewhere");
         std::fs::create_dir_all(&other).unwrap();
         m.set_root(&other);
-        assert!(m.slots.is_empty() && m.scenery == json!({}));
+        assert!(m.slots.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1270,13 +1262,13 @@ mod tests {
         let mut v = View3d::default();
         let mut sel = Selection::new();
         sel.add(2);
-        v.feed(&root, "red", &map, &scene, &sel, (Some(10.0), 500.0));
+        v.feed(&root, &Value::Null, "red", &map, &scene, &sel, (Some(10.0), 500.0));
         assert_eq!((v.selected.clone(), v.grid, v.items.len(), v.items_rev), (vec![2], Some(10.0), 5, 1));
         assert_eq!(v.orbit, Orbit::fit(500.0));
         v.orbit.yaw = 1.0;
-        v.feed(&root, "red", &map, &scene, &sel, (None, 500.0));
+        v.feed(&root, &Value::Null, "red", &map, &scene, &sel, (None, 500.0));
         assert_eq!((v.orbit.yaw, v.items_rev), (1.0, 1), "the same map is not framed again and unchanged items are not a change");
-        v.feed(&root, "blue", &map, &scene, &sel, (None, 800.0));
+        v.feed(&root, &Value::Null, "blue", &map, &scene, &sel, (None, 800.0));
         assert_eq!(v.orbit, Orbit::fit(800.0));
         settle(&mut v.models);
         assert_eq!(v.models.counts(), (1, 0, 0));

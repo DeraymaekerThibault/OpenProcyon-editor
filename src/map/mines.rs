@@ -11,7 +11,6 @@ use serde_json::Value;
 use super::doc::{self, Array};
 use super::project as maps;
 use crate::project::Project;
-use openprocyon::authoring::read_merged;
 
 /// The bullets of mines start with this (docs/phase4.md P6: `Bullet_StarMine_*`).
 pub const MINE_PREFIX: &str = "Bullet_StarMine";
@@ -22,12 +21,12 @@ pub const DEFAULT_TYPE: &str = "Bullet_StarMine_Med";
 /// The merged weapon table, where the bullets are.
 const BULLETS: &str = "data/weapons/bullets.json";
 
-/// The mine types to offer for the map `id`: the `Bullet_StarMine_*` bullets of the game's `bullets.json` as the overlay has it
-/// (import and mod), plus the types the map's own mines already use, sorted. With no bullet table (no import) the engine's default is
+/// The mine types to offer for the map `id`: the `Bullet_StarMine_*` bullets of the game's `bullets.json` as the project has it
+/// ([`Project::view`]: import, mod and unsaved edits), plus the types the map's own mines already use, sorted. With no bullet table (no import) the engine's default is
 /// offered alone (PROVISIONAL: the list is then a guess).
 pub fn types(project: &Project, id: &str) -> Vec<String> {
-    let mut out: Vec<String> = match read_merged(&project.root, BULLETS) {
-        Ok(Value::Object(o)) => o.keys().filter(|k| k.starts_with(MINE_PREFIX)).cloned().collect(),
+    let mut out: Vec<String> = match project.view(BULLETS) {
+        Value::Object(o) => o.keys().filter(|k| k.starts_with(MINE_PREFIX)).cloned().collect(),
         _ => vec![],
     };
     if let Some(map) = maps::merged_view(project, id) {
@@ -75,5 +74,22 @@ mod tests {
         assert!(check_type("Bullet_StarMine_Big").is_ok());
         assert!(check_type("  ").is_err());
         assert!(check_type("Bullet StarMine").is_err());
+    }
+
+    #[test]
+    fn a_mine_bullet_not_saved_yet_is_offered() {
+        use crate::edit::Edit;
+        let root = std::env::temp_dir().join(format!("procyon-editor-mines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (assets, m) = (root.join("assets"), root.join("mod"));
+        std::fs::create_dir_all(assets.join("data/weapons")).unwrap();
+        std::fs::write(assets.join(BULLETS), r#"{"Bullet_StarMine_Med": {}, "Bullet_Ball": {}}"#).unwrap();
+        std::fs::create_dir_all(&m).unwrap();
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        assert_eq!(types(&p, "nomap"), ["Bullet_StarMine_Med"]);
+        p.do_edits(BULLETS, "Add", vec![Edit::set("/Bullet_StarMine_Mine", serde_json::json!({}))]).unwrap();
+        assert_eq!(types(&p, "nomap"), ["Bullet_StarMine_Med", "Bullet_StarMine_Mine"], "the unsaved bullet counts");
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

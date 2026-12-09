@@ -142,12 +142,8 @@ pub fn place_refusal(project: &mut Project, id: &str, ty: &str, owner: Option<us
 /// Whether the ship class `ty` (as the mod has it now: the open document, else the overlay's file) arms an object of that type: the
 /// engine's `authoring::is_armed`.
 fn class_armed(project: &Project, ty: &str) -> bool {
-    let rel = crate::ships_panel::ship_rel(ty);
-    let class = match project.doc(&rel) {
-        Some(d) => Some(d.edited.clone()),
-        None => openprocyon::authoring::read_merged(&project.root, &rel).ok(),
-    };
-    openprocyon::authoring::is_armed(ty, class.as_ref().filter(|c| c.is_object()))
+    let class = project.view(&crate::ships_panel::ship_rel(ty));
+    openprocyon::authoring::is_armed(ty, Some(&class).filter(|c| c.is_object()))
 }
 
 /// Places an object of the catalogue's type `t` at `at` on map `id` as one undo step and returns its index: [`place_refusal`] first;

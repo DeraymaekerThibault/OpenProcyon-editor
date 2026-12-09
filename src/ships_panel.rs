@@ -106,11 +106,9 @@ pub fn project_class_roles(project: &Project) -> Roles {
     }
     MEMO.with(|m| {
         m.get(project.cache_key(), || {
-            let ship = |id: &str| {
-                let rel = ship_rel(id);
-                project.doc(&rel).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, &rel).ok()).unwrap_or(Value::Null)
-            };
-            std::rc::Rc::new(project_ship_ids(project).into_iter().map(|id| (id.clone(), openprocyon::authoring::class_role(&project.root, &id, &ship(&id)))).collect())
+            std::rc::Rc::new(
+                project_ship_ids(project).into_iter().map(|id| (id.clone(), openprocyon::authoring::class_role(&project.root, &id, &project.view(&ship_rel(&id))))).collect(),
+            )
         })
     })
 }
@@ -429,18 +427,19 @@ pub fn can_delete(project: &Project, id: &str) -> bool {
 pub fn ship_dependants(project: &Project, id: &str) -> Vec<String> {
     let mut out = vec![];
     let mut others: BTreeSet<String> = mod_ship_ids(project).into_iter().collect();
-    others.extend(project.docs.iter().filter(|d| !d.edited.is_null()).filter_map(|d| ship_id_of(&d.rel)).map(str::to_string));
     others.remove(id);
     let raw = |rel: &str| std::fs::read(project.dir.join(rel)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+    // as the project sees it, else the mod's own file: one the overlay refused (a bad `extends`) still counts, so the check never
+    // fails open
+    let read = |rel: &str| Some(project.view(rel)).filter(|v| !v.is_null()).unwrap_or_else(|| raw(rel));
     for o in &others {
         let rel = ship_rel(o);
-        let (extends, file) = match project.doc(&rel) {
-            Some(d) => (d.parent.clone(), d.edited.clone()),
-            None => {
-                let f = raw(&rel);
-                (f.get("extends").and_then(Value::as_str).map(str::to_string), f)
-            }
+        // `extends` is the mod's own file's (the merged view has none)
+        let extends = match project.doc(&rel) {
+            Some(d) => d.parent.clone(),
+            None => raw(&rel).get("extends").and_then(Value::as_str).map(str::to_string),
         };
+        let file = read(&rel);
         let names = |k: &str| file.get(k).and_then(Value::as_str) == Some(id);
         let how: Vec<&str> = [(extends.as_deref() == Some(id), "is based on it"), (names("model"), "uses its model"), (names("geometry"), "uses its geometry")]
             .into_iter()
@@ -457,7 +456,7 @@ pub fn ship_dependants(project: &Project, id: &str) -> Vec<String> {
     missions.extend(project.docs.iter().filter(|d| d.dirty || !d.own.is_null()).filter_map(|d| mission_id(&d.rel)));
     for m in missions {
         let rel = format!("maps/{m}/{}", crate::mission::doc::MISSION_FILE);
-        let mission = project.doc(&rel).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, &rel).ok()).unwrap_or_else(|| raw(&rel));
+        let mission = read(&rel);
         let n = mission.get("ships").and_then(Value::as_array).map_or(0, |s| s.iter().filter(|s| s.get("type").and_then(Value::as_str) == Some(id)).count());
         if n > 0 {
             out.push(format!("Mission {m} places it ({n} ship{})", if n == 1 { "" } else { "s" }));
@@ -652,8 +651,7 @@ pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut L
     let loaded = loaded_from_project(project, id)?;
     view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop));
     // the engine takes the boarding points of a type its boarding table lists from the table, not from `boarding` (check_mod warns)
-    let table = project.doc(BOARDING_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, BOARDING_REL).ok()).unwrap_or(Value::Null);
-    if !table[id].is_null() {
+    if !project.view(BOARDING_REL)[id].is_null() {
         view.status.push_str(&format!(". {BOARDING_REL} lists {id}: the game takes its boarding points from there, so its `boarding` list is ignored"));
     }
     view.set(loaded);
@@ -1213,7 +1211,7 @@ fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, i
 /// `extends` file, or the import's own file for a retail ship), else the import's file of the same id.
 pub fn reference_ship(project: &Project, doc: &Doc, picked: &str) -> Option<Value> {
     if !picked.is_empty() {
-        return read_merged(&project.root, &ship_rel(picked)).ok();
+        return Some(project.view(&ship_rel(picked))).filter(|v| !v.is_null());
     }
     if !doc.base.is_null() {
         return Some(doc.base.clone());
@@ -1794,10 +1792,12 @@ mod tests {
         // a saved ship that names its model and geometry, an unsaved one based on it, a mission that places it twice
         write(&m, "ships/Ship_M/ship.json", r#"{"extends": "Ship_B", "model": "Ship_A2", "geometry": "Ship_A2"}"#);
         write(&m, "maps/m/mission.json", r#"{"players": ["P"], "ships": [{"id": 1, "type": "Ship_A2"}, {"id": 2, "type": "Ship_A2"}, {"id": 3, "type": "Ship_B"}]}"#);
+        // a mission the overlay refuses (it extends a map nobody has) still counts: the check does not fail open
+        write(&m, "maps/broken/mission.json", r#"{"extends": "nowhere", "ships": [{"id": 1, "type": "Ship_A2"}]}"#);
         p.rebuild().unwrap();
         new_ship_extending(&mut p, "Ship_A3", "Ship_A2").unwrap();
         let deps = ship_dependants(&p, "Ship_A2");
-        assert_eq!(deps, ["Ship Ship_A3 is based on it", "Ship Ship_M uses its model and uses its geometry", "Mission m places it (2 ships)"]);
+        assert_eq!(deps, ["Ship Ship_A3 is based on it", "Ship Ship_M uses its model and uses its geometry", "Mission broken places it (1 ship)", "Mission m places it (2 ships)"]);
         assert!(ship_dependants(&p, "Ship_M").is_empty());
         delete_ship(&mut p, "Ship_A2").unwrap();
         assert!(m.join("ships/Ship_M/ship.json").is_file() && m.join("maps/m/mission.json").is_file(), "dependants are not deleted");
