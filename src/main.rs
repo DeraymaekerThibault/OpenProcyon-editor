@@ -111,7 +111,7 @@ fn apply_flags(
     mut playtest: ResMut<playtest_panel::State>,
 ) {
     let f = &flags.0;
-    // The recently opened mods (the Start screen). A screenshot run (CI, scripts) leaves the list alone.
+    // The recently opened mods (the Start screen). A screenshot run (scripts, tools/shot.sh) leaves the list alone.
     if f.screenshot.is_none()
         && let Some(file) = openprocyon_editor::recent::file()
     {

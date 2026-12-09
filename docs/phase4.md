@@ -94,7 +94,7 @@ fails when a kind of marker is drawn without an entry). Labels on the plan never
 down or up, and when no place is free it is left out (hovering its marker shows it); the selection's labels are placed first.
 Not here: nebula polygons and teams (T8, T7), starts are moved and turned but not added, deleted or copied (T7), no z handle (T9),
 duplicates of several entries are one undo step each. `src/map_view.rs` is down to `short`. `--map <id>` shows a map at start
-(`tools/shot.sh ... --tab map --map test_map`; CI takes that picture of the synthetic map).
+(`tools/shot.sh ... --tab map --map test_map`; run it locally on the synthetic map).
 
 ### P3. Scenery catalogue, place, rotate, snap (M)
 
