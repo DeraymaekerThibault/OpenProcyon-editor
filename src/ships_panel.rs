@@ -756,6 +756,8 @@ pub struct State {
     new_race: String,
     /// "New base...": the name and race typed.
     new_base: crate::new_base::Form,
+    /// The height "New ship..." and "New base..." took under the list last frame: the list leaves them that room.
+    below_list: f32,
     /// The last action's message; the editor moves it to the window's status line.
     pub status: String,
     compare_with: String,
@@ -903,6 +905,7 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
 
 /// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
 fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], kinds: &[(ClassRole, usize)], rows: &[ShipRow], height: f32) {
+    let top = ui.cursor().top();
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
     }
@@ -923,7 +926,9 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
         delete: Some("Delete ship..."),
     };
-    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 150.0).max(120.0), menu) {
+    // the filter box above the list, and the sections below it at their last height: an opened section pushes the list up
+    let list_height = (height - (ui.cursor().top() - top) - 40.0 - st.below_list).max(120.0);
+    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), list_height, menu) {
         Some(crate::entity_list::Act::Select(id)) => {
             st.selected = Some(id);
             st.focus = None;
@@ -949,20 +954,29 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         }
         None => {}
     }
-    if ps.project.is_some() {
-        new_ship_ui(ui, st, ps, listing);
-    }
-    if let Some(p) = &mut ps.project {
-        match crate::new_base::ui(ui, &mut st.new_base, p) {
-            Some(Ok(id)) => {
-                st.status =
-                    format!("Made the base {id}: add its guns and boarding points in the 3D view, its dock points in the Maps tab's 3D view (\"Scenery points\"), and save.");
-                st.select(&id);
-                st.focus = None;
-            }
-            Some(Err(e)) => st.status = e,
-            None => {}
+    // the sections scroll on their own when even the shortest list leaves them too little room
+    let room = (height - (ui.cursor().top() - top)).max(60.0);
+    let shown = egui::ScrollArea::vertical().id_salt("ship-new-sections").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        if ps.project.is_some() {
+            new_ship_ui(ui, st, ps, listing);
         }
+        if let Some(p) = &mut ps.project {
+            match crate::new_base::ui(ui, &mut st.new_base, p) {
+                Some(Ok(id)) => {
+                    st.status =
+                        format!("Made the base {id}: add its guns and boarding points in the 3D view, its dock points in the Maps tab's 3D view (\"Scenery points\"), and save.");
+                    st.select(&id);
+                    st.focus = None;
+                }
+                Some(Err(e)) => st.status = e,
+                None => {}
+            }
+        }
+    });
+    let below = shown.content_size.y + ui.spacing().item_spacing.y;
+    if (below - st.below_list).abs() > 0.5 {
+        st.below_list = below;
+        ui.ctx().request_repaint();
     }
 }
 
