@@ -15,12 +15,11 @@
 //! - PROVISIONAL (read in the engine, not played here): a historical map (`assemble` false) takes each player's fleet from the
 //!   `ships` that name that player (`ships_of`); an open map (`assemble` true) lets the players pick fleets.
 //!
-//! The checklist ([`checklist`]) takes the first two from the engine itself (`MapDoc`) and restates the opponent rule, which is
-//! private there (PROVISIONAL until the engine publishes it).
+//! The checklist ([`checklist`]) is the engine's `authoring::lobby_check` (the lobby's own rules), plus a few lines of the editor's
+//! help that never block.
 
 use bevy::prelude::Resource;
 use bevy_egui::egui;
-use openprocyon::data::MapDoc;
 use openprocyon::rules::schema::Equivalence;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -155,79 +154,37 @@ fn check(ok: bool, blocking: bool, text: impl Into<String>, hint: &str) -> Check
     Check { ok, blocking, text: text.into(), hint: if ok { String::new() } else { hint.to_string() } }
 }
 
-/// The playable players as the lobby builds its rows (`new_slots`): their index in `players` and their team (-1: none).
-fn playable(map: &Value) -> Vec<(usize, i64)> {
-    doc::players(map).iter().enumerate().filter(|(_, p)| doc::player_playable(p)).map(|(i, p)| (i, doc::player_team(p).unwrap_or(-1))).collect()
-}
-
-/// Whether the human (the first playable player) has someone to fight (the engine's `launch_error`: a live slot on another team, or
-/// a teamless one; a team is shared only when it is 0 or more and equal). PROVISIONAL: restated from `menu/skirmish.rs` line 893/906.
-pub fn has_opponent(map: &Value) -> bool {
-    let slots = playable(map);
-    let Some(&(_, human)) = slots.first() else { return false };
-    slots.iter().skip(1).any(|&(_, team)| !(human >= 0 && human == team))
-}
-
-/// The lobby checklist of `map`: what makes it list and start. The flag and the player count are the engine's own reading
-/// (`MapDoc`); the rest is restated and marked in [`self`](self) module docs.
+/// The lobby checklist of `map`: what makes it list and start. Whether it lists and why it cannot start are the engine's own
+/// answer (`authoring::lobby_check`, its messages as they are); the lines marked "the editor's help" below are no rule of the
+/// engine's and never block.
 pub fn checklist(map: &Value) -> Vec<Check> {
-    let engine = MapDoc::from_value(map);
-    let listed = engine.skirmish == Some(true);
-    let players = engine.playable_players();
-    let slots = playable(map);
-    let mut out = vec![
-        check(listed, true, "\"skirmish\" is on", "turn on \"Skirmish map\" above: the lobby lists only maps with it"),
-        check(
-            players >= 1,
-            true,
-            format!("a playable player ({players} playable)"),
-            "add a player in \"Players and teams\" and tick Playable: the lobby's rows are the playable players",
-        ),
-        check(
-            has_opponent(map),
-            true,
-            "an opponent slot on another team".to_string(),
-            "the game needs a second playable player on a different team than the first (the lobby says \"No opponent\")",
-        ),
-    ];
-    let no_start: Vec<String> = slots.iter().filter(|(i, _)| doc::player_start(&doc::players(map)[*i]).is_none()).map(|(i, _)| i.to_string()).collect();
-    out.push(check(
-        no_start.is_empty(),
-        true,
-        "every playable player has a start".to_string(),
-        &format!("players {} have no start: place one on the plan (PROVISIONAL: the engine's reading of a missing start is not checked here)", no_start.join(", ")),
-    ));
+    let listed = openprocyon::authoring::lobby_check(map).listed;
+    // what would stop it once listed is said up front too: the engine answers that only for a listed map, so ask it about one
+    let mut as_listed = map.clone();
+    if let Some(m) = as_listed.as_object_mut() {
+        m.insert("skirmish".into(), Value::Bool(true));
+    }
+    let lobby = openprocyon::authoring::lobby_check(&as_listed);
+    let mut out = vec![check(listed, true, "\"skirmish\" is on", "turn on \"Skirmish map\" above: the lobby lists only maps with it")];
+    if listed && lobby.problems.is_empty() {
+        out.push(check(true, true, format!("the lobby can start it ({} playable, an opponent)", lobby.rows.len()), ""));
+    }
+    out.extend(lobby.problems.into_iter().map(|(_, message)| Check { ok: false, blocking: true, text: message, hint: String::new() }));
+    // the editor's help: what an open map means
     if doc::assemble(map) {
         out.push(Check { ok: true, blocking: false, text: "open map: the players assemble their fleets in the lobby".into(), hint: String::new() });
-    } else {
-        let unfunded: Vec<String> = slots.iter().filter(|(i, _)| !doc::ships(map).iter().any(|s| doc::ship_player(s) == Some(*i as u64))).map(|(i, _)| i.to_string()).collect();
-        out.push(check(
-            unfunded.is_empty(),
-            true,
-            "historical map: every playable player has placed ships".to_string(),
-            &format!(
-                "players {} have no placed ships: place ships for them with \"Ship\" in the Add group, or tick \"Open map\" so the players assemble fleets (PROVISIONAL)",
-                unfunded.join(", ")
-            ),
-        ));
     }
-    // Not a blocker of the listing: the engine reads a missing team race as 4 (open) and the lobby then lets the players choose. Since
-    // OpenProcyon#640 (the pin) its `--check-mod` reports a team without `race` as an error, which the play-test shows before it
-    // launches; this line is the same rule, shown while editing (the engine's check is the authority).
-    if !doc::teams(map).is_empty() {
-        let no_race: Vec<String> = doc::teams(map)
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| doc::team_race(t).is_none())
-            .map(|(i, t)| doc::team_name_id(t).filter(|n| !n.is_empty()).map_or_else(|| format!("team {i}"), str::to_string))
-            .collect();
-        out.push(check(
-            no_race.is_empty(),
-            false,
-            "every team has a race (its fleet type in the lobby)",
-            &format!("{} have no race: pick one in \"Players and teams\" (the engine's mod check reports it as an error)", no_race.join(", ")),
-        ));
-    }
+    // the editor's help: a playable player's start. The lobby does not refuse a missing one; the battle then forms that fleet at the
+    // map's origin (PROVISIONAL: read in the engine's `spawn.rs`, not played here)
+    let players = doc::players(map);
+    let no_start: Vec<String> = lobby.rows.iter().filter(|&&i| players.get(i).is_some_and(|p| doc::player_start(p).is_none())).map(usize::to_string).collect();
+    out.push(check(
+        no_start.is_empty(),
+        false,
+        "every playable player has a start",
+        &format!("players {} have no start: place one on the plan (the game would form their fleets at the map's origin)", no_start.join(", ")),
+    ));
+    // the editor's help: the lobby row shows the name
     out.push(check(doc::name(map).is_some_and(|n| !n.trim().is_empty()), false, "the map has a name (the lobby row shows it)", "set the name in Map settings"));
     out
 }

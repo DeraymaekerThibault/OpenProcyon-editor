@@ -57,7 +57,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    for has a "Fix" button on its row (its hover says what it does, for example "Rename sigth to sight"); one Undo takes it back. If a
    change brings an error, set values and read the errors again until the ship has none.
 5. Type a name in "Name in game" (under the ship's id) and press Enter. One Undo takes it back, Redo puts it again. Save: the
-   ship's `ship.json` has `display_name` (`MODSHIP_<id>_NAME`) and the mod's `menu/strings.json` has that id with your text;
+   ship's `ship.json` has `display_name` (`MOD_<MOD ID>_<SHIP ID>_NAME`) and the mod's `menu/strings.json` has that id with your text;
    the check finds nothing about either. On one of your game's ships the box shows its current name first.
 6. Save with "Save (Ctrl+S)". A save runs the check again.
 7. Optional: right-click your ship in the list, click "Duplicate" and save. Then select the copy and click "Delete ship..." under its
@@ -86,8 +86,8 @@ Place the points in 3D:
    twice, check the points went back, redo.
 6. Save again.
 
-Boarding points cannot be placed (the view says so). Moving an engine or wake that only the model has is refused with a message:
-if you hit it, add the point again in the view instead.
+Boarding points cannot be placed (the view says so). Moving an engine, wake or flag that only the model has writes the model's
+list of them into the ship's file, with the moved one at its new place.
 
 ## 3. New bullet, then new gun
 
@@ -146,8 +146,8 @@ if you hit it, add the point again in the view instead.
    lists hold the import's and the open mod's own, the mod's first with "(added)" or "(changed)". Typing an id that is not
    listed offers "Use "..." (not in the list)" and then warns that the game may not find it.
    Choose a map under "Skirmish maps: your ship is used". Check the line under the pickers: "A battle straight on <map>: <your
-   ship> is your ship, ...". Then choose a map under "Missions": the Ship list greys out and the line says "A mission places its
-   own ships, so the game ignores a ship chosen here." Tick "Play through the skirmish lobby": on a map under "Skirmish maps,
+   ship> is your ship, ...". Then choose a map under "Missions": the line says "A mission: <your ship> replaces the class of the
+   ship you command; ...". Tick "Play through the skirmish lobby": on a map under "Skirmish maps,
    open: your ship is used" the line says "<your ship> is your fleet"; on a map with its own fleets the Ship list greys out and
    the line says to untick the box or choose an open map. Untick it and choose the skirmish map again before step 4.
 4. Keep "Save unsaved changes first" ticked. Click "Play-test": the game opens on your ship. Fire your gun.

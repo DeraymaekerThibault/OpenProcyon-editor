@@ -174,7 +174,7 @@ const TURN_SAME: f64 = 1e-3;
 
 /// What turning the selection clockwise by `yaw` radians about its centre writes: new positions, new `rot` for scenery (the tilt is
 /// kept), a rotated `forward` for a start; mines and placed ships only move round (the game turns a placed fleet to its player's
-/// `forward` and ignores a ship's `rot`, v0.3.1 `scenario/spawn.rs`). Empty for a zero turn.
+/// `forward` and ignores a ship's `rot`, the pinned engine's `scenario/spawn.rs`). Empty for a zero turn.
 pub fn turn_changes(map: &Value, scene: &Scene, sel: &Selection, yaw: f64) -> Vec<Change> {
     if yaw == 0.0 || !yaw.is_finite() {
         return vec![];

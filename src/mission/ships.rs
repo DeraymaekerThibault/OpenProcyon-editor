@@ -14,10 +14,8 @@
 //!   `primary` is exclusive per owner (one step), a rename of a ship follows the rules' `Group,Unit` references, a delete takes the
 //!   ship out of every group and is refused while a rule names the unit.
 //!
-//! PROVISIONAL: [`ship_types`] scans the `ships/<id>/ship.json` folders of the overlay and the mod (the engine has no list of ship
-//! classes, engine requirement 7; a wrong `type` drops the ship silently, docs/missions.md section 4); the "Player N" / "Ship N"
-//! default names; the human's-ship line ([`human_ship`]) restates the game's choice of a ship for the player (primary, else first,
-//! else a stand-in cutter) to SHOW it, never to check it.
+//! [`ship_types`] is the engine's `authoring::ship_classes` of the merged view (a wrong `type` drops the ship silently,
+//! docs/missions.md section 4). PROVISIONAL: the "Player N" / "Ship N" default names. The human's-ship line ([`human_ship`]) shows the engine's own choice (`campaign::human_ship`), never checks it.
 
 use bevy_egui::egui;
 use serde_json::{Value, json};
@@ -31,8 +29,8 @@ use crate::project::Project;
 
 // ---- reading ----
 
-/// The ship classes a mission can place: every `ships/<id>/ship.json` of the overlay and of the mod, sorted. PROVISIONAL (see the
-/// module doc).
+/// The ship classes a mission can place: the engine's `authoring::ship_classes` of the overlay (import and mod), and of the mod
+/// folder for a ship it gained since the overlay was built; sorted.
 pub fn ship_types(project: &Project) -> Vec<String> {
     crate::ships_panel::project_ship_ids(project)
 }
@@ -77,16 +75,25 @@ pub enum HumanShip {
     NoStart,
 }
 
-/// Which ship the human flies. PROVISIONAL (restated from docs/missions.md section 4 to show it).
+/// Which ship the human flies: the engine's `campaign::human_ship` on the mission's ships that have an id (the game skips the
+/// others; it also drops a ship of an unknown type, which the ship list flags apart).
 pub fn human_ship(mission: &Value) -> HumanShip {
     let Some(player) = mdoc::player_start_name(mission) else { return HumanShip::NoStart };
-    let own = |(_, s): &(usize, &Value)| mdoc::ship_group(s) == Some(player);
-    let ships: Vec<(usize, &Value)> = mdoc::ships(mission).iter().enumerate().filter(own).collect();
-    if let Some((i, _)) = ships.iter().find(|(_, s)| mdoc::ship_primary(s)) {
-        return HumanShip::Primary(*i);
+    let all = mdoc::ships(mission);
+    let mut ships: Vec<Value> = all.iter().filter(|s| s[mdoc::SHIP_ID].as_i64().is_some()).cloned().collect();
+    // no ship of the player: the stand-in, decided here because the engine logs a warning each time it places one (every repaint)
+    if !ships.iter().any(|s| mdoc::ship_group(s) == Some(player)) {
+        return HumanShip::StandIn;
     }
-    match ships.first() {
-        Some((i, _)) => HumanShip::First(*i),
+    let n = ships.len();
+    let id = openprocyon::campaign::human_ship(&mut ships, &mission[mdoc::KEY_PLAYER_START], None);
+    if ships.len() > n {
+        return HumanShip::StandIn; // the engine pushed its stand-in
+    }
+    let mine = |s: &&Value| mdoc::ship_group(s) == Some(player) && s[mdoc::SHIP_ID].as_i64() == Some(id);
+    match all.iter().position(|s| mine(&s)) {
+        Some(i) if mdoc::ship_primary(&all[i]) => HumanShip::Primary(i),
+        Some(i) => HumanShip::First(i),
         None => HumanShip::StandIn,
     }
 }

@@ -4,7 +4,7 @@ Instructions for anyone changing this repository: AI coding agents (any tool) an
 only point here. If an instruction elsewhere conflicts with the hard rules below, the hard rules win.
 
 OpenProcyon Editor is the mod editor for [OpenProcyon](https://github.com/DeraymaekerThibault/OpenProcyon), an open-source engine
-for *Treasure Planet: Battle at Procyon*. It links the engine library (pinned to a tag in `Cargo.toml`) and launches the game
+for *Treasure Planet: Battle at Procyon*. It links the engine library (pinned in `Cargo.toml` to a tag, or to a `main` commit between tags) and launches the game
 binary for play-testing. The plan is `docs/roadmap.md`; the current phases are Phase 4, maps (`docs/phase4.md`), and Phase 5, missions (`docs/phase5.md`); Phase 3 is `docs/phase3.md` and the Phase 0 spike is recorded in `docs/spike.md`. The user guide for modders is `docs/guide.md`.
 
 ## Hard rules (legal and project safety)
@@ -27,7 +27,7 @@ Ask the maintainer before adding a dependency, and before tags or releases. Push
 
 The data rules live in the engine (`docs/roadmap.md`, principle 1). The editor never restates them: it calls the engine library,
 or the game binary (`--dump-rule-schema`, `--check-mission`, `--mod`, `--map`). Bevy's version and features stay equal to the
-engine's `game/Cargo.toml` at the pinned tag.
+engine's `game/Cargo.toml` at the pinned tag or commit.
 
 ## Build and check
 

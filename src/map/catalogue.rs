@@ -1,30 +1,32 @@
-//! The scenery and sky catalogue of a map editor, built by scanning an overlay folder (the player's import with mods laid over it,
-//! see [`crate::overlay::build`]). The engine has no list (docs/phase4.md requirement 3), so everything here is found, not asked.
-//! Reads files only; names no map key (that is [`super::doc`]'s job).
+//! The scenery and sky catalogue of a map editor, built from an overlay folder (the player's import with mods laid over it, see
+//! [`crate::overlay::build`]). Reads files only; names no map key (that is [`super::doc`]'s job).
 //!
-//! What is scanned, all PROVISIONAL until the engine lists these itself:
+//! - scenery types: the engine's own list (`authoring::scenery_types`): every `type` of the `objects` of every `maps/<id>/map.json`
+//!   with the `scene`s the maps pair it with, and every key of `data/collision.json`, `data/docks.json` and `data/scenery.json`;
 //!
-//! - scenery `type` with its `scene`: the pairs used by `objects` of every `maps/<id>/map.json`; the pairing exists nowhere else;
+//! What the editor scans itself, PROVISIONAL (the engine lists none of these):
+//!
 //! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
 //!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
 //!   after its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that
 //!   type's collision, docks and other per-type entries, which a model of the mod's own name does not);
-//! - `has_collision` / `has_docks`: the type is a top-level key of `data/collision.json` / `data/docks.json`;
 //! - skies: `models/sky/*.glb` and `models/sky/<sky>_cube.png` names and the keys of `data/render/skies.json`, with a `_LayerN`
-//!   suffix dropped (the engine drops it too).
+//!   suffix dropped (the engine drops it too);
+//! - files that do not parse, for the problems list (the engine's list skips them quietly).
 
 use super::doc;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-/// One scenery type as found in the maps.
+/// One scenery type (the part of the engine's `authoring::SceneryType` the map editor shows).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SceneryType {
     pub name: String,
     /// Every `scene` a map pairs with this type, sorted; usually one.
     pub scenes: Vec<String>,
-    /// Objects of this type in all scanned maps; 0 for a model no map uses yet (see the module notes).
+    /// Objects of this type in all scanned maps; 0 for a model no map uses yet (see the module notes) or a type only a data table
+    /// names.
     pub uses: usize,
     pub has_collision: bool,
     pub has_docks: bool,
@@ -67,37 +69,35 @@ pub fn sky_name(s: &str) -> &str {
 /// just smaller.
 pub fn scan(root: &Path) -> Catalogue {
     let mut problems = Vec::new();
-    let mut pairs: BTreeMap<String, (BTreeSet<String>, usize)> = BTreeMap::new();
     for map_dir in sorted_entries(&root.join("maps")).into_iter().filter(|p| p.is_dir()) {
-        let file = map_dir.join(doc::MAP_FILE);
-        let Some(map) = read_json(root, &file, &mut problems) else { continue };
-        for o in doc::objects(&map) {
-            let Some(ty) = doc::kind(o) else { continue };
-            let e = pairs.entry(ty.to_string()).or_default();
-            e.1 += 1;
-            if let Some(s) = doc::scene(o) {
-                e.0.insert(s.to_string());
-            }
-        }
+        read_json(root, &map_dir.join(doc::MAP_FILE), &mut problems);
+    }
+    for rel in ["data/collision.json", "data/docks.json", "data/scenery.json"] {
+        read_json(root, &root.join(rel), &mut problems);
     }
     let keys = |rel: &str, problems: &mut Vec<String>| -> BTreeSet<String> {
         read_json(root, &root.join(rel), problems).and_then(|v| v.as_object().map(|o| o.keys().cloned().collect())).unwrap_or_default()
     };
-    let collision = keys("data/collision.json", &mut problems);
-    let docks = keys("data/docks.json", &mut problems);
+    let mut scenery: Vec<SceneryType> = openprocyon::authoring::scenery_types(root)
+        .into_iter()
+        .map(|t| SceneryType { name: t.name, scenes: t.scenes, uses: t.uses, has_collision: t.has_collision, has_docks: t.has_docks })
+        .collect();
     let mut scene_files = BTreeSet::new();
     glb_under_scenery(&root.join("models"), false, &mut scene_files);
 
-    // A scene file no map pairs with a type becomes a type of its own name; one that already is a type or a scene is left alone.
+    // A scene file no map pairs with a type is the model of the type of its own name: a new type, or one only a data table names
+    // (which has no scene of its own). A scene a map already pairs with a type is left alone.
     for s in &scene_files {
-        if !pairs.contains_key(s) && !pairs.values().any(|(scenes, _)| scenes.contains(s)) {
-            pairs.insert(s.clone(), (BTreeSet::from([s.clone()]), 0));
+        if scenery.iter().any(|t| t.scenes.contains(s)) {
+            continue;
+        }
+        match scenery.iter_mut().find(|t| t.name == *s) {
+            Some(t) if t.scenes.is_empty() => t.scenes.push(s.clone()),
+            Some(_) => {}
+            None => scenery.push(SceneryType { name: s.clone(), scenes: vec![s.clone()], ..SceneryType::default() }),
         }
     }
-    let scenery = pairs
-        .into_iter()
-        .map(|(name, (scenes, uses))| SceneryType { has_collision: collision.contains(&name), has_docks: docks.contains(&name), name, scenes: scenes.into_iter().collect(), uses })
-        .collect();
+    scenery.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut skies = BTreeSet::new();
     for p in sorted_entries(&root.join("models/sky")) {

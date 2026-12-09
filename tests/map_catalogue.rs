@@ -49,7 +49,7 @@ fn scenery_pairs_flags_and_counts() {
     synthetic(&root);
     let c = scan(&root);
     let names: Vec<&str> = c.scenery.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["Base_C", "Isle_A", "Rock_B"], "sorted, objects without a type skipped");
+    assert_eq!(names, ["Base_C", "Isle_A", "Other", "Rock_B"], "sorted, objects without a type skipped, the data tables' types in");
 
     let isle = c.find("Isle_A").unwrap();
     assert_eq!((isle.scenes.as_slice(), isle.scene(), isle.uses), (["Isle_A_Model".to_string()].as_slice(), Some("Isle_A_Model"), 2));
@@ -62,7 +62,8 @@ fn scenery_pairs_flags_and_counts() {
 
     let base = c.find("Base_C").unwrap();
     assert_eq!((base.scene(), base.has_collision, base.has_docks), (None, false, true));
-    assert!(c.find("Other").is_none(), "a collision key no map uses is not scenery here");
+    let other = c.find("Other").unwrap();
+    assert_eq!((other.scene(), other.uses, other.has_collision), (None, 0, true), "a collision key no map uses is a type (the engine's list)");
     let _ = std::fs::remove_dir_all(&root);
 }
 

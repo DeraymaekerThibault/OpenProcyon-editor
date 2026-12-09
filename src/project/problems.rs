@@ -1,12 +1,12 @@
-//! The problems list: `authoring::check_mod` builds an overlay and is slow, so it runs on a thread and its findings come back
-//! through a channel.
+//! The problems list: `authoring::check_mod_in` builds an overlay and is slow, so it runs on a thread and its findings come back
+//! through a channel. Its overlay stays in the editor's scratch folder (`check`), so a check after an edit reuses it.
 
-use openprocyon::authoring::{Finding, Level, check_mod};
+use openprocyon::authoring::{Finding, Level, check_mod_in};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-/// Runs `check_mod` in the background, one run at a time that matters: a result older than the latest request is dropped.
+/// Runs `check_mod_in` in the background, one run at a time that matters: a result older than the latest request is dropped.
 pub struct Checker {
     tx: Sender<(u64, Vec<Finding>)>,
     rx: Mutex<Receiver<(u64, Vec<Finding>)>>,
@@ -28,7 +28,9 @@ impl Checker {
         self.running = true;
         let (id, tx) = (self.latest, self.tx.clone());
         std::thread::spawn(move || {
-            let found = std::panic::catch_unwind(|| check_mod(&dir, base.as_deref()))
+            // one scratch folder per editor: the engine runs checks into one folder one at a time
+            let scratch = crate::overlay::scratch("check");
+            let found = std::panic::catch_unwind(|| check_mod_in(&dir, base.as_deref(), &scratch))
                 .unwrap_or_else(|_| vec![Finding::in_file(Level::Error, "", "", "the mod checker stopped unexpectedly")]);
             let _ = tx.send((id, found));
         });

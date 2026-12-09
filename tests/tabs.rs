@@ -307,19 +307,19 @@ fn a_new_ship_marks_its_required_fields_puts_them_first_and_says_what_is_missing
     let (mut rig, root) = ships_tab("req_ship", |m| put(m, "ships/Ship_New/ship.json", &json!({"race": "", "points": 5})));
     rig.settle();
     let t = texts_of(&rig);
-    for label in ["Race *", "Core HP *", "Points *", "Physics *", "Mass *"] {
+    for label in ["Race *", "Core hit points *", "Victory point cost *", "Physics *", "Mass *"] {
         assert!(t.contains(&label.to_string()), "{label} in {t:?}");
     }
     assert!(t.contains(&"required: empty".to_string()), "race is set but empty: {t:?}");
     assert!(t.iter().any(|x| x.starts_with("required, not set")), "core HP is missing: {t:?}");
-    assert!(y_of_any(&rig, "Required") < y_of_any(&rig, "Core HP *"), "required fields come first");
-    assert!(!t.contains(&"Geometry".to_string()), "an optional field that is not set waits behind Show all fields");
+    assert!(y_of_any(&rig, "Required") < y_of_any(&rig, "Core hit points *"), "required fields come first");
+    assert!(!t.contains(&"Geometry from ship".to_string()), "an optional field that is not set waits behind Show all fields");
     // issue #10: Show all fields lists them, in their sections, below the required ones
     rig.click_text("Show all fields");
     rig.settle();
-    assert!(y_of_any(&rig, "Physics *") < y_of_any(&rig, "Basics") && y_of_any(&rig, "Basics") < y_of_any(&rig, "Scene"));
-    assert!(y_of_any(&rig, "Advanced") < y_of_any(&rig, "Geometry"));
-    assert!(!t.contains(&"Sight *".to_string()), "an optional field has no mark");
+    assert!(y_of_any(&rig, "Physics *") < y_of_any(&rig, "Basics") && y_of_any(&rig, "Basics") < y_of_any(&rig, "Fleet screen scene"));
+    assert!(y_of_any(&rig, "Advanced") < y_of_any(&rig, "Geometry from ship"));
+    assert!(!t.contains(&"Sight range *".to_string()), "an optional field has no mark");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -328,7 +328,7 @@ fn a_ship_that_extends_another_inherits_its_fields_and_marks_none() {
     let (mut rig, root) = ships_tab("req_extends", |m| put(m, "ships/Ship_New/ship.json", &json!({"extends": "Ship_Retail", "points": 12})));
     rig.settle();
     let t = texts_of(&rig);
-    assert!(t.contains(&"Points".to_string()) && !t.iter().any(|x| x.ends_with(" *")), "{t:?}");
+    assert!(t.contains(&"Victory point cost".to_string()) && !t.iter().any(|x| x.ends_with(" *")), "{t:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -735,7 +735,7 @@ fn a_gun_mount_is_renamed_in_one_step_and_a_taken_name_or_a_model_points_name_is
     use openprocyon_editor::ship_view::{details::name_box_id, points::Kind};
     let mut rig = details_rig();
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Mount type: Medium Mount"), "{t:?}");
+    assert!(t.iter().any(|x| x == "Mount type: Medium Mount (Medium)"), "{t:?}");
     assert!(t.iter().any(|x| x == "Can be swapped for another Medium Mount gun on the Arms screen."), "{t:?}");
     // the legend of the arrows, in the colours of the position boxes
     let color_of = |text: &str| rig.texts().into_iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no {text}")).color;
@@ -779,7 +779,7 @@ fn a_gun_is_picked_and_the_position_heading_and_delete_of_the_details_edit_the_m
     rig.click_text("Gun_H (added)");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["gun"], "Gun_H");
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Mount type: Heavy Mount") && t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
+    assert!(t.iter().any(|x| x == "Mount type: Heavy Mount (Heavy)") && t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
     // the position in ship terms and the heading in degrees
     type_number(&mut rig, "Up", "2.5");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["pos"], json!([0.0, 0.0, 2.5]));
@@ -1042,7 +1042,7 @@ fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with
 }
 
 #[test]
-fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_the_reason_in_sight() {
+fn maps_are_grouped_by_kind_and_a_mission_takes_the_ship_and_greys_out_the_lobby_with_the_reason_in_sight() {
     use openprocyon_editor::playtest_panel::{self, LOBBY_ONLY_SKIRMISH, NO_MAP, SHIP_MISSION};
     let (mut rig, root, m) = playtest_tab("kinds", |assets, _| {
         put(assets, "maps/open_sea/map.json", &json!({"name": "Open", "world_half": 1500.0, "skirmish": true, "assemble": true, "objects": []}));
@@ -1055,20 +1055,19 @@ fn maps_are_grouped_by_kind_and_a_mission_greys_out_the_ship_and_the_lobby_with_
     // the maps where your ship is used first; the missions last
     assert!(at("Skirmish maps: your ship is used") < at("open_sea") && at("open_sea") < at("red"), "{t:?}");
     assert!(at("red") < at("Other maps: your ship is used") && at("Other maps: your ship is used") < at("mine (added)"), "{t:?}");
-    assert!(at("mine (added)") < at("Missions: they place their own ships") && at("Missions: they place their own ships") < at("mission01"), "{t:?}");
+    let missions = "Missions: your ship replaces the one you command";
+    assert!(at("mine (added)") < at(missions) && at(missions) < at("mission01"), "{t:?}");
     rig.click_text("mission01");
     rig.state_mut().ship = "Ship_Retail".into();
     rig.settle();
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "Mission"), "the kind beside the map: {t:?}");
-    assert!(t.iter().any(|x| x.starts_with(SHIP_MISSION) && x.contains("to play Ship_Retail")), "the reason, in sight: {t:?}");
+    assert!(t.iter().any(|x| x.starts_with("A mission: Ship_Retail replaces the class of the ship you command")), "what happens, in sight: {t:?}");
     assert!(t.iter().any(|x| x == LOBBY_ONLY_SKIRMISH), "{t:?}");
-    assert!(hovering(&mut rig, "Ship_Retail (changed)").iter().any(|x| x == SHIP_MISSION), "and on the greyed-out picker");
-    // greyed out: a click does not open the list
-    rig.click_text("Ship_Retail (changed)");
-    assert!(!texts_of(&rig).iter().any(|x| x == "Your game's ships"));
+    assert!(hovering(&mut rig, "Ship").iter().any(|x| x == SHIP_MISSION), "and on the picker's label");
+    // the game uses the ship on a mission (the human's own ship becomes that class): the picker stays open
     let args = playtest_panel::planned_launch(rig.state(), &m).args();
-    assert!(!args.iter().any(|a| a == "--ship") && args.iter().any(|a| a == "mission01"), "{args:?}");
+    assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Retail") && args.iter().any(|a| a == "mission01"), "{args:?}");
     // a skirmish map: the ship is used, and the line says so
     rig.state_mut().map = "red".into();
     rig.settle();

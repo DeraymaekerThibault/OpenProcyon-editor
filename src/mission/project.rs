@@ -227,11 +227,11 @@ pub fn new_mission(project: &mut Project, id: &str, map: Option<&str>) -> Result
 
 // ---- what "New mission" asks ----
 
-/// The endings "New mission" offers: the engine's mission templates (`authoring::templates`, kind `mission`) whose every parameter a
-/// mission with no geometry yet can fill: text, a number, or a group (a player's name: players are groups). A template that needs a
-/// volume or a point waits until the mission has one ("+ Template" on the rules page). Nothing about the templates is written here.
+/// The endings "New mission" offers: the engine's templates that are endings (`Template::is_ending`) and need nothing drawn on the
+/// map (`Template::needs_geometry`), so a new mission with only players and ships can take them. A template that needs a volume or
+/// a point waits until the mission has one ("+ Template" on the rules page). Nothing about the templates is written here.
 pub fn endings() -> Vec<&'static openprocyon::authoring::Template> {
-    super::templates::all().iter().filter(|t| t.kind == "mission" && t.parameters.iter().all(|p| matches!(p.kind.as_str(), "text" | "number" | "group"))).collect()
+    super::templates::all().iter().filter(|t| t.is_ending() && !t.needs_geometry()).collect()
 }
 
 /// What "New mission" asks besides the id: the human's player and how the mission ends.
@@ -411,16 +411,29 @@ pub fn can_delete_mission(project: &Project, id: &str) -> bool {
     !original && (project.dir.join(&rel).is_file() || project.doc(&rel).is_some_and(|d| !d.edited.is_null()))
 }
 
-/// The files "Delete mission" removes: `mission.json`, and `media.json` unless the folder has a skirmish `script.json` (which reads it
-/// too once the mission is gone). The map (`map.json`) and every other file of the folder (speech, pictures) stay: a map may be used
-/// again, and the game finds a speech file by its name in any map's folder. PROVISIONAL: which files are the mission's is read from
-/// docs/missions.md section 1; the engine has no list of them.
+/// The files "Delete mission" removes: the engine's `authoring::mission_files` (`mission.json`, and `media.json` unless the folder
+/// has a skirmish `script.json`, which reads it too) of `maps/<id>/` of the merged view (the import and the mod: a `script.json` the
+/// import provides counts, which the mod's own folder lacks). The map (`map.json`) and every other file of the folder stay. A
+/// `script.json` the project holds unsaved is handed to the engine too: it asks only whether the folder has one.
 pub fn mission_files(project: &Project, id: &str) -> Result<Vec<String>, String> {
-    let mut out = vec![mission_rel(id)?];
-    if !exists(project, &script_rel(id)?) {
-        out.push(media_rel(id)?);
-    }
-    Ok(out)
+    let (rel, script) = (mission_rel(id)?, script_rel(id)?);
+    let dir = std::path::Path::new(&rel).parent().map(|d| project.root.join(d)).unwrap_or_default();
+    let unsaved = match !dir.join(doc::SCRIPT_FILE).is_file() && exists(project, &script) {
+        true => Some(scratch_with_script(project, id).ok_or_else(|| format!("{script}: could not read the mission's files (no scratch folder)"))?),
+        false => None,
+    };
+    let names = openprocyon::authoring::mission_files(unsaved.as_deref().unwrap_or(&dir));
+    let folder = rel.rsplit_once('/').map_or(String::new(), |(f, _)| format!("{f}/"));
+    Ok(names.into_iter().map(|n| format!("{folder}{n}")).collect())
+}
+
+/// A scratch folder holding only an empty `script.json`, for [`mission_files`] of a map whose `script.json` is not on disk yet.
+fn scratch_with_script(project: &Project, id: &str) -> Option<std::path::PathBuf> {
+    let dir = crate::overlay::scratch("mission-files").join(id);
+    let import = project.import.as_deref();
+    crate::project::guard::create_dir_all(&dir, import).ok()?;
+    crate::project::guard::write(&dir.join(doc::SCRIPT_FILE), "{}", import).ok()?;
+    Some(dir)
 }
 
 /// The confirmation window's content for deleting the mission `id`: the files that go, what stays, the campaign order.

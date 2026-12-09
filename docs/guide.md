@@ -133,7 +133,7 @@ This makes a mod that changes one number on an original ship, then plays it.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]".
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
-7. Change one number whose effect you can see, for example "Core HP" (the ship's hit points). The field now says "changed", the
+7. Change one number whose effect you can see, for example "Core hit points". The field now says "changed", the
    ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
    says "⏺ 1 unsaved".
 8. Click "Save". The bottom line says "Saved 1 file.", and the "⏺" goes. The mod is checked again; the
@@ -170,8 +170,9 @@ even if you changed it.
 8. Click "Save".
 
 **Its name in game.** Type the name the game's menus show in "Name in game", under the ship's id, and press Enter or click
-elsewhere. The box shows the ship's current name, also for one of your game's ships. The editor writes two files of your mod,
-as one undo step: the ship's `display_name` (an id such as `MODSHIP_Ship_Test_NAME`, or the id your mod already gave it) and
+elsewhere. The box shows the ship's current name, also for one of your game's ships (with none, it says what
+the menus show then: the id made readable). The editor writes two files of your mod,
+as one undo step: the ship's `display_name` (an id such as `MOD_MY_MOD_SHIP_TEST_NAME`, or the id your mod already gave it) and
 that id's text in `menu/strings.json`. One of your game's ships gets an id of its own, so the game's text, which other screens
 may use, stays as it was.
 
@@ -269,7 +270,7 @@ would carry the game's own data. The editor warns you when you do it.
 1. Click "Guns" at the top of the Weapons tab.
 2. Type a name in the "New gun" box, for example `Gun_Test`, and click "New gun from scratch".
 3. At the top of the gun's form, "Bullet" is a list of the bullets: choose yours.
-4. Fill in every field marked `*`. Gun fields use the game's own names (for example "MuzzleSpeed"); hover them for what they mean
+4. Fill in every field marked `*`. Gun fields have plain names (for example "Muzzle speed" for `MuzzleSpeed`); hover them for what they mean
    where the game's description has it.
 5. Click "Save".
 
@@ -391,7 +392,9 @@ here: a mission's ships are in the Missions tab.
    on an original map, tick them. Leave "Open map" ticked to let the players pick their fleets in the lobby, or untick it for set
    fleets: then each playable player gets the ships you place for it (see "Set fleets" above).
 3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
-   be. Each says what to do.
+   be. Each says what to do. The red lines are the game's own lobby check (the same one the game runs when it lists the map and
+   starts it): no players, no playable player, no opponent, a set-fleet player without ships, a team without a race on an open
+   map. The yellow lines (a player without a start, a map without a name) are the editor's advice.
 4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,
    click "Add end rule", give it a "Name", choose the "Winner", and add conditions with "Add condition".
 5. Under "Play", set "Computers", "Points" and "Fleet limit", then click "Save" at the top left.
@@ -431,9 +434,9 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
 2. Type an id next to "New mission", for example `my_mission`. More boxes appear below it:
    - "Your player": the name of the side you fly, for example `Navy`. It becomes the mission's first player and the human's
      start.
-   - "Ending": how the mission ends, one of the game's mission templates that a mission without areas or points yet can use (for
-     example "Sink a group to win"). Fill in the boxes it shows; those marked `*` are needed. A box that asks for a group takes a
-     player's name: a name that is not your player becomes a second player (an enemy, until "Alliances" says otherwise).
+   - "Ending": how the mission ends, one of the game's ending templates that a mission without areas or points yet can use:
+     "Sink a group to win" or "Survive a time to win" (lost when your group is sunk first). Fill in the boxes it shows; those
+     marked `*` are needed. A box that asks for a group takes a player's name: a name that is not your player becomes a second player (an enemy, until "Alliances" says otherwise).
 3. Click "Create". It is greyed out, with the reason under it and in its tooltip, until the id, your player and the ending are
    given. The mission opens on "Rules and plan" with its players, the ending's rules and task, and the map. Endings that need an
    area or a point ("Reach a point", "Escort to a gate") are added later with "+ Template" once the mission has them.
@@ -466,8 +469,8 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
    point shown". Keep or change "Task name" and "Task text".
 4. Click "Expand". The rules and the task are added to the mission as one step: one "Undo" takes them all back.
 
-The other templates are "Ambush on arrival", "Cutscene", "Dialogue", "Escort to a gate", "Failsafe" and "Sink a group to win". Hover
-one to read what it does. What a template adds is ordinary rules and tasks: change them freely afterwards.
+The other templates are "Ambush on arrival", "Cutscene", "Dialogue", "Escort to a gate", "Failsafe", "Sink a group to win" and
+"Survive a time to win". Hover one to read what it does. What a template adds is ordinary rules and tasks: change them freely afterwards.
 
 ### Rules by hand
 
@@ -525,12 +528,13 @@ the tab says what is saved and what cannot be changed that way.
   keeps the map and ship of each mod you open until you close the editor.
 - The Map list is grouped by what the game does with the map (PROVISIONAL: read in the engine's source, not yet played):
   "Skirmish maps: your ship is used", "Other maps: your ship is used" (maps the skirmish lobby does not list), and "Missions:
-  they place their own ships" (a map whose folder has a `mission.json`). The mod's own maps come first in each group. Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
+  your ship replaces the one you command" (a map whose folder has a `mission.json`). The mod's own maps come first in each group. Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
   its own fleets", "Not a skirmish map" or "Mission".
 - A line under the pickers says what will happen (PROVISIONAL, as above). On a skirmish or other map: "A battle straight on <map>: <ship> is your ship,
   against the game's default enemy ships." With no ship chosen the game uses its default ship (the line names it). On a mission
-  the Ship list is greyed out: "A mission places its own ships, so the game ignores a ship chosen here.", and the line names the
-  way out (choose a map from "Skirmish maps: your ship is used").
+  the mission places every ship, yours included; a ship chosen here replaces the class of the ship you command (it keeps its name,
+  place and the rules that name it; the game refuses a lifeboat class): "A mission: <ship> replaces the class of the ship you
+  command; the mission places every other ship." With no ship chosen: "A mission: it places every ship, yours included."
 - "Play through the skirmish lobby": plays a skirmish map with "Computers", "Points" and "Fleet limit" instead of dropping your
   ship on the map. The Map list then puts the open maps first, under "Skirmish maps, open: your ship is used", and the other
   maps under "Other maps, not in the skirmish lobby: played straight, your ship is used". On an open map

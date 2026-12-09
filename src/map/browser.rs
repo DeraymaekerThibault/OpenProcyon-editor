@@ -35,7 +35,7 @@ impl Group {
     pub fn heading(self) -> &'static str {
         match self {
             Group::Own => "Your mod's models",
-            Group::Kind(k) => k.heading(),
+            Group::Kind(k) => owner::heading(k),
         }
     }
 }
@@ -49,7 +49,7 @@ pub fn is_own(t: &SceneryType, own: &BTreeSet<String>) -> bool {
 /// with nothing in them are left out.
 pub fn grouped<'a>(cat: &'a Catalogue, own: &BTreeSet<String>, filter: &str) -> Vec<(Group, Vec<&'a SceneryType>)> {
     let found = super::view2d::filtered_types(cat, filter);
-    let order = std::iter::once(Group::Own).chain(Kind::ALL.map(Group::Kind));
+    let order = std::iter::once(Group::Own).chain(owner::KINDS.map(Group::Kind));
     order
         .map(|g| {
             let of = |t: &&SceneryType| match g {

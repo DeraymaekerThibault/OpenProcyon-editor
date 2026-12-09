@@ -6,18 +6,17 @@
 //! minus `pivot`, so at rest (no pitch) both meshes sit at the mount's transform. That is what is drawn here.
 //!
 //! A gun whose `Mount Type` is a `Non-Selectable ...` mount is part of the ship: the Arms screen leaves it out and it cannot be swapped.
-//! The editor lists those mounts apart, read-only, and their points can be picked but not dragged until the user asks.
+//! The editor lists those mounts apart, read-only, and their points can be picked but not dragged until the user asks. What a gun's
+//! entry means on the Arms screen is the engine's `authoring::gun_mount`; nothing of it is restated here.
 //!
-//! PROVISIONAL: the mount's rotation is the editor's copy of the engine's private `mount_rotation` ([`super::coords`]); the guns are
-//! drawn with the material's base colour only (no textures), as the 3D map view draws scenery.
+//! The mount's rotation is the engine's `authoring::mount_rotation` ([`super::coords`]). PROVISIONAL: the guns are drawn with the
+//! material's base colour only (no textures), as the 3D map view draws scenery.
 
 use super::coords::{mount_rotation, to_bevy};
 use super::points::{Hardpoint, Kind};
 use bevy::prelude::*;
+use openprocyon::authoring::{GunMount, gun_mount};
 use serde_json::Value;
-
-/// The `Mount Type` prefix of a gun that is part of the ship (the engine normalises the whitespace of the field on load).
-const FIXED_PREFIX: &str = "Non-Selectable";
 
 /// The `ship.json` entry of mount `label` (the engine matches a mount to its model node with the case ignored).
 fn mount<'a>(ship: &'a Value, label: &str) -> Option<&'a Value> {
@@ -30,15 +29,19 @@ pub fn mount_gun<'a>(ship: &'a Value, label: &str) -> Option<&'a str> {
     mount(ship, label)?.get("gun")?.as_str()
 }
 
-/// The `Mount Type` of `gun` in the guns table, its whitespace normalised as the engine does.
-pub fn mount_type(guns: &Value, gun: &str) -> Option<String> {
-    let t = guns.get(gun)?.get("Mount Type")?.as_str()?;
-    Some(t.split_whitespace().collect::<Vec<_>>().join(" "))
+/// The engine's [`GunMount`] of `gun` in the guns table; `None` when the table has no such gun.
+pub fn mount_of(guns: &Value, gun: &str) -> Option<GunMount> {
+    guns.get(gun).map(gun_mount)
 }
 
-/// Whether `gun` is part of the ship: its `Mount Type` is a `Non-Selectable ...` mount.
+/// The `Mount Type` of `gun` in the guns table, as the loader keeps it (whitespace normalised).
+pub fn mount_type(guns: &Value, gun: &str) -> Option<String> {
+    mount_of(guns, gun)?.mount_type
+}
+
+/// Whether `gun` is part of the ship: its `Mount Type` is a fixed (`Non-Selectable ...`) mount (`authoring::is_fixed_mount`).
 pub fn is_fixed_gun(guns: &Value, gun: &str) -> bool {
-    mount_type(guns, gun).is_some_and(|t| t.starts_with(FIXED_PREFIX))
+    mount_type(guns, gun).is_some_and(|t| openprocyon::authoring::is_fixed_mount(&t))
 }
 
 /// Whether mount `label` of the ship carries a fixed gun.
@@ -59,18 +62,22 @@ pub fn fixed_pointers(ship: &Value, guns: &Value) -> Vec<String> {
 
 /// The engine's rule for swapping a gun on the Arms screen, for hover texts: the words of the engine's docs/modding.md ("Mounting and
 /// buying"), not a rule of the editor's.
-pub const SWAP_RULE: &str = "On the Arms screen a player can swap the gun of a bank (guns with the same bank are swapped together) for a gun that has a Victory Point Cost (without one a gun cannot be bought), whose Mount Type is the same text as the stock gun's, and whose Exclusion Race is not the ship's race (None or absent: any race). A gun marked Is PointDefense Gun is never offered. A stock gun whose Mount Type starts with Non-Selectable cannot be swapped at all. (The game's modding guide, \"Mounting and buying\".)";
+pub const SWAP_RULE: &str = "On the Arms screen a player can swap the gun of a bank (guns with the same bank are swapped together) for a gun that has a Victory Point Cost (without one a gun cannot be bought), whose Mount Type is the same text as the stock gun's (when either has none, the two names must match once a _Light, _Med, _Medium or _Heavy ending is dropped; PROVISIONAL), and whose Exclusion Race is not the ship's race (None or absent: any race). A gun marked Is PointDefense Gun is never offered. A stock gun whose Mount Type starts with Non-Selectable cannot be swapped at all. (The game's modding guide, \"Mounting and buying\".)";
 
-/// What the Arms screen lets a player do with mount's gun `gun`, in plain words: `(mount type line, swap line)`. The mount type is the
-/// gun's own `Mount Type` text (no categories of the editor's); the swap line follows [`SWAP_RULE`]. `None` when the table has no
-/// such gun.
+/// What the Arms screen lets a player do with mount's gun `gun`, in plain words: `(mount type line, swap line)`, from the engine's
+/// [`GunMount`] (its `class` in brackets when it has one: Heavy, Medium, Light, Fixed). `None` when the table has no such gun.
 pub fn swap_lines(guns: &Value, gun: &str) -> Option<(String, String)> {
-    guns.get(gun)?;
-    Some(match mount_type(guns, gun) {
-        None => ("Mount type: none given".into(), "Without a mount type, no other gun matches it on the Arms screen.".into()),
-        Some(t) if t.starts_with(FIXED_PREFIX) => (format!("Mount type: {t}"), "Fixed: cannot be swapped on the Arms screen.".into()),
-        Some(t) => (format!("Mount type: {t}"), format!("Can be swapped for another {t} gun on the Arms screen.")),
-    })
+    let m = mount_of(guns, gun)?;
+    let class = if m.class.is_empty() { String::new() } else { format!(" ({})", m.class) };
+    let kind = m.mount_type.as_deref().map_or_else(|| "Mount type: none given".to_string(), |t| format!("Mount type: {t}{class}"));
+    let swap = match (&m.mount_type, m.swappable) {
+        _ if m.point_defense => "Point defence: it fires by itself and has no bank on the Arms screen, so it cannot be swapped.".to_string(),
+        (_, false) => "Fixed: cannot be swapped on the Arms screen.".to_string(),
+        (Some(t), true) => format!("Can be swapped for another {t} gun on the Arms screen."),
+        // PROVISIONAL in the engine (docs/modding.md "Mounting and buying")
+        (None, true) => "Can be swapped on the Arms screen for a gun of the same name once a _Light, _Med, _Medium or _Heavy ending is dropped.".to_string(),
+    };
+    Some((kind, swap))
 }
 
 /// One gun of the picker: its name, its `Mount Type` (normalised; empty when it has none) and how it stands against your game's table.
@@ -188,9 +195,12 @@ mod tests {
     #[test]
     fn the_swap_line_follows_the_mount_type_of_the_fitted_gun() {
         let g = guns();
-        assert_eq!(swap_lines(&g, "Gun_Cannon").unwrap(), ("Mount type: Medium Mount".into(), "Can be swapped for another Medium Mount gun on the Arms screen.".into()));
+        assert_eq!(swap_lines(&g, "Gun_Cannon").unwrap(), ("Mount type: Medium Mount (Medium)".into(), "Can be swapped for another Medium Mount gun on the Arms screen.".into()));
         assert_eq!(swap_lines(&g, "Gun_Ram").unwrap().1, "Fixed: cannot be swapped on the Arms screen.");
-        assert_eq!(swap_lines(&json!({"G": {}}), "G").unwrap().0, "Mount type: none given");
+        let (kind, swap) = swap_lines(&json!({"G": {}}), "G").unwrap();
+        assert_eq!(kind, "Mount type: none given");
+        assert!(swap.contains("same name once a _Light"), "the engine falls back to the gun's name: {swap}");
+        assert!(swap_lines(&json!({"G": {"Mount Type": "Light Mount", "Is PointDefense Gun": true}}), "G").unwrap().1.starts_with("Point defence"));
         assert_eq!(swap_lines(&g, "Gun_Unknown"), None);
     }
 

@@ -27,7 +27,7 @@ pub struct Shot {
 /// A skirmish set up through the lobby (`--lobby "map=<id>;points=P;limit=L;slots=human,N*computer[;seed=S][;fleet=<ship>]"`, the
 /// engine's `menu/lobby_scenario.rs`). The map must be a skirmish map (`"skirmish": true`), else the game says "no skirmish map".
 ///
-/// `fleet` (engine v0.3.1, `LobbyScenario::apply` and `Skirmish::plan`, PROVISIONAL: read, not played): on an open map (`"assemble": true`) the
+/// `fleet` (the pinned engine, `LobbyScenario::apply` and `Skirmish::plan`, PROVISIONAL: read, not played): on an open map (`"assemble": true`) the
 /// human's fleet is exactly those classes instead of Auto Assign's; the game exits with "no ship class" for a class it does not have,
 /// and holds the fleet to neither Points nor the fleet limit nor the ship's race or skirmish setting. On any other skirmish map it
 /// is not read: every player gets the ships the map places for it.

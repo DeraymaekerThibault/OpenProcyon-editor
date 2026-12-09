@@ -20,7 +20,7 @@ use crate::map_edit::plan_view::PlanView;
 use crate::project::Project;
 use bevy::math::{Quat, Vec3};
 use bevy_egui::egui::{self, Color32, Rect, Stroke};
-use openprocyon::authoring::{Formation, formation_slots};
+use openprocyon::authoring::{Formation, Race, formation_slots};
 use serde_json::{Value, json};
 
 /// Ships drawn in a formation preview. PROVISIONAL: a guess (a skirmish fleet has a few ships).
@@ -30,13 +30,17 @@ pub const PREVIEW_SHIPS: usize = 4;
 /// `formation_slots`); the slot spacing grows with the largest ship.
 pub const PREVIEW_RADIUS: f32 = 17.0;
 
-/// The races the form offers by name (docs/phase4.md P5: 0 Navy, 2 Pirate, 3 Procyon, 4 open; the others are unverified, PROVISIONAL).
-pub const RACES: [(u64, &str); 4] = [(0, "Navy"), (2, "Pirate"), (3, "Procyon"), (4, "Open")];
+/// The races the form offers by name, as `(race number in the file, name)`: the engine's fleet types (`authoring::Race::PLAYABLE`,
+/// their `twt` numbers and class names), then "Open" (`Race::Unchosen`).
+pub fn races() -> Vec<(u64, &'static str)> {
+    let named = Race::PLAYABLE.into_iter().filter_map(|r| Some((u64::from(r.twt()), r.class_name()?)));
+    named.chain([(u64::from(Race::Unchosen.twt()), "Open")]).collect()
+}
 
-/// The race a new team gets: the first team Navy, the second Pirate, the third Procyon, then round again (a map's usual sides).
+/// The race a new team gets: the engine's fleet types in turn (Navy, Pirate, Procyon, then round again: a map's usual sides).
 /// PROVISIONAL: a guess; the form lets the author pick.
 pub fn default_team_race(teams_so_far: usize) -> u64 {
-    [0, 2, 3][teams_so_far % 3]
+    u64::from(Race::PLAYABLE[teams_so_far % Race::PLAYABLE.len()].twt())
 }
 
 /// What race 4 means (the engine's `Race::Unchosen`: "no fleet type"): a player's slot is chosen in the lobby or takes the team's race.
@@ -44,14 +48,14 @@ pub const OPEN_RACE_HELP: &str = "4 = open: no fleet type of its own. A team of 
 
 /// The hover text of a race in a picker: the number the file holds, and what "Open" means.
 pub fn race_help(n: u64) -> String {
-    if n == 4 { format!("race {n}: {OPEN_RACE_HELP}") } else { format!("race {n} in the file") }
+    if n == doc::OPEN_RACE { format!("race {n}: {OPEN_RACE_HELP}") } else { format!("race {n} in the file") }
 }
 
 /// The text for a race number.
 pub fn race_label(race: Option<u64>) -> String {
     match race {
         None => "(none)".into(),
-        Some(r) => RACES.iter().find(|(n, _)| *n == r).map_or_else(|| format!("race {r}"), |(_, name)| (*name).to_string()),
+        Some(r) => races().into_iter().find(|(n, _)| *n == r).map_or_else(|| format!("race {r}"), |(_, name)| name.to_string()),
     }
 }
 
@@ -514,7 +518,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
             ui.label("Race");
             let race = doc::player_race(p);
             egui::ComboBox::from_id_salt(("player-race", i)).selected_text(race_label(race)).show_ui(ui, |ui| {
-                for (n, name) in RACES {
+                for (n, name) in races() {
                     if ui.selectable_label(race == Some(n), name).on_hover_text(race_help(n)).clicked() {
                         action = Some(Action::Set { index: i, field: PlayerField::Race, value: json!(n) });
                     }
@@ -553,7 +557,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, map: &Value, refusals: &Refusals)
                     Some(_) => format!("race: {}", race_label(race)),
                 })
                 .show_ui(ui, |ui| {
-                    for (n, rname) in RACES {
+                    for (n, rname) in races() {
                         if ui.selectable_label(race == Some(n), rname).on_hover_text(race_help(n)).clicked() {
                             action = Some(Action::SetTeamRace(t, n));
                         }
@@ -763,6 +767,9 @@ mod tests {
         assert_eq!(f[0], (0, "None".to_string()));
         assert!(f.iter().any(|(_, n)| n == "Diamond") && f.len() >= 8);
         assert_eq!((race_label(Some(0)), race_label(Some(9)), race_label(None)), ("Navy".into(), "race 9".into(), "(none)".into()));
+        assert_eq!(races(), [(0, "Navy"), (2, "Pirate"), (3, "Procyon"), (4, "Open")]);
+        assert_eq!(doc::OPEN_RACE, u64::from(Race::Unchosen.twt()));
+        assert_eq!((default_team_race(0), default_team_race(1), default_team_race(2), default_team_race(3)), (0, 2, 3, 0));
     }
 
     #[test]

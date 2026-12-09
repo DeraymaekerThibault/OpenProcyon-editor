@@ -175,3 +175,31 @@ fn deleting_a_mission_keeps_its_map_and_unlists_it() {
     assert!(mp::delete_mission(&mut p, "gates").is_err(), "gone");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn deleting_a_mission_on_a_skirmish_map_of_the_import_keeps_its_media_for_the_imports_script() {
+    // the import's map folder has the skirmish `script.json` (which reads `media.json` too); the mod adds only the mission files
+    let (root, assets, m) = setup("import-script");
+    put(&assets, "maps/arena/map.json", &json!({"id": "arena", "name": "arena"}));
+    put(&assets, "maps/arena/script.json", &json!({"rules": []}));
+    put(&m, "maps/arena/mission.json", &mp::new_mission_json());
+    put(&m, "maps/arena/media.json", &json!({"speech": {}, "messages": {}, "ship_names": {}}));
+    let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+    assert!(!m.join("maps/arena/script.json").exists(), "the mod's own folder has no script.json");
+    assert_eq!(mp::mission_files(&p, "arena").unwrap(), ["maps/arena/mission.json"], "the merged folder's script.json keeps media.json");
+    assert!(mp::can_delete_mission(&p, "arena"));
+    let removed = mp::delete_mission(&mut p, "arena").unwrap();
+    assert_eq!(removed, ["maps/arena/mission.json"]);
+    assert!(!m.join("maps/arena/mission.json").exists() && m.join("maps/arena/media.json").is_file(), "media.json stays for the script");
+    // a mission of the mod's own map, with no script.json anywhere: both files are the mission's
+    mp::new_mission_asked(&mut p, "gates", None, &ask("Navy")).unwrap();
+    assert_eq!(mp::mission_files(&p, "gates").unwrap(), ["maps/gates/mission.json", "maps/gates/media.json"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn new_mission_offers_the_engines_endings_that_need_nothing_drawn() {
+    let ids: Vec<&str> = mp::endings().iter().map(|t| t.id.as_str()).collect();
+    assert!(ids.contains(&"sink-group") && ids.contains(&"survive"), "{ids:?}");
+    assert!(mp::endings().iter().all(|t| t.is_ending() && !t.needs_geometry()));
+}

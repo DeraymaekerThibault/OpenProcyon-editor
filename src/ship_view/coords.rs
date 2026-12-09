@@ -11,10 +11,9 @@ pub fn to_bevy(p: [f64; 3]) -> Vec3 {
     openprocyon::data::conv(p[0] as f32, p[1] as f32, p[2] as f32)
 }
 
-/// A Bevy-axes vector as a game-axes point (`[x, -z, y]`), the inverse of [`to_bevy`].
-/// PROVISIONAL: engine requirement: a public inverse of `data::conv`.
+/// A Bevy-axes vector as a game-axes point, the inverse of [`to_bevy`] (the engine's `authoring::bevy_to_game`).
 pub fn to_game(v: Vec3) -> [f64; 3] {
-    [v.x as f64, -v.z as f64, v.y as f64]
+    openprocyon::authoring::bevy_to_game(v)
 }
 
 /// A game-axes direction or point as a Bevy-axes `Vec3` from a `Vec3` that holds game axes (x, y, z).
@@ -38,14 +37,12 @@ pub fn read_triple(v: &Value) -> Option<[f64; 3]> {
     Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
 }
 
-/// A `rot` triple of a mount or crew node as the node's rotation in Bevy axes. PROVISIONAL: a copy of the engine's private
-/// `mount_rotation`, used only to draw facings and arcs; engine requirement: authoring: public mount_rotation and its inverse.
+/// A `rot` triple of a mount or crew node as the node's rotation in Bevy axes: the engine's `authoring::mount_rotation`.
 pub fn mount_rotation(rot: [f64; 3]) -> Quat {
-    let r = rot.map(|v| v as f32);
-    Quat::from_rotation_z(-r[1]) * Quat::from_rotation_y(r[0]) * Quat::from_rotation_x(r[2])
+    openprocyon::authoring::mount_rotation(rot)
 }
 
-/// The way a mount faces, as a unit vector in Bevy axes (the rotated forward direction, Bevy -z). PROVISIONAL: see [`mount_rotation`].
+/// The way a mount faces, as a unit vector in Bevy axes (the rotated forward direction, Bevy -z).
 pub fn facing(rot: [f64; 3]) -> Vec3 {
     mount_rotation(rot) * Vec3::NEG_Z
 }

@@ -433,7 +433,7 @@ pub const SHIP_PLAYER_KEY: &str = "player";
 
 /// A new pre-placed ship of class `ty` for player `owner` at `pos` (engine `MapShipDoc`: `type`, `player`, `pos`; `id` is the
 /// project's to give). No `rot`: the engine turns a placed fleet to its player's `forward`, and no `name` or `primary`: the class's
-/// name pool and the map order stand in for them (v0.3.1 `menu/skirmish.rs` `placed_fleet`).
+/// name pool and the map order stand in for them (the pinned engine's `menu/skirmish.rs` `placed_fleet`).
 pub fn new_ship(ty: &str, owner: usize, pos: [f64; 3]) -> Value {
     serde_json::json!({"type": ty, SHIP_PLAYER_KEY: owner, "pos": pos})
 }
@@ -452,7 +452,8 @@ pub fn new_player(name: &str, team: i64, start: [f64; 3]) -> Value {
     new_player_of(name, team, start, OPEN_RACE)
 }
 
-/// The race number that means "open": no fleet type of its own (a player of it takes its team's).
+/// The race number that means "open": no fleet type of its own (a player of it takes its team's); the engine's `Race::Unchosen`.
+/// (`twt` is no const fn: the players' tests hold the two equal.)
 pub const OPEN_RACE: u64 = 4;
 
 /// Like [`new_player`], with fleet type `race`.

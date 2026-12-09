@@ -64,11 +64,9 @@ pub fn entry_schema(table_schema: &Value) -> Value {
     Value::Object(out)
 }
 
-/// The schema the form of one entry of `table` is drawn with: [`entry_schema`] with the form's sections ([`crate::form::groups`]).
+/// The schema the form of one entry of `table` is drawn with: [`entry_schema`] (the engine's schema carries the form's sections).
 pub fn form_schema(table: Table) -> Value {
-    let mut s = entry_schema(&project_panel::schema_named(table.schema_name()));
-    crate::form::groups::annotate(&mut s, if table == Table::Guns { crate::form::groups::GUN } else { crate::form::groups::BULLET });
-    s
+    entry_schema(&project_panel::schema_named(table.schema_name()))
 }
 
 /// Edits relative to the entry `name` turned into edits of the table: every pointer gets `/<escaped name>` in front.

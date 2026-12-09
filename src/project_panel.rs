@@ -301,7 +301,7 @@ impl State {
         self.check();
     }
 
-    /// Starts the mod check on a thread (`authoring::check_mod`).
+    /// Starts the mod check on a thread (`authoring::check_mod_in`).
     pub fn check(&mut self) {
         if let Some(p) = &mut self.project {
             // Unsaved documents are part of the check (the engine reads a scratch copy that has them written), not only the folder.
@@ -991,8 +991,8 @@ pub fn read_only_bar(ui: &mut egui::Ui, st: &mut State, what: &str) {
 /// game, start it once, its first run imports the player's own copy).
 /// PROVISIONAL: the engine library exposes no download address of its own (`openprocyon::update` builds release pages only from the
 /// repository a package's release file names, and the editor's file names the editor's repository), so this is the README heading
-/// "Download and play", present in the README at the pinned tag (v0.3.1) and on the default branch. The link follows the default
-/// branch, not the pinned tag: a renamed heading breaks the anchor (the page still opens).
+/// "Download and play", present in the README at the pinned engine and on the default branch. The link follows the default
+/// branch, not the pinned engine: a renamed heading breaks the anchor (the page still opens).
 pub const GAME_DOWNLOAD_HELP: &str = "https://github.com/DeraymaekerThibault/OpenProcyon#download-and-play";
 
 /// What a setup line, or the Setup section, asks the caller to do (the Start screen does not own the game's state or the import).
