@@ -13,7 +13,7 @@
 
 use crate::map::{browser, docks};
 use crate::project::Project;
-use crate::ships_panel::{form_schema, new_ship_refusal, scene_model, ship_rel, with_loader_core_hp};
+use crate::ships_panel::{class_model, form_schema, new_ship_refusal, ship_rel, with_loader_core_hp};
 use bevy_egui::egui;
 use openprocyon::authoring::{SceneryKind, read_merged, scenery_kind};
 use serde_json::{Value, json};
@@ -64,7 +64,7 @@ pub fn new_base(project: &mut Project, name: &str, race: &str, model: Option<&Pa
         Some(file) => std::fs::read(file).map_err(|e| format!("{}: cannot be read: {e}", file.display()))?,
         None => {
             let own = own_base_models(project).iter().any(|s| s == name);
-            let path = own.then(|| scene_model(project, name)).flatten().ok_or_else(|| {
+            let path = own.then(|| class_model(project, name, &json!({"scene": name}))).flatten().ok_or_else(|| {
                 format!("No model for {name}: pick its scenery model (.glb) here, or import one named {name} first (Maps tab, Scenery..., \"Import scenery model\").")
             })?;
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: cannot be read: {e}", path.display()))?;

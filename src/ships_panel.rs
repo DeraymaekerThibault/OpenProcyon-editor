@@ -465,21 +465,11 @@ pub struct Linked {
     generation: u64,
 }
 
-/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the model `ships/<model or id>/model.glb`
-/// read from the mod folder first, then the overlay (so a model copied in this session shows before the first save); for a class with
-/// no model of its own, the scenery model its `scene` names ([`scene_model`]).
-/// PROVISIONAL: the model is looked up by the rule of `docs/data-format.md` (`model` names another ship's folder).
+/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the model its points are derived from
+/// ([`class_model`]).
 pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String> {
     let doc = project.doc(&ship_rel(id)).ok_or_else(|| format!("{id}: not open"))?;
-    let model = doc.edited.get("model").and_then(Value::as_str).unwrap_or(id);
-    let sub = format!("ships/{model}/model.glb");
-    let path = [project.dir.join(&sub), project.root.join(&sub)].into_iter().find(|p| p.is_file());
-    // a class with no model and no geometry of its own (a base) is drawn with the scenery model its `scene` names and takes its points
-    // from it; one with a geometry (your game's bases) does not take them from it in the engine, so it is not drawn with it either
-    let geo = format!("ships/{}/geometry.json", doc.edited.get("geometry").and_then(Value::as_str).unwrap_or(id));
-    let own_geometry = doc.edited.get("geometry").is_some_and(|g| !g.is_null()) || [&project.dir, &project.root].iter().any(|d| d.join(&geo).is_file());
-    let path = path.or_else(|| if own_geometry { None } else { doc.edited.get("scene").and_then(Value::as_str).and_then(|s| scene_model(project, s)) });
-    let (glb, facts) = match path {
+    let (glb, facts) = match class_model(project, id, &doc.edited) {
         Some(p) => {
             let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             let facts = derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))?;
@@ -490,15 +480,15 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
     Ok(Loaded { ship_id: id.to_string(), ship: doc.edited.clone(), glb, facts })
 }
 
-/// The scenery model `<scene>.glb` anywhere under `models/` of the mod folder, then of the overlay: what a class with no `model.glb`
-/// of its own (a base) is drawn with and takes its layers and hardpoints from (the engine's docs/modding.md "A base from its scenery
-/// model"). PROVISIONAL: the editor's own walk of `models/`, as the map's 3D view finds a scene; the engine's lookup is not public.
-pub fn scene_model(project: &Project, scene: &str) -> Option<PathBuf> {
-    let file = format!("{scene}.glb");
-    [&project.dir, &project.root].into_iter().find_map(|d| {
-        let mut found = std::collections::HashMap::new();
-        crate::map::view3d::walk_glb(&d.join("models"), 0, &mut found);
-        found.remove(&file)
+/// The model file of the ship class `id` whose merged `ship.json` is `ship` (saved or not), in the overlay: the one its section layers
+/// and hardpoints are derived from, as the engine decides it (`authoring::class_models`: its own `ships/<model or id>/model.glb`, or
+/// for a base with no model and no geometry of its own the scenery model its `scene` names). `None` when that file is missing (one
+/// of your game's bases, whose points come from its geometry). Asked of the mod folder too when the overlay has none, for a model
+/// put there since the overlay was last built.
+pub fn class_model(project: &Project, id: &str, ship: &Value) -> Option<PathBuf> {
+    [&project.root, &project.dir].into_iter().find_map(|d| {
+        let path = d.join(openprocyon::authoring::class_models(d, id, ship).points);
+        path.is_file().then_some(path)
     })
 }
 
