@@ -1,9 +1,13 @@
-//! The engine's `--check-mission`, in-process: `authoring::check_mission` on the edited mission, map and media. Findings carry their
+//! The engine's `--check-mission`, in-process: `authoring::check_mission` on the edited mission, map and media ([`run_in`]: and the
+//! engine's lookup of the ships, sounds and pictures they name). Findings carry their
 //! location as data (`rule_index`, `list`, `item`, `field`), so nothing here reads the printed text.
 
 use serde_json::Value;
 
 pub use openprocyon::authoring::{Finding, Level};
+use openprocyon::rules::refs::{Lookups, check_references};
+
+use crate::project::Project;
 
 pub fn run(mission: &Value, map: &Value, media: &Value) -> Vec<Finding> {
     run_rules(mission, map, media, false)
@@ -13,6 +17,26 @@ pub fn run(mission: &Value, map: &Value, media: &Value) -> Vec<Finding> {
 /// reports a campaign-only Type as an error, as `--check-mission` does for a script).
 pub fn run_rules(rules: &Value, map: &Value, media: &Value, skirmish: bool) -> Vec<Finding> {
     mod_own(openprocyon::authoring::check_mission(rules, map, media, skirmish))
+}
+
+/// [`run_rules`] plus what `--check-mission` also looks up (the engine's `rules::cli::check_map_in`): the ship classes, sounds and
+/// backdrop picture the rules of map `id` name, found in `project` (its overlay, and its ship classes not saved yet). As the engine
+/// does, ships are looked up only when there are any and sounds only when the overlay has a `sound/` folder.
+pub fn run_in(project: &Project, id: &str, rules: &Value, map: &Value, media: &Value, skirmish: bool) -> Vec<Finding> {
+    let root = &project.root;
+    let ships = crate::ships_panel::project_ship_ids(project);
+    let sounds = openprocyon::data::AssetIndex::scan_sounds(root);
+    let ship = |c: &str| ships.iter().any(|s| s == c);
+    let sound = |f: &str| sounds.contains_key(&f.to_lowercase());
+    let picture = |f: &str| root.join("maps").join(id).join(f).is_file();
+    let look = Lookups {
+        ship: (!ships.is_empty()).then_some(&ship as &dyn Fn(&str) -> bool),
+        sound: root.join("sound").is_dir().then_some(&sound as &dyn Fn(&str) -> bool),
+        picture: Some(&picture),
+    };
+    let mut found = openprocyon::authoring::check_mission(rules, map, media, skirmish);
+    found.extend(check_references(rules, map, media, &look));
+    mod_own(found)
 }
 
 /// `found` without the warnings the base game's own files have too (`Finding::inherited`; `check_mission` sets none, `check_mod` does):

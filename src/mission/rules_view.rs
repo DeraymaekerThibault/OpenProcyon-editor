@@ -485,7 +485,7 @@ fn refresh(st: &mut State, project: &Project, id: &str) {
         c.key = key;
         return;
     }
-    let findings = checks::run_rules(m, mp, md, script);
+    let findings = checks::run_in(project, id, m, mp, md, script);
     st.cache = Some(Cache { id: id.to_string(), mission: m.clone(), map: mp.clone(), media: md.clone(), findings, names: Names::collect(m, mp, md), script, key });
 }
 

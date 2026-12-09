@@ -182,6 +182,9 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     use openprocyon_editor::schema_form::{self as sf, Schema};
 
     let (root, assets, m) = setup("mission");
+    // a sound folder in the import, so that both checks look sounds up (a placeholder file of our own, not a sound)
+    std::fs::create_dir_all(assets.join("sound/fx")).unwrap();
+    std::fs::write(assets.join("sound/fx/beep.ogg"), b"placeholder").unwrap();
     let (mut p, _) = Project::create(&m, Some(assets.clone())).unwrap();
 
     // 1. Ships & bases: "New ship..." based on Ship_A; its form changes the points; the 3D view fits the mortar on M1. Not saved yet.
@@ -231,12 +234,14 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     assert!(findings.is_empty(), "{:#?}", findings.iter().map(|f| format!("{:?} {} {} {}", f.level, f.file, f.path, f.message)).collect::<Vec<_>>());
     let game = root.join("game");
     overlay_into(&assets, std::slice::from_ref(&m), &game).unwrap();
-    // `--check-mission` is `rules::cli::check_map` over the game's asset tree: `check_map_in` with the overlay to look ships up in (the
-    // synthetic import has no sound folder, so sounds are not looked up)
-    let sound = |_: &str| false;
+    // `--check-mission` is `rules::cli::check_map` over the game's asset tree: `check_map_in` with the overlay to look ships and
+    // sounds up in (a sound found like the game finds it: `audio::sound` over the tree's sound index)
+    let sounds = openprocyon::data::AssetIndex::scan_sounds(&game);
+    let sound = |f: &str| sounds.contains_key(&f.to_lowercase());
     let problems = openprocyon::rules::cli::check_map_in(&game.join("maps").join(mid), Some((&game, &sound))).unwrap();
     assert!(problems.is_empty(), "{:#?}", problems.iter().map(ToString::to_string).collect::<Vec<_>>());
-    // the same check on a copy of the mission whose ship names a class that does not exist reports it: the ships are looked up
+    // the same check on a copy of the mission whose ship names a class that does not exist and whose rule plays a sound that does
+    // not exist reports both: the ships and sounds are looked up
     let probe = root.join("probe").join(mid);
     std::fs::create_dir_all(&probe).unwrap();
     for f in ["map", "media"] {
@@ -244,13 +249,23 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     }
     let mut bogus = read_merged(&game, &format!("maps/{mid}/mission.json")).unwrap();
     bogus["ships"][0]["type"] = json!("No_Such_Ship");
+    let rule = bogus["rules"].as_array().unwrap().iter().position(|r| r["name"] == "Flagship lost").unwrap();
+    bogus["rules"][rule]["actions"].as_array_mut().unwrap().push(json!({"Type": "Play Special Effect", "File Name": "No_Such_Sound"}));
     std::fs::write(probe.join("mission.json"), bogus.to_string()).unwrap();
-    let problems = openprocyon::rules::cli::check_map_in(&probe, Some((&game, &sound))).unwrap();
-    assert!(problems.iter().any(|p| p.to_string().contains("No_Such_Ship")), "{:#?}", problems.iter().map(ToString::to_string).collect::<Vec<_>>());
-    // and what the Missions tab shows (`checks::run`, the engine's `authoring::check_mission`), on the files as the game reads them
+    let lines = |found: &[openprocyon::authoring::Finding]| {
+        let mut l: Vec<String> = found.iter().map(ToString::to_string).collect();
+        l.sort();
+        l
+    };
+    let problems = lines(&openprocyon::rules::cli::check_map_in(&probe, Some((&game, &sound))).unwrap());
+    assert!(["No_Such_Ship", "No_Such_Sound"].iter().all(|n| problems.iter().any(|p| p.contains(n))), "{problems:#?}");
+    // and what the Missions tab shows (`checks::run_in`: the engine's `authoring::check_mission` and its lookups in the project), on
+    // the files as the game reads them: nothing for the mission, the same problems for the probe (#99)
     let read = |f: &str| read_merged(&game, &format!("maps/{mid}/{f}.json")).unwrap();
-    let shown = openprocyon_editor::checks::run(&read("mission"), &read("map"), &read("media"));
+    let shown = openprocyon_editor::checks::run_in(&p, mid, &read("mission"), &read("map"), &read("media"), false);
     assert!(shown.is_empty(), "{:#?}", shown.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let shown = lines(&openprocyon_editor::checks::run_in(&p, mid, &bogus, &read("map"), &read("media"), false));
+    assert_eq!(shown, problems, "the Missions tab's check and `--check-mission` agree");
 
     // 5. read back through the engine: the game lists the mission, the human flies the new ship (Navy's only one), the ship resolves with
     //    the changed value and the swapped gun, and a rule's group field names it
