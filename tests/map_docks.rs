@@ -94,7 +94,7 @@ fn each_action_is_one_undo_step_and_the_engine_loads_what_was_saved() {
     let merged = {
         let mut v = read(&assets, "data/docks.json");
         v.as_object_mut().unwrap().extend(d.as_object().unwrap().clone());
-        v
+        serde_json::from_value::<openprocyon::docking::Docks>(v).expect("the engine's docks table reads the merged file")
     };
     let dockable = openprocyon::docking::dockable_for(&merged, ty).expect("the engine reads the saved dock points");
     assert_eq!(dockable.points.len(), 2);
