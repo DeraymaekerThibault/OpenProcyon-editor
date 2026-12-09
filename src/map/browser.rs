@@ -243,7 +243,7 @@ pub fn check_model_name(name: &str) -> Result<(), String> {
 /// Every name a scenery type or model goes by under the folder `dir` (your game's import, the mod, or the overlay of both): the
 /// types and scenes of its maps, the file names of every `.glb` under its `models/` (the editor finds a model by its file name
 /// anywhere there), and the types of its `data/collision.json`, `docks.json`, `crew_nodes.json` and `scenery.json`; lower case.
-pub(crate) fn names_in(dir: &Path) -> BTreeSet<String> {
+fn names_in(dir: &Path) -> BTreeSet<String> {
     let cat = super::catalogue::scan(dir);
     let mut out: BTreeSet<String> = cat.scenery.iter().flat_map(|t| std::iter::once(&t.name).chain(&t.scenes)).map(|s| s.to_lowercase()).collect();
     let mut files = HashMap::new();

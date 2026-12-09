@@ -87,8 +87,6 @@ impl ShipView {
                     Kind::TowTower => "tower".into(),
                     Kind::TowTowee => "towee".into(),
                     Kind::Homing => "homing".into(),
-                    // boarding points have no name: the one added is the last of the list
-                    Kind::Boarding => self.points().iter().rfind(|h| h.kind == Kind::Boarding).map_or(label, |h| h.label.clone()),
                     _ => label,
                 };
                 self.status = format!("Added {} {label}", kind.title());

@@ -249,7 +249,9 @@ Limits:
 
 - Boarding points (where the boarding fight plays; a base is boarded only near one) are the ship file's `boarding` list, in the
   ship's own frame like every other point. The list replaces the model's own boarding points, so the first one you add, move or
-  delete writes the model's points into the file with the change.
+  delete writes the model's points into the file with the change. A ship or base your game's boarding table
+  (`data/boarding.json`) lists keeps the table's points and the game ignores the list (the mod check warns, and the 3D view's status
+  line says so when it opens one); the list is for the mod's own ships and bases.
 - An add button that is greyed out says why when you hover it.
 
 ## 5. A new gun and bullet

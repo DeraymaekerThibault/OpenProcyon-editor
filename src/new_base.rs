@@ -67,7 +67,17 @@ pub fn new_base(project: &mut Project, name: &str, race: &str, model: Option<&Pa
             let path = own.then(|| scene_model(project, name)).flatten().ok_or_else(|| {
                 format!("No model for {name}: pick its scenery model (.glb) here, or import one named {name} first (Maps tab, Scenery..., \"Import scenery model\").")
             })?;
-            std::fs::read(&path).map_err(|e| format!("{}: cannot be read: {e}", path.display()))?
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: cannot be read: {e}", path.display()))?;
+            // as the import refuses it: a copy of one of your game's models is no model of the mod's own
+            if let Some(import) = project.import.as_deref() {
+                let mut files = std::collections::HashMap::new();
+                crate::map::view3d::walk_glb(&import.join("models"), 0, &mut files);
+                if let Some(p) = crate::ships_panel::identical_file(&bytes, files.values()) {
+                    let other = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?");
+                    return Err(format!("{name}.glb is identical to your game's own model {other}: use a model you made."));
+                }
+            }
+            bytes
         }
     };
     // the class first: a model the engine cannot load as the base's hull is refused before anything is written
@@ -100,6 +110,9 @@ fn has_collision(project: &Project, ty: &str) -> bool {
 pub struct Form {
     pub name: String,
     pub race: String,
+    /// Whether the mod has a model of the name typed ([`own_base_models`] walks the models: asked again only when the project or
+    /// the name changes): the project's revision, the name and the answer.
+    has_own: Option<(u64, String, bool)>,
 }
 
 /// The "New base..." section: name, race, then the model (one of the mod's own of that name, or a file picked now). Returns the
@@ -122,7 +135,14 @@ pub fn ui(ui: &mut egui::Ui, form: &mut Form, project: &mut Project) -> Option<R
         });
         let why_not = base_refusal(&form.name, &form.race);
         let name = form.name.trim().to_string();
-        let has_own = own_base_models(project).contains(&name);
+        let has_own = match &form.has_own {
+            Some((rev, n, has)) if *rev == project.revision() && *n == name => *has,
+            _ => {
+                let has = scenery_kind(&name) == SceneryKind::Base && own_base_models(project).contains(&name);
+                form.has_own = Some((project.revision(), name.clone(), has));
+                has
+            }
+        };
         let use_own = egui::Button::new(format!("Use the mod's model {name}"));
         let own_refusal = why_not.clone().or_else(|| (!has_own).then(|| format!("The mod has no scenery model named {name}: pick one with the button below.")));
         if crate::layout::add_unless(ui, own_refusal.as_deref(), use_own)
@@ -259,9 +279,27 @@ mod tests {
     }
 
     #[test]
+    fn a_class_with_a_geometry_of_its_own_takes_no_points_from_its_scenery_model() {
+        let (root, assets, m) = setup("geometry");
+        let put = |p: PathBuf, v: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, v).unwrap();
+        };
+        // as your game's bases are: geometry.json and a scene, no model.glb; the engine takes their points from their own folder
+        put(assets.join("ships/Base_Old/ship.json"), br#"{"scene": "Base_Old"}"#);
+        put(assets.join("ships/Base_Old/geometry.json"), b"{}");
+        put(assets.join("models/scenery/Base_Old.glb"), &std::fs::read(model_file(&root, "Base_Old.glb")).unwrap());
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        p.open_doc(&ship_rel("Base_Old")).unwrap();
+        let loaded = crate::ships_panel::loaded_from_project(&p, "Base_Old").unwrap();
+        assert!(loaded.facts.is_none() && loaded.glb.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn new_base_is_refused_for_a_non_base_name_no_race_or_no_model_and_writes_nothing() {
         let (root, assets, m) = setup("refused");
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         let file = model_file(&root, "fort.glb");
         for (name, race, want) in [("", "Navy", "name"), ("Fort", "Navy", "not a base's name"), ("Island_Fort", "Navy", "not a base's name"), ("Base_Fort", "", "race")] {
             let err = new_base(&mut p, name, race, Some(&file)).unwrap_err();
@@ -278,6 +316,13 @@ mod tests {
         assert!(p.doc(docks::COLLISION).is_some_and(|d| d.edited["Base_Fort"].is_object()));
         assert!(p.doc(&ship_rel("Base_Fort")).is_some());
         assert!(new_base(&mut p, "Base_Fort", "Navy", Some(&file)).unwrap_err().contains("exists already"));
+        // the mod's own model of that name, when it is a copy of one of your game's, is refused as the import refuses it
+        let copy = std::fs::read(&file).unwrap();
+        for dir in [assets.join("models/scenery/Game_Fort.glb"), m.join("models/scenery/Base_Copy.glb")] {
+            std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+            std::fs::write(dir, &copy).unwrap();
+        }
+        assert!(new_base(&mut p, "Base_Copy", "Navy", None).unwrap_err().contains("identical"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

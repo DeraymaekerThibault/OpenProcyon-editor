@@ -234,6 +234,12 @@ pub fn boarding_label(i: usize) -> String {
     format!("point {}", i + 1)
 }
 
+/// The place in the list (from 0) of the boarding point labelled `label` ([`boarding_label`]): model nodes may share a name, so a
+/// point is found by its place, never by its node's name.
+pub fn boarding_index(label: &str) -> Option<usize> {
+    label.strip_prefix("point ")?.parse::<usize>().ok()?.checked_sub(1)
+}
+
 /// Whether a model layer is a damaged variant of a section (`PirateSloopShipDamage_Layer2` over `PirateSloopShip_Layer2`): the engine's
 /// own test, which drops these from the hull, so the view neither draws nor picks them by default.
 pub use openprocyon::authoring::is_damage_layer;

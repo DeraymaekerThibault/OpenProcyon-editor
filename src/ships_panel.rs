@@ -474,8 +474,11 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
     let model = doc.edited.get("model").and_then(Value::as_str).unwrap_or(id);
     let sub = format!("ships/{model}/model.glb");
     let path = [project.dir.join(&sub), project.root.join(&sub)].into_iter().find(|p| p.is_file());
-    // a class with no model of its own (a base) is drawn with the scenery model its `scene` names
-    let path = path.or_else(|| doc.edited.get("scene").and_then(Value::as_str).and_then(|s| scene_model(project, s)));
+    // a class with no model and no geometry of its own (a base) is drawn with the scenery model its `scene` names and takes its points
+    // from it; one with a geometry (your game's bases) does not take them from it in the engine, so it is not drawn with it either
+    let geo = format!("ships/{}/geometry.json", doc.edited.get("geometry").and_then(Value::as_str).unwrap_or(id));
+    let own_geometry = doc.edited.get("geometry").is_some_and(|g| !g.is_null()) || [&project.dir, &project.root].iter().any(|d| d.join(&geo).is_file());
+    let path = path.or_else(|| if own_geometry { None } else { doc.edited.get("scene").and_then(Value::as_str).and_then(|s| scene_model(project, s)) });
     let (glb, facts) = match path {
         Some(p) => {
             let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -512,10 +515,18 @@ pub fn ship_origin(project: &Project, id: &str) -> &'static str {
     }
 }
 
+/// The boarding table: the boarding points of the types it lists.
+const BOARDING_REL: &str = "data/boarding.json";
+
 /// Fills the 3D view with the project's ship `id` and links the two.
 pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut Linked) -> Result<(), String> {
     let loaded = loaded_from_project(project, id)?;
     view.status = format!("{id} {} ({})", ship_origin(project, id), crate::ship_view::layers_summary(loaded.facts.as_ref()));
+    // the engine takes the boarding points of a type its boarding table lists from the table, not from `boarding` (check_mod warns)
+    let table = project.doc(BOARDING_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, BOARDING_REL).ok()).unwrap_or(Value::Null);
+    if !table[id].is_null() {
+        view.status.push_str(&format!(". {BOARDING_REL} lists {id}: the game takes its boarding points from there, so its `boarding` list is ignored"));
+    }
     view.set(loaded);
     view.base = project.doc(&ship_rel(id)).map_or(Value::Null, |d| d.base.clone());
     view.guns_from = None;

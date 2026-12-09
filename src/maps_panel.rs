@@ -144,6 +144,7 @@ impl State {
         self.fit = true;
         self.place = None;
         (self.ship_owner, self.ship_armed) = (None, false);
+        self.browser.owner = None; // an index into this map's owners: another map's players differ
         self.turning = None;
         // T7
         self.players.reset();
