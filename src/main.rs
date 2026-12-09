@@ -154,7 +154,7 @@ fn apply_flags(
     maps.select_at_start(&f.select);
     maps.t12.on = f.points; // T12
     if let Some(id) = &f.ship {
-        ships.selected = Some(id.clone());
+        ships.select(id);
         if *tab == Tab::Ship3d
             && let Some(p) = &mut project.project
             && let Err(e) = p.open_doc(&ships_panel::ship_rel(id)).and_then(|_| ships_panel::show_in_3d(p, id, &mut view, &mut link))
