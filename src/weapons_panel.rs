@@ -196,13 +196,10 @@ pub fn parent_choices(table: &Value, name: Option<&str>) -> Vec<String> {
     map.keys().filter(|k| !k.starts_with('$') && !leads_to_name(k)).cloned().collect()
 }
 
-/// The table `table` with every entry's `extends` resolved as the game reads it (the engine's `authoring::extend_entries`); an entry
-/// that cannot be resolved stays as written (the mod check says why).
+/// The table `table` with every entry's `extends` resolved as the game reads it: [`crate::project::read::resolve_entries`], the
+/// one resolution the 3D view and the Ships form read the guns table through too (#78).
 pub fn resolved(table: &Value) -> serde_json::Map<String, Value> {
-    let mut map = table.as_object().cloned().unwrap_or_default();
-    map.shift_remove("$schema");
-    openprocyon::authoring::extend_entries(&mut map);
-    map
+    crate::project::read::resolve_entries(table)
 }
 
 /// What the form of the entry `name` of `doc` shows and compares with: the entry as the game reads it (its `extends` resolved), and
