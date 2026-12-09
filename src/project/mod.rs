@@ -9,6 +9,7 @@ pub mod keyed;
 pub mod layers;
 pub mod licence;
 pub mod problems;
+pub mod read;
 pub mod stamp;
 
 use std::path::{Path, PathBuf};

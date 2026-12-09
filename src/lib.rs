@@ -2,6 +2,7 @@
 //! lives in these modules. It ships no game content and reads only what the player imported with the engine (docs/roadmap.md).
 
 pub mod checks;
+pub mod class_copy;
 pub mod compare;
 pub mod delete;
 pub mod dotenv;

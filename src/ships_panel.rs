@@ -151,30 +151,24 @@ pub fn list_ship_ids(root: &Path) -> Vec<String> {
     openprocyon::authoring::ship_classes(root)
 }
 
-/// Every ship id of the open project: [`list_ship_ids`] of the overlay and of the mod folder (a ship the mod gained since the
-/// overlay was built is listed too), sorted, no repeats. Memoised by the project's cache key ([`crate::memo`]): the tabs ask every
-/// frame, several times.
+/// Every ship id of the open project ([`Project::ship_ids`]): [`list_ship_ids`] of the overlay and of the mod folder (a ship the
+/// mod gained since the overlay was built is listed too), and the classes started in this session and not saved yet (a duplicate,
+/// a new ship), so their role is known at once (#77); sorted, no repeats. Memoised by the project's cache key ([`crate::memo`]):
+/// the tabs ask every frame, several times.
 pub fn project_ship_ids(project: &crate::project::Project) -> Vec<String> {
     thread_local! {
         static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
     }
-    MEMO.with(|m| {
-        m.get(project.cache_key(), || {
-            let mut ids = list_ship_ids(&project.root);
-            ids.extend(list_ship_ids(&project.dir));
-            ids.sort();
-            ids.dedup();
-            ids
-        })
-    })
+    MEMO.with(|m| m.get(project.cache_key(), || project.ship_ids()))
 }
 
-/// [`list_ship_ids`] of the mod folder alone, memoised as [`project_ship_ids`].
+/// The ship classes the mod has ([`Project::own_ship_ids`]: its folder's, and those with unsaved edits, a class started in this
+/// session included), memoised as [`project_ship_ids`].
 pub fn mod_ship_ids(project: &crate::project::Project) -> Vec<String> {
     thread_local! {
         static MEMO: crate::memo::Memo<crate::project::CacheKey, Vec<String>> = Default::default();
     }
-    MEMO.with(|m| m.get(project.cache_key(), || list_ship_ids(&project.dir)))
+    MEMO.with(|m| m.get(project.cache_key(), || project.own_ship_ids()))
 }
 
 /// When `path` was last modified, if it can be read: part of the key of the import's caches, so that importing again is seen.
@@ -252,7 +246,7 @@ pub fn ship_rows(listing: &[String], entry: Option<&ModEntry>, unsaved: &[String
                 if original.contains(&id) { ShipStatus::Extends } else { ShipStatus::Added }
             } else if has(entry.map(|e| &e.overrides)) {
                 ShipStatus::Overrides
-            } else if listing.contains(&id) {
+            } else if listing.contains(&id) && (original.contains(&id) || !unsaved.contains(&rel)) {
                 if unsaved.contains(&rel) { ShipStatus::Extends } else { ShipStatus::Retail }
             } else {
                 ShipStatus::New
@@ -519,7 +513,7 @@ pub fn release_view(st: &mut State, view: &mut ShipView, link: &mut Linked) {
 /// folder, and a ship that names none uses its own folder's (docs/data-format.md, "ship.json keys"). Leaves out a key the parent
 /// (`parent_ship`, its merged file) names already, which is inherited, and `geometry` when the parent's folder has no geometry.json
 /// (the engine then builds it from the model).
-fn parent_folder_keys(project: &Project, parent: &str, parent_ship: &Value) -> Vec<(&'static str, Value)> {
+pub(crate) fn parent_folder_keys(project: &Project, parent: &str, parent_ship: &Value) -> Vec<(&'static str, Value)> {
     let dirs = [Some(&project.dir), Some(&project.root), project.import.as_ref()];
     let has_geometry = dirs.into_iter().flatten().any(|d| d.join("ships").join(parent).join("geometry.json").is_file());
     ["model", "geometry"].into_iter().filter(|k| !parent_ship[*k].is_string() && (*k == "model" || has_geometry)).map(|k| (k, json!(parent))).collect()
@@ -659,20 +653,30 @@ pub fn show_in_3d(project: &Project, id: &str, view: &mut ShipView, link: &mut L
     Ok(())
 }
 
-/// Gives the 3D view the guns table as the project sees it (the open document with its unsaved edits, else the overlay's file) and
-/// the overlay as the root of the gun models; read again only when the project changed.
+/// The guns table as the project sees it now ([`Project::table`]: the open document with its unsaved edits, else the overlay's
+/// file), each gun's `extends` resolved as the game reads it, so a gun based on another has that gun's model (`visual`) and Mount
+/// Type (#78). Memoised by the project's cache key ([`crate::memo`]): the Ships form asks every frame.
+pub fn project_guns(project: &Project) -> std::rc::Rc<Value> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, std::rc::Rc<Value>> = Default::default();
+    }
+    MEMO.with(|m| m.get(project.cache_key(), || std::rc::Rc::new(project.table(GUNS_REL))))
+}
+
+/// Gives the 3D view the guns table as the project sees it, resolved ([`project_guns`]), and the overlay as the root of the gun
+/// models; read again only when the project changed.
 fn refresh_guns(project: &Project, view: &mut ShipView) {
     let key = project.cache_key();
     if view.guns_from.as_ref() == Some(&key) {
         return;
     }
-    let guns = project.doc(GUNS_REL).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, GUNS_REL).ok()).unwrap_or(Value::Null);
-    view.set_guns(guns, Some(&project.root));
-    // your game's guns, so the picker can tell the mod's own guns and changed ones
-    view.guns_base = match project.doc(GUNS_REL) {
+    view.set_guns((*project_guns(project)).clone(), Some(&project.root));
+    // your game's guns, resolved alike, so the picker can tell the mod's own guns and changed ones
+    let base = match project.doc(GUNS_REL) {
         Some(d) => d.base.clone(),
         None => project.import.as_deref().and_then(|i| read_merged(i, GUNS_REL).ok()).unwrap_or(Value::Null),
     };
+    view.guns_base = crate::project::read::resolved(&base);
     view.guns_from = Some(key);
 }
 
@@ -695,7 +699,7 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             let import = Some(import);
             view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop));
             view.set(loaded);
-            let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
+            let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| crate::project::read::resolved(&g));
             view.guns_base = guns.clone();
             view.set_guns(guns, import);
             view.guns_from = None;
@@ -920,7 +924,9 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     let list: Vec<crate::entity_list::Row> =
         rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable.contains(&r.id) }).collect();
     let menu = crate::entity_list::Menu {
-        duplicate: ps.project.is_some().then_some("A new ship based on this one (it extends it: only what you change is saved)"),
+        duplicate: ps.project.is_some().then_some(
+            "A new class based on this one (it extends it: only what you change is saved), named so the game reads it as the same kind, with a copy of its entries in the per-type tables (collision, docks, ...)",
+        ),
         delete: Some("Delete ship..."),
     };
     match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), (height - 150.0).max(120.0), menu) {
@@ -930,13 +936,12 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         }
         Some(crate::entity_list::Act::Duplicate(from)) => {
             if let Some(p) = &mut ps.project {
-                let taken: Vec<&str> = listing.iter().map(String::as_str).collect();
-                let id = crate::entity_list::copy_name(&from, "_", &taken);
-                match new_ship_extending(p, &id, &from) {
-                    Ok(()) => {
-                        st.select(&id);
+                // a name the engine reads as the original's kind, and the original's per-type table entries (#79)
+                match crate::class_copy::duplicate_class(p, &from) {
+                    Ok(made) => {
+                        st.select(&made.id);
                         st.focus = None;
-                        st.status = format!("{id} is based on {from} and uses its model; save to add it to the mod.");
+                        st.status = made.status(&from);
                     }
                     Err(e) => st.status = e,
                 }
@@ -1015,7 +1020,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
     let guns_doc = project.open_doc(GUNS_REL).ok();
     let guns = guns_doc.map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
     // mounts whose gun is part of the ship: listed apart, out of the editable form unless asked for
-    let fixed = guns_doc.map(|g| crate::ship_view::guns::fixed_mounts(&project.docs[i].edited, &project.docs[g].edited)).unwrap_or_default();
+    let fixed = guns_doc.map(|_| crate::ship_view::guns::fixed_mounts(&project.docs[i].edited, &project_guns(project))).unwrap_or_default();
     let ids = project_ship_ids(project);
     let mut edits = vec![];
     let mut typing = false;
@@ -1418,6 +1423,10 @@ mod tests {
                 ("Ship_Z", ShipStatus::New, true),
             ]
         );
+        // a class started in this session is in the listing too now (#77): still new, not a changed original
+        let with_new: Vec<String> = listing.iter().cloned().chain(["Ship_Z".to_string()]).collect();
+        let z = ship_rows(&with_new, Some(&entry), &[ship_rel("Ship_Z")], &original, "z");
+        assert_eq!(z.iter().map(|r| (r.id.as_str(), r.status)).collect::<Vec<_>>(), [("Ship_Z", ShipStatus::New)]);
         let f = ship_rows(&listing, None, &[], &original, " b");
         assert_eq!(f.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["Ship_B"]);
         assert!(f.iter().all(|r| r.status == ShipStatus::Retail));
@@ -1577,6 +1586,23 @@ mod tests {
         assert!(err.contains("race"), "{err}");
         assert!(!m.join("ships/Mine").exists() && p.doc(&ship_rel("Mine")).is_none(), "nothing made");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_3d_view_and_the_form_read_a_gun_based_on_another_with_its_model_and_mount_type() {
+        let (root, assets, m) = setup("gun-extends");
+        write(&assets, GUNS_REL, r#"{"$schema": "x", "G1": {"visual": "Mortar_A", "Mount Type": "Heavy Mount"}}"#);
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        p.do_edits(GUNS_REL, "Add", vec![Edit::set("/G2", json!({"extends": "G1", "Range": 9}))]).unwrap();
+        p.do_edits(&ship_rel("Ship_A"), "Fit", vec![Edit::set("/guns/M1/gun", json!("G2"))]).unwrap();
+        let (mut view, mut link) = (ShipView::default(), Linked::default());
+        load_by_id(Some(&mut p), Some(&assets), "Ship_A", &mut view, &mut link).unwrap();
+        assert_eq!((view.guns["G2"]["visual"].as_str(), view.guns["G2"]["Mount Type"].as_str()), (Some("Mortar_A"), Some("Heavy Mount")), "resolved: #78");
+        let choices = crate::ship_view::guns::gun_choices(&view.guns, &view.guns_base, "");
+        let got: Vec<(&str, &str, &str)> = choices.iter().map(|c| (c.name.as_str(), c.mount_type.as_str(), c.tag)).collect();
+        assert_eq!(got, [("G1", "Heavy Mount", ""), ("G2", "Heavy Mount", "added")], "the original stays unchanged, the new one is added");
+        assert_eq!(project_guns(&p)["G2"]["visual"], "Mortar_A", "the form's fixed-mount list reads the same table");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

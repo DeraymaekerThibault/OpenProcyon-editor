@@ -6,6 +6,9 @@
 //!
 //! What the editor scans itself, PROVISIONAL (the engine lists none of these):
 //!
+//! - the scene of a type no map pairs with one: the `scene` its ship class `ships/<type>/ship.json` names (a class's `scene` and a
+//!   map object's are the same model name, `<scene>.glb` under `models/`), until the engine's `scenery_types` lists the scenery
+//!   classes (DeraymaekerThibault/OpenProcyon#928);
 //! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
 //!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
 //!   after its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that
@@ -82,6 +85,13 @@ pub fn scan(root: &Path) -> Catalogue {
         .into_iter()
         .map(|t| SceneryType { name: t.name, scenes: t.scenes, uses: t.uses, has_collision: t.has_collision, has_docks: t.has_docks })
         .collect();
+    // A type no map pairs with a scene yet whose ship class names one (a duplicate of a scenery class, #79) is offered with it.
+    for t in scenery.iter_mut().filter(|t| t.scenes.is_empty()) {
+        let class = openprocyon::authoring::read_merged(root, &crate::ships_panel::ship_rel(&t.name)).unwrap_or(Value::Null);
+        if let Some(s) = class["scene"].as_str().filter(|s| !s.is_empty()) {
+            t.scenes.push(s.to_string());
+        }
+    }
     let mut scene_files = BTreeSet::new();
     glb_under_scenery(&root.join("models"), false, &mut scene_files);
 
