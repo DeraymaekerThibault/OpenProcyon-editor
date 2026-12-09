@@ -167,7 +167,7 @@ fn delete_is_refused_while_something_uses_the_entry_and_leaves_a_clean_mod_when_
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Delete list is the engine's (`authoring::weapon_users_with`), in words: missions' Arms screens, mines laid by rules, dragons
+/// The Delete list is the engine's (`authoring::weapon_users_among`), in words: missions' Arms screens, mines laid by rules, dragons
 /// and the computer captains' gun list count too, and a ship the mod has not saved yet counts.
 #[test]
 fn the_delete_list_names_missions_mines_dragons_and_the_computer_guns() {
@@ -188,6 +188,25 @@ fn the_delete_list_names_missions_mines_dragons_and_the_computer_guns() {
     openprocyon_editor::ships_panel::new_ship_extending(&mut p, "Ship_U", "Ship_A").unwrap();
     p.do_step("ships/Ship_U/ship.json", "mount", vec![Edit::set("/guns/M1/gun", json!("Gun_N"))]).unwrap();
     assert_eq!(w::users(&p, Table::Guns, "Gun_N")[0], "Ship Ship_U fits it on mount M1");
+    drop(p);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A map the mod has made but not saved has no folder in the overlay yet: a bullet only its mines lay still refuses Delete (the
+/// engine is asked with the ids of the open documents' classes and maps).
+#[test]
+fn a_bullet_laid_only_by_an_unsaved_new_maps_mines_refuses_delete() {
+    let (root, base, m) = world("unsavedmap");
+    put(&m, "data/weapons/bullets.json", &json!({"B_N": {"extends": "B"}}));
+    let mut p = Project::open(&m, Some(base.clone())).unwrap();
+    p.open_doc(Table::Bullets.rel()).unwrap();
+    assert!(w::users(&p, Table::Bullets, "B_N").is_empty());
+    openprocyon_editor::map::project::new_map(&mut p, "fresh").unwrap();
+    p.do_step("maps/fresh/map.json", "mine", vec![Edit::set("/mines", json!([{"type": "B_N", "id": 1, "pos": [0, 0, 0]}]))]).unwrap();
+    assert!(!m.join("maps/fresh").exists() && !p.root.join("maps/fresh").exists(), "not saved");
+    assert_eq!(w::users(&p, Table::Bullets, "B_N"), ["Map fresh lays it as a mine"]);
+    let refused = w::delete_edits(&p, Table::Bullets, "B_N").unwrap_err();
+    assert!(refused.contains("Map fresh lays it as a mine"), "{refused}");
     drop(p);
     let _ = std::fs::remove_dir_all(&root);
 }

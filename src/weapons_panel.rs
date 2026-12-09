@@ -243,31 +243,23 @@ pub fn based_on_form_edits(raw: &Value, shown: &Value, parent: &str, parent_valu
     Ok((out, diff.warnings))
 }
 
-/// What else uses the entry `name` of `table`, in the game the mod makes (the import under the mod, with the mod's unsaved edits),
-/// one sentence each: the engine's list (`authoring::weapon_users_with`: mounts, guns firing it, missions' Arms screens, mines laid
-/// by maps and rules, dragons, entries based on it, the computer captains' gun list) in words. An entry something uses cannot be
-/// deleted: the game would refuse the mod.
+/// What else uses the entry `name` of `table`, in the game the mod makes (the import under the mod, with the mod's unsaved edits,
+/// unsaved new ship classes and maps included), one sentence each: the engine's list (`authoring::weapon_users_among`: mounts, guns
+/// firing it, missions' Arms screens, mines laid by maps and rules, dragons, entries based on it, the computer captains' gun list) in
+/// words. An entry something uses cannot be deleted: the game would refuse the mod.
 pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
-    use openprocyon::authoring::{WeaponTable, WeaponUseKind as K, weapon_users_with};
+    use openprocyon::authoring::{WeaponTable, WeaponUseKind as K, weapon_users_among};
     let read = |rel: &str| project.doc(rel).map(|d| d.edited.clone());
     let wt = match table {
         Table::Guns => WeaponTable::Guns,
         Table::Bullets => WeaponTable::Bullets,
     };
-    let mut found = weapon_users_with(&project.root, &read, wt, name);
-    // A ship class the mod has made but not saved has no folder in the overlay yet, and the engine's list walks the folders: its
-    // mounts are added here (`guns.<mount>.gun`, the data format's spelling).
-    if table == Table::Guns {
-        let on_disk = openprocyon::authoring::ship_classes(&project.root);
-        for d in &project.docs {
-            if let Some(id) = crate::ships_panel::ship_id_of(&d.rel).filter(|id| !on_disk.iter().any(|o| o == id)) {
-                let mounts = d.edited.get("guns").and_then(Value::as_object).into_iter().flatten();
-                for (mount, _) in mounts.filter(|(_, m)| m.get("gun").and_then(Value::as_str) == Some(name)) {
-                    found.push(openprocyon::authoring::WeaponUse { kind: K::Mount, owner: id.to_string(), file: d.rel.clone(), pointer: format!("/guns/{}/gun", escape(mount)) });
-                }
-            }
-        }
-    }
+    // the open documents' classes and maps: one the mod made but has not saved has no folder in the overlay yet (the engine counts
+    // an id that is also a folder once)
+    let classes: Vec<String> = project.docs.iter().filter_map(|d| crate::ships_panel::ship_id_of(&d.rel)).map(str::to_string).collect();
+    let mut maps: Vec<String> = project.docs.iter().filter_map(|d| d.rel.strip_prefix("maps/")?.split_once('/').map(|(m, _)| m.to_string())).collect();
+    maps.dedup();
+    let found = weapon_users_among(&project.root, &read, &classes, &maps, wt, name);
     let last = |ptr: &str| tokens(ptr).last().cloned().unwrap_or_default();
     let mission = |file: &str, id: &str| if file.ends_with("script.json") { format!("The skirmish script of map {id}") } else { format!("Mission {id}") };
     let mut out: Vec<String> = vec![];

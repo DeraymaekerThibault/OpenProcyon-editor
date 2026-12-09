@@ -298,7 +298,7 @@ base it on; it lists only entries that would not make a circle.
 
 A gun or bullet only your mod has (tagged "[added]") has "Delete gun..." (or "Delete bullet...") at the top of its form, and in the
 list's right-click menu. While anything still uses it, the editor does not delete it and lists what does (the game's own list, with
-your unsaved changes): the ships whose mounts fit the gun, the missions that offer it on the Arms screen, the computer captains' gun
+your unsaved changes, new ships and maps not saved yet included): the ships whose mounts fit the gun, the missions that offer it on the Arms screen, the computer captains' gun
 list (`data/ai/weapons.json`), the guns that fire the bullet (also through the gun they are based on), the maps that lay the bullet
 as a mine, the missions and skirmish scripts that lay it with a "Place Mines" action or whose dragons breathe it, and the entries
 based on it. Change those first. A
