@@ -82,7 +82,8 @@ fn each_action_is_one_undo_step_and_the_engine_loads_what_was_saved() {
 
     let report = p.save();
     assert!(report.errors.is_empty(), "{report:?}");
-    assert_eq!(report.written.len(), 2, "{report:?}");
+    // mod.json too: its missing game_version is raised to this editor's engine on save
+    assert_eq!(report.written.len(), 3, "{report:?}");
     let d = read(&m, "data/docks.json");
     let c = read(&m, "data/crew_nodes.json");
     assert_eq!(d, json!({"My_Fort": {"points": [{"label": "DockPoint1", "pos": [1.5, 2.0, 3.0], "yaw": 0.0}, {"label": "DockPoint2", "pos": [-5.0, 9.0, 3.5], "yaw": 1.5}]}}));

@@ -2,7 +2,7 @@
 //! keyed add and delete on an extending mission saved as a diff over the import, the refusals for unkeyed lists, and the guard. Saved
 //! files are checked against the engine's own overlay, as `tests/map_project.rs` does.
 
-use openprocyon::authoring::read_merged;
+use openprocyon::authoring::{ENGINE_VERSION, read_merged};
 use openprocyon_editor::map::doc::name as map_name;
 use openprocyon_editor::mission::doc::{self, MissionList};
 use openprocyon_editor::mission::project::{
@@ -50,7 +50,8 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     put(&assets, "maps/mission01/mission.json", &retail());
     put(&assets, "maps/mission01/media.json", &json!({"speech": {"a": {"text": "x"}}, "messages": {}, "ship_names": {}}));
     put(&assets, "maps/skirm/map.json", &json!({"name": "Skirm", "objects": []}));
-    put(&m, "mod.json", &json!({"id": "t", "name": "T", "format": 1}));
+    // made by this editor's engine: a save has no game_version to raise
+    put(&m, "mod.json", &json!({"id": "t", "name": "T", "format": 1, "game_version": ENGINE_VERSION}));
     (root, assets, m)
 }
 
@@ -177,7 +178,7 @@ fn a_new_mission_is_one_undo_step_and_saves_whole_with_its_missions_entry() {
     assert_eq!(file, json!({"players": [], "ships": [], "rules": [{"name": "Start", "Type": "On Start", "actions": []}]}));
     assert_eq!(read(&m, "maps/gates/media.json"), json!({"speech": {}, "messages": {}, "ship_names": {}}));
     assert_eq!(read(&m, "maps/gates/map.json")["name"], "gates");
-    assert_eq!(read(&m, "mod.json"), json!({"id": "t", "name": "T", "format": 1, "missions": ["gates"]}));
+    assert_eq!(read(&m, "mod.json"), json!({"id": "t", "name": "T", "format": 1, "game_version": ENGINE_VERSION, "missions": ["gates"]}));
     assert_eq!(&read_merged(&p.root, "maps/gates/mission.json").unwrap(), merged_mission(&p, "gates").unwrap());
 
     // a second new mission is appended to the list; a fresh project reads both

@@ -354,6 +354,10 @@ impl State {
         for w in report.warnings {
             self.notices.push(Notice { rel: String::new(), text: w, conflict: false });
         }
+        if report.raised {
+            let text = format!("game_version raised to {}: this editor saved the mod.", openprocyon::authoring::ENGINE_VERSION);
+            self.notices.push(Notice { rel: "mod.json".into(), text, conflict: false });
+        }
         self.check();
     }
 
@@ -564,9 +568,11 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
             ui.colored_label(crate::theme::UNSAVED, format!("{} {unsaved} unsaved", crate::theme::UNSAVED_MARK));
         }
         if let Some(p) = &mut st.project {
-            do_save = crate::layout::add_if(ui, unsaved > 0, "Nothing to save: every file is as on disk.", egui::Button::new("Save"))
-                .on_hover_text("Ctrl+S: saves every changed file of the mod")
-                .clicked();
+            let too_new = p.too_new();
+            let refused = too_new.as_ref().filter(|t| t.refuse_save).map(|t| t.text.as_str());
+            let why = refused.unwrap_or("Nothing to save: every file is as on disk.");
+            do_save =
+                crate::layout::add_if(ui, unsaved > 0 && refused.is_none(), why, egui::Button::new("Save")).on_hover_text("Ctrl+S: saves every changed file of the mod").clicked();
             let undo = p.undo_label().map(str::to_string);
             if crate::layout::add_if(ui, undo.is_some(), "Nothing to undo yet: change something first.", egui::Button::new("Undo"))
                 .on_hover_text(undo.map_or("Ctrl+Z".into(), |u| format!("{u} (Ctrl+Z)")))
@@ -580,6 +586,14 @@ pub fn mod_bar(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>) -> BarA
                 .clicked()
             {
                 p.redo();
+            }
+            if let Some(t) = &too_new
+                && ui
+                    .button(egui::RichText::new(format!("{} Made with a newer OpenProcyon", crate::theme::WARNING_MARK)).color(crate::theme::WARNING))
+                    .on_hover_text(&t.text)
+                    .clicked()
+            {
+                act.show_mod_tab = true;
             }
             let conflicts = p.docs.iter().filter(|d| d.conflict.is_some()).count();
             if conflicts > 0
@@ -733,6 +747,9 @@ pub fn status_bar(ui: &mut egui::Ui, st: &mut State, newer: Option<&openprocyon:
 /// and the Layers list (what each file of the mod does, with Revert file).
 fn files_section(ui: &mut egui::Ui, st: &mut State) {
     let Some(p) = &mut st.project else { return };
+    if let Some(t) = p.too_new() {
+        ui.colored_label(crate::theme::WARNING, format!("{} {}", crate::theme::WARNING_MARK, t.text));
+    }
     // Files changed on disk while they have unsaved edits.
     let conflicts: Vec<String> = p.docs.iter().filter(|d| d.conflict.is_some()).map(|d| d.rel.clone()).collect();
     let mut resolve: Option<(String, bool)> = None;
@@ -1452,6 +1469,47 @@ mod tests {
         h.run();
         assert!(!h.state().updates.on, "turned off without closing the mod");
         drop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mod_of_a_higher_format_shows_the_banner_and_greys_save_and_a_save_says_game_version_was_raised() {
+        use crate::edit::Edit;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let dir = std::env::temp_dir().join(format!("procyon-editor-toonew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.json"), r#"{"id": "t", "format": 99, "game_version": "999.0.0"}"#).unwrap();
+        let mut st = State::default();
+        st.open(&dir, None, false);
+        st.project.as_mut().unwrap().do_step("mod.json", "Edit mod.json", vec![Edit::set("/description", "x".into())]).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 60.0)).build_ui_state(
+            |ui, st: &mut State| {
+                mod_bar(ui, st, None);
+            },
+            st,
+        );
+        h.run();
+        assert!(h.query_by_label_contains("Made with a newer OpenProcyon").is_some(), "the banner");
+        assert!(h.get_by_label("Save").accesskit_node().is_disabled(), "saving is off");
+        // Lowered to this engine's format by hand: saving is on again, and raises nothing (999.0.0 is never lowered).
+        h.state_mut().project.as_mut().unwrap().do_step("mod.json", "Edit mod.json", vec![Edit::set("/format", 1.into())]).unwrap();
+        h.run();
+        assert!(!h.get_by_label("Save").accesskit_node().is_disabled());
+        drop(h);
+        // A mod with an older game_version: the save says it raised it, once, in the Mod tab's notices.
+        std::fs::write(dir.join("mod.json"), r#"{"id": "t", "game_version": "0.0.1"}"#).unwrap();
+        let mut st = State::default();
+        st.open(&dir, None, false);
+        assert!(st.notices.is_empty());
+        st.project.as_mut().unwrap().do_step("mod.json", "Edit mod.json", vec![Edit::set("/description", "x".into())]).unwrap();
+        st.save();
+        let raised = format!("game_version raised to {}", openprocyon::authoring::ENGINE_VERSION);
+        assert_eq!(st.notices.iter().filter(|n| n.text.starts_with(&raised)).count(), 1, "{:?}", st.notices);
+        st.project.as_mut().unwrap().do_step("mod.json", "Edit mod.json", vec![Edit::set("/description", "y".into())]).unwrap();
+        st.save();
+        assert_eq!(st.notices.iter().filter(|n| n.text.starts_with(&raised)).count(), 1, "said once");
+        drop(st);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
