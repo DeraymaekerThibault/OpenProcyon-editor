@@ -15,8 +15,8 @@ use crate::map::{browser, docks};
 use crate::project::Project;
 use crate::ships_panel::{class_model, form_schema, new_ship_refusal, ship_rel, with_loader_core_hp};
 use bevy_egui::egui;
-use openprocyon::authoring::{SceneryKind, read_merged, scenery_kind};
-use serde_json::{Value, json};
+use openprocyon::authoring::{SceneryKind, scenery_kind};
+use serde_json::json;
 use std::path::Path;
 
 /// Why "New base" refuses the name `name` and the race `race`, if it does: no name, a name the engine does not read as a base's, one
@@ -97,10 +97,7 @@ pub fn new_base(project: &mut Project, name: &str, race: &str, model: Option<&Pa
 
 /// Whether `data/collision.json` (the open document, else the overlay's file) has an entry for `ty`.
 fn has_collision(project: &Project, ty: &str) -> bool {
-    match project.doc(docks::COLLISION) {
-        Some(d) => d.edited.get(ty).is_some_and(|v| !v.is_null()),
-        None => read_merged(&project.root, docks::COLLISION).ok().is_some_and(|v: Value| v.get(ty).is_some_and(|v| !v.is_null())),
-    }
+    project.view(docks::COLLISION).get(ty).is_some_and(|v| !v.is_null())
 }
 
 // ---------------------------------------------------------------- the dialog
@@ -172,6 +169,7 @@ mod tests {
     use crate::ship_view::points::Kind;
     use crate::ship_view::{ShipView, test_glb};
     use openprocyon::authoring::{HardpointKind, Level};
+    use serde_json::Value;
     use std::path::PathBuf;
 
     /// A synthetic base (no game content: an empty ship class and a guns table with one gun) and an empty mod, under a fresh folder.

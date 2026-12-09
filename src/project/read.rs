@@ -5,9 +5,9 @@
 //! - [`Project::table`]: a table with every entry's `extends` resolved as the game reads it (the engine's
 //!   `authoring::extend_entries`); the 3D view, the Ships form and the Weapons tab read the guns table through it (#78).
 //! - [`Project::ship_ids`] / [`Project::own_ship_ids`]: the ship classes, the unsaved ones included (#77).
+//! - [`Project::own_map_ids`]: the mod's maps, the unsaved ones included.
 //!
-//! Not yet done here (#80): memoising `view` and `table`, reading without opening, `exists` and `origin`, and the other id lists
-//! (maps, missions). When the engine has `read_resolved` / `resolve_doc` (DeraymaekerThibault/OpenProcyon#929), `view` and `table`
+//! Not yet done here (#80): memoising `view` and `table`, reading without opening, `exists` and `origin`, and the missions' ids. When the engine has `read_resolved` / `resolve_doc` (DeraymaekerThibault/OpenProcyon#929), `view` and `table`
 //! call it.
 
 use openprocyon::authoring::read_merged;
@@ -69,6 +69,17 @@ impl Project {
     pub fn own_ship_ids(&self) -> Vec<String> {
         let mut ids = openprocyon::authoring::ship_classes(&self.dir);
         ids.extend(self.open_ship_ids(|d| d.dirty));
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// The maps the mod has: its `maps/<id>` folders, and the maps of the open documents (`maps/<id>/<file>`) that hold something (a
+    /// map started in this session and not saved yet); sorted, no repeats.
+    pub fn own_map_ids(&self) -> Vec<String> {
+        let folders = std::fs::read_dir(self.dir.join("maps")).into_iter().flatten().flatten().filter(|e| e.path().is_dir());
+        let mut ids: Vec<String> = folders.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        ids.extend(self.docs.iter().filter(|d| !d.edited.is_null()).filter_map(|d| Some(d.rel.strip_prefix("maps/")?.split_once('/')?.0.to_string())));
         ids.sort();
         ids.dedup();
         ids

@@ -534,7 +534,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // T9 begin: the 2D plan or the 3D view. The 3D branch does what the plan's does below (the buttons' actions, the players' action)
     // against the same selection and returns; everything after this block is the plan.
     if st.v3.on {
-        st.v3.feed(&project.root, &id, map, &scene, &st.sel, (st.view.snap.grid, st.view.world_half));
+        st.v3.feed(&project.root, &crate::map::project::scenery(project), &id, map, &scene, &st.sel, (st.view.snap.grid, st.view.world_half));
         // T12 begin: the scenery-points panel above the canvas; what it asks the project to write is done below with the other changes
         crate::map::docks::feed(&mut st.t12, project, map, &scene, &mut st.v3);
         crate::map::docks::show(ui, &mut st.t12);
@@ -587,7 +587,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         st.view.fit_world(ui.available_rect_before_wrap(), st.view.world_half, 24.0);
     }
     // each placed object at its true footprint, under the dots (footprints are read a few at a time off this thread)
-    st.browser.previews.set_root(&project.root);
+    st.browser.previews.set_root(&project.root, &crate::map::project::scenery(project));
     st.browser.previews.pump();
     st.catalogue(project, false);
     let cat = &st.cat.as_ref().expect("scanned just now").2;
@@ -989,7 +989,7 @@ fn snap_row(ui: &mut egui::Ui, snap: &mut SnapSettings) {
 
 /// The scenery browser's window and what it asks for: a type picked arms placing (and stops the other placing tools).
 fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project, owners: &[String]) {
-    st.browser.previews.set_root(&project.root);
+    st.browser.previews.set_root(&project.root, &crate::map::project::scenery(project));
     st.browser.previews.pump();
     st.catalogue(project, false);
     let cat = &st.cat.as_ref().expect("scanned just now").2;
@@ -1043,7 +1043,7 @@ fn own_scenes(project: &Project) -> std::collections::BTreeSet<String> {
 /// The footprint of the type being placed, under the cursor at the place a click would put it; a ring while its model is read, or
 /// when it has none.
 fn ghost(ui: &egui::Ui, st: &mut State, project: &Project, scene: &Scene, ty: &str, cursor: [f32; 2], rect: Rect) {
-    st.browser.previews.set_root(&project.root);
+    st.browser.previews.set_root(&project.root, &crate::map::project::scenery(project));
     st.browser.previews.pump();
     let Some(t) = st.catalogue(project, false).find(ty).cloned() else { return };
     st.browser.previews.want(&t);

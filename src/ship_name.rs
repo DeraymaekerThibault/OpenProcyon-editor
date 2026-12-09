@@ -66,12 +66,9 @@ fn key_for(project: &mut Project, id: &str) -> Result<String, String> {
 }
 
 /// Whether a ship other than `id` (of the merged view or open unsaved) already has `key` as its `display_name`.
-fn used_by_another(project: &mut Project, mod_id: &str, key: &str, id: &str) -> bool {
-    let on_disk = std::fs::read_dir(project.root.join("ships")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
-    let open = project.docs.iter().filter_map(|d| d.rel.strip_prefix("ships/")?.strip_suffix("/ship.json").map(str::to_string));
-    let mut others: Vec<String> = on_disk.chain(open).filter(|o| o != id && derived_key(mod_id, o) == key).collect();
-    others.dedup();
-    others.into_iter().any(|o| project.open_doc(&ship_rel(&o)).is_ok_and(|i| project.docs[i].edited.get("display_name").and_then(Value::as_str) == Some(key)))
+fn used_by_another(project: &Project, mod_id: &str, key: &str, id: &str) -> bool {
+    let mut others = project.ship_ids().into_iter().filter(|o| o != id && derived_key(mod_id, o) == key);
+    others.any(|o| project.view(&ship_rel(&o)).get("display_name").and_then(Value::as_str) == Some(key))
 }
 
 /// Whether `key` is the id [`derived_key`] (or an earlier editor, `MODSHIP_<ship>_NAME`) gives a ship other than `id` (a

@@ -251,11 +251,9 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
         Table::Guns => WeaponTable::Guns,
         Table::Bullets => WeaponTable::Bullets,
     };
-    // the open documents' classes and maps: one the mod made but has not saved has no folder in the overlay yet (the engine counts
-    // an id that is also a folder once)
-    let classes: Vec<String> = project.docs.iter().filter_map(|d| crate::ships_panel::ship_id_of(&d.rel)).map(str::to_string).collect();
-    let mut maps: Vec<String> = project.docs.iter().filter_map(|d| d.rel.strip_prefix("maps/")?.split_once('/').map(|(m, _)| m.to_string())).collect();
-    maps.dedup();
+    // the classes and maps the unsaved ones included: one the mod made but has not saved has no folder in the overlay yet (the engine
+    // counts an id that is also a folder once)
+    let (classes, maps) = (crate::ships_panel::project_ship_ids(project), project.own_map_ids());
     let found = weapon_users_among(&project.root, &read, &classes, &maps, wt, name);
     let last = |ptr: &str| tokens(ptr).last().cloned().unwrap_or_default();
     let mission = |file: &str, id: &str| if file.ends_with("script.json") { format!("The skirmish script of map {id}") } else { format!("Mission {id}") };

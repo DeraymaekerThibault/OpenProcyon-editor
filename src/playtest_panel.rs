@@ -209,17 +209,9 @@ fn sort_mod_first(list: &mut [Choice]) {
     list.sort_by(|a, b| (a.tag.is_empty(), a.tag != "added", &a.id).cmp(&(b.tag.is_empty(), b.tag != "added", &b.id)));
 }
 
-/// The map `id` as the game would read it: the open document, else the merged overlay, else the mod's own file.
+/// The map `id` as the game would read it ([`crate::project::Project::view`]).
 fn merged_map(project: &crate::project::Project, id: &str) -> serde_json::Value {
-    use openprocyon::authoring::read_merged;
-    let Ok(rel) = crate::map::project::map_rel(id) else { return serde_json::Value::Null };
-    project
-        .doc(&rel)
-        .filter(|d| !d.edited.is_null())
-        .map(|d| d.edited.clone())
-        .or_else(|| read_merged(&project.root, &rel).ok())
-        .or_else(|| read_merged(&project.dir, &rel).ok())
-        .unwrap_or_default()
+    crate::map::project::map_rel(id).map(|rel| project.view(&rel)).unwrap_or_default()
 }
 
 /// The maps and ships of the open project for the pickers: the maps of the Maps tab's list ([`crate::map::project::list_maps`]) and
