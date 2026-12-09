@@ -63,8 +63,26 @@ fn own_id(rel: &str) -> String {
 /// overlay writes for it: the kind keys it inherits (`kind`, `takes_owner`, `armed`) and the `model` / `geometry` that make the
 /// parent's folder files its own. `root` is the project overlay: it holds the parent's folder and the class's own saved files (an
 /// own `model.glb` or `geometry.json` keeps the key out, as in the game). The parent itself when the engine refuses the merge.
-fn below_extends(root: &Path, rel: &str, p: &str, parent: Value) -> Value {
-    openprocyon::authoring::extend(root, rel, parent.clone(), &json!({"extends": p})).map_or(parent, |(v, _)| v)
+///
+/// `own` is the class's file (`Null` for a new one). Whether it inherits `model` / `geometry` also depends on that file (a `scene` or
+/// `model` of its own keeps them out), so a key the file neither writes nor unsets is below it as the engine's merge of the whole
+/// file has it; else the overlay's merge (the document) and this base would disagree, and a save would write an `unset` for it.
+fn below_extends(root: &Path, rel: &str, p: &str, parent: Value, own: &Value) -> Value {
+    let merge = |diff: &Value| openprocyon::authoring::extend(root, rel, parent.clone(), diff).ok().map(|(v, _)| v);
+    let Some(mut base) = merge(&json!({"extends": p})) else { return parent };
+    if let (Some(full), Some(b)) = (merge(own).filter(|_| own.is_object()), base.as_object_mut()) {
+        for key in ["model", "geometry"] {
+            let ptr = format!("/{key}");
+            let mine = own.get(key).is_some() || own["set"].get(&ptr).is_some() || own["unset"].as_array().is_some_and(|u| u.iter().any(|x| x.as_str() == Some(&ptr)));
+            if !mine {
+                match full.get(key) {
+                    Some(v) => _ = b.insert(key.into(), v.clone()),
+                    None => _ = b.shift_remove(key),
+                }
+            }
+        }
+    }
+    base
 }
 
 /// The file `parent` names for an `extends` in the file `rel`: the engine's `authoring::extends_parent` (the same file of another
@@ -477,7 +495,7 @@ impl Project {
                 // The parent as the engine reads it: from the overlay so far (the import, or the mod's own other file), except a
                 // file that extends itself in place, whose parent is the import's.
                 let from_root = (p != own_id(rel)).then(|| read_merged(&self.root, &parent_rel(rel, p)).ok()).flatten();
-                (below_extends(&self.root, rel, p, from_root.unwrap_or_else(|| from_import(&parent_rel(rel, p)))), Some(p.to_string()))
+                (below_extends(&self.root, rel, p, from_root.unwrap_or_else(|| from_import(&parent_rel(rel, p))), &own), Some(p.to_string()))
             }
             (DocKind::Extends, None) => {
                 let base = from_import(rel);
@@ -526,7 +544,7 @@ impl Project {
             return Err(format!("{rel}: exists already"));
         }
         let base = match parent {
-            Some(p) => below_extends(&self.root, rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?),
+            Some(p) => below_extends(&self.root, rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?, &Value::Null),
             None => Value::Null,
         };
         let edited = if parent.is_some() { base.clone() } else { initial };

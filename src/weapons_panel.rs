@@ -207,12 +207,16 @@ pub struct EntryView {
 }
 
 /// The [`EntryView`] of the entry `name` of `doc`, an open table of `project`, resolved by [`Project::table`] (the engine's), the
-/// read the 3D view and the Ships form use too (#78).
+/// read the 3D view and the Ships form use too (#78). The table is memoised by the project's cache key ([`crate::memo`]): the form
+/// asks every frame, and an open table is laid over the import's file, read from disk.
 pub fn entry_view(project: &Project, doc: &Doc, name: &str) -> EntryView {
+    thread_local! {
+        static MEMO: crate::memo::Memo<(crate::project::CacheKey, String), std::rc::Rc<Value>> = Default::default();
+    }
     let raw = doc.edited.get(name).cloned().unwrap_or(Value::Null);
     match parent_of(&raw).map(str::to_string) {
         Some(p) => {
-            let table = project.table(&doc.rel);
+            let table = MEMO.with(|m| m.get((project.cache_key(), doc.rel.clone()), || std::rc::Rc::new(project.table(&doc.rel))));
             let shown = table.get(name).cloned().unwrap_or(raw);
             EntryView { shown, base: table.get(&p).cloned(), parent: Some(p) }
         }

@@ -1594,7 +1594,7 @@ mod tests {
         assert!(p.save().errors.is_empty());
         assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3}));
         // reopened: nothing to save, and the inherited keys are still shown
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         p.open_doc(&rel).unwrap();
         assert!(p.dirty_rels().is_empty() && !p.doc(&rel).unwrap().dirty);
         assert_eq!(p.doc(&rel).unwrap().edited["takes_owner"], json!(true));
@@ -1622,6 +1622,22 @@ mod tests {
         p.do_edits(&rel, "Edit", vec![Edit::set("/geometry", json!("Asteroid_Rock_Armed"))]).unwrap();
         assert!(p.save().errors.is_empty());
         assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3, "kind": "base"}));
+        // a class with a scene of its own inherits neither key (the engine's merge): they are not below it either, so an edit saves
+        // no `unset` for them
+        drop(p);
+        let own = json!({"extends": "Asteroid_Rock_Armed", "scene": "other_rock"});
+        write(&m, "ships/Rock_Own_Scene/ship.json", &own.to_string());
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        let rel = ship_rel("Rock_Own_Scene");
+        p.open_doc(&rel).unwrap();
+        let doc = p.doc(&rel).unwrap();
+        for key in ["model", "geometry"] {
+            assert!(doc.base.get(key).is_none() && doc.edited.get(key).is_none(), "{key}: {} / {}", doc.base, doc.edited);
+        }
+        p.do_edits(&rel, "Edit", vec![Edit::set("/points", json!(4))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap();
+        assert_eq!(saved, json!({"extends": "Asteroid_Rock_Armed", "scene": "other_rock", "points": 4}));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -37,11 +37,12 @@ impl Project {
     }
 
     /// The tree an open merged table is laid over (`resolve_doc`'s `below`): your game's import, the only layer below the mod's
-    /// file; with no import, a folder that does not exist (nothing is below). Not the project overlay: it still holds the saved
-    /// entries the document has since deleted, which would come back. The document itself holds the import's entries too (the
-    /// overlay's merge, as loaded), so laying it over the import adds nothing it lacks.
+    /// file; with no import, the empty base the overlay is built on ([`Project::rebuild`]: the editor's own scratch folder, nothing
+    /// in the mod folder, which could hold files). Not the project overlay: it still holds the saved entries the document has since
+    /// deleted, which would come back. The document itself holds the import's entries too (the overlay's merge, as loaded), so
+    /// laying it over the import adds nothing it lacks.
     fn below_mod(&self) -> PathBuf {
-        self.import.clone().unwrap_or_else(|| self.dir.join(".no-import"))
+        self.import.clone().unwrap_or_else(|| crate::overlay::scratch(&format!("{}-empty", self.scratch)))
     }
 
     /// The ids of the ship classes whose open document (`ships/<id>/ship.json`) holds a ship, saved or not.
