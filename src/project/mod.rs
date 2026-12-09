@@ -371,7 +371,7 @@ impl Project {
     pub fn too_new(&self) -> Option<TooNew> {
         let meta = &self.doc("mod.json")?.edited;
         let made = meta.get("game_version").and_then(Value::as_str).filter(|v| matches!((parse_version(v), parse_version(ENGINE_VERSION)), (Some(m), Some(e)) if m > e));
-        let format = meta.get("format").and_then(Value::as_u64).filter(|f| *f > u64::from(MOD_FORMAT));
+        let format = meta.get("format").and_then(Value::as_u64).and_then(|f| u32::try_from(f).ok()).filter(|f| *f > MOD_FORMAT);
         if made.is_none() && format.is_none() {
             return None;
         }
@@ -697,16 +697,25 @@ impl Project {
             return report;
         }
         // The mod is now saved by this engine's editor: a missing or older `game_version` becomes this engine's version, as an undo
-        // step of its own. Never lowered; an unreadable one is left for the mod check to report.
-        let older = self.doc("mod.json").is_some_and(|d| match d.edited.get("game_version") {
-            Some(Value::String(v)) => matches!((parse_version(v), parse_version(ENGINE_VERSION)), (Some(m), Some(e)) if m < e),
-            _ => true,
+        // step of its own. Never lowered. A wrong type or an empty string counts as missing, as the engine reads it; a string that is
+        // not a version is left for the mod check to report. A mod.json that is not an object is left alone too.
+        let older = self.doc("mod.json").is_some_and(|d| {
+            d.edited.is_object()
+                && match d.edited.get("game_version") {
+                    Some(Value::String(v)) if !v.trim().is_empty() => {
+                        matches!((parse_version(v), parse_version(ENGINE_VERSION)), (Some(m), Some(e)) if m < e)
+                    }
+                    _ => true,
+                }
         });
         if older && !self.dirty_rels().is_empty() {
+            // A save is not an edit: what Redo would apply again is kept.
+            let redo = std::mem::take(&mut self.redo);
             match self.do_step("mod.json", "Raise game_version", vec![Edit::set("/game_version", ENGINE_VERSION.into())]) {
                 Ok(()) => report.raised = true,
                 Err(e) => report.errors.push(e),
             }
+            self.redo = redo;
         }
         self.revision += 1;
         // What was saved is a point to come back to: the next edit of the same field is a new step, not part of the one before.
@@ -1585,7 +1594,7 @@ mod tests {
 
     #[test]
     fn saving_raises_an_older_or_missing_game_version_and_opening_changes_nothing() {
-        for (name, meta) in [("old", r#"{"id": "t", "game_version": "0.0.1"}"#), ("none", r#"{"id": "t"}"#)] {
+        for (name, meta) in [("old", r#"{"id": "t", "game_version": "0.0.1"}"#), ("none", r#"{"id": "t"}"#), ("empty", r#"{"id": "t", "game_version": " "}"#)] {
             let (root, assets, m) = setup(&format!("raise-{name}"));
             write(&m, "mod.json", meta);
             let mut p = Project::open(&m, Some(assets)).unwrap();
@@ -1606,5 +1615,34 @@ mod tests {
             drop(p);
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn a_mod_json_that_is_not_an_object_is_not_raised_and_the_save_goes_through() {
+        let (root, assets, m) = setup("raise-array");
+        write(&m, "mod.json", "[]");
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        p.do_edits("data/weapons/guns.json", "Edit", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+        let report = p.save();
+        assert!(report.errors.is_empty() && !report.raised, "{report:?}");
+        assert_eq!(report.written, ["data/weapons/guns.json"]);
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_save_that_raises_game_version_keeps_what_redo_would_apply() {
+        let (root, assets, m) = setup("raise-redo");
+        write(&m, "mod.json", r#"{"id": "t", "game_version": "0.0.1"}"#);
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        p.do_step("data/weapons/guns.json", "Range", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+        p.do_step("data/weapons/guns.json", "Speed", vec![Edit::set("/Gun_A/speed", 5.into())]).unwrap();
+        p.undo();
+        assert!(p.save().raised);
+        assert_eq!(p.redo().as_deref(), Some("Speed"), "the save did not drop the redo step");
+        assert_eq!(p.doc("data/weapons/guns.json").unwrap().edited["Gun_A"]["speed"], 5);
+        assert_eq!(p.doc("mod.json").unwrap().edited["game_version"], ENGINE_VERSION);
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
