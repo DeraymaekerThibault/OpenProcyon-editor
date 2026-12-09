@@ -65,7 +65,7 @@ pub enum Kind {
     /// Where the line fastens when another ship tows this one.
     TowTowee,
     Homing,
-    /// Read-only: only the model has boarding points.
+    /// Where boarders cross: `ship.json` `boarding` (a list of positions), else the model's `BoardingEffectPoint` nodes.
     Boarding,
     Crew(CrewKind),
 }
@@ -168,7 +168,9 @@ fn array_points(ship: &Value, key: &str, kind: Kind, facts: Option<&Facts>, mode
 ///   model gun node that no entry names is listed too.
 /// - `engines`, `wakes`, `flags`: the array replaces the model's nodes of that kind when present.
 /// - `tow` and `homing` win over the model's nodes; `crew_nodes` are JSON points (crew nodes in the model are not in `Facts`:
-///   PROVISIONAL, engine requirement: crew nodes in `derive::Facts`); boarding points are the model's alone.
+///   PROVISIONAL, engine requirement: crew nodes in `derive::Facts`); `boarding` (a list of positions) replaces the model's
+///   boarding nodes when present. Boarding points have no name: they are labelled by their place in the list ([`boarding_label`]),
+///   the model's in the order the engine lists them, so a point keeps its label when a move writes the list into ship.json.
 pub fn hardpoints(ship: &Value, facts: Option<&Facts>) -> Vec<Hardpoint> {
     let mut out = vec![];
     let mut named: Vec<String> = vec![];
@@ -210,7 +212,13 @@ pub fn hardpoints(ship: &Value, facts: Option<&Facts>) -> Vec<Hardpoint> {
         Some(pos) => out.push(Hardpoint { kind: Kind::Homing, label: "homing".into(), pos, rot: None, arc_deg: None, source: Source::Json("/homing".into()) }),
         None => out.extend(model_points(facts, "TorpedoHomingPoint").take(1).map(|p| from_node(Kind::Homing, p))),
     }
-    out.extend(model_points(facts, "BoardingEffectPoint").map(|p| from_node(Kind::Boarding, p)));
+    match ship.get("boarding").and_then(Value::as_array) {
+        Some(list) => out.extend(list.iter().enumerate().filter_map(|(i, e)| {
+            let pos = read_triple(e)?;
+            Some(Hardpoint { kind: Kind::Boarding, label: boarding_label(i), pos, rot: None, arc_deg: None, source: Source::Json(format!("/boarding/{i}")) })
+        })),
+        None => out.extend(model_points(facts, "BoardingEffectPoint").enumerate().map(|(i, p)| Hardpoint { label: boarding_label(i), ..from_node(Kind::Boarding, p) })),
+    }
     if let Some(list) = ship.get("crew_nodes").and_then(Value::as_array) {
         for (i, e) in list.iter().enumerate() {
             let (Some(name), Some(pos)) = (e["name"].as_str(), read_triple(&e["pos"])) else { continue };
@@ -219,6 +227,11 @@ pub fn hardpoints(ship: &Value, facts: Option<&Facts>) -> Vec<Hardpoint> {
         }
     }
     out
+}
+
+/// The label of the `i`th boarding point (from 0): boarding points have no name in the game's files.
+pub fn boarding_label(i: usize) -> String {
+    format!("point {}", i + 1)
 }
 
 /// Whether a model layer is a damaged variant of a section (`PirateSloopShipDamage_Layer2` over `PirateSloopShip_Layer2`): the engine's
@@ -281,7 +294,7 @@ mod tests {
         assert_eq!(find(&hp, Kind::TowTower, "tower").pos, [0.0, -6.0, 1.0]);
         assert_eq!(find(&hp, Kind::TowTowee, "towee").pos, [0.0, 6.0, 1.0]);
         assert_eq!(find(&hp, Kind::Homing, "homing").pos, [0.0, 0.0, 2.0]);
-        assert_eq!(find(&hp, Kind::Boarding, "Boarding_1").source, Source::Model("Boarding_1".into()));
+        assert_eq!(find(&hp, Kind::Boarding, "point 1").source, Source::Model("Boarding_1".into()));
         assert_eq!(hp.len(), 10);
     }
 

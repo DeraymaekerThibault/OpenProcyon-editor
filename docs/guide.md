@@ -221,8 +221,9 @@ Guns, engines, wakes, flags and the other points sit on the hull. You place them
    Moving a mount that only the ship's model has (the ship's file has no entry with its place yet) writes a whole mount into the
    ship's file: the gun and the firing arc it does not give already come from the box "A new mount gets:", as for "Add gun".
    Without a gun chosen there the move is refused, the status line says why, and nothing is written.
-6. "Add tow tower", "Add tow towee" and "Add homing" work the same way (those points have no name). For crew, pick the kind in
-   the "crew ..." list, then click "Add crew place": the place is named `Crew_<kind>_1` and so on.
+6. "Add tow tower", "Add tow towee", "Add homing" and "Add boarding point" work the same way (those points have no name; boarding
+   points are listed as "boarding: point 1", "point 2"...). For crew, pick the kind in the "crew ..." list, then click "Add crew
+   place": the place is named `Crew_<kind>_1` and so on.
 7. Add at least two guns, an engine, a wake and a flag, then click "Save".
 
 ### The selected point's details
@@ -246,8 +247,9 @@ too.
 
 Limits:
 
-- Boarding points cannot be placed. They come only from the model, and the view says "Read-only: boarding points come only from
-  the model."
+- Boarding points (where the boarding fight plays; a base is boarded only near one) are the ship file's `boarding` list, in the
+  ship's own frame like every other point. The list replaces the model's own boarding points, so the first one you add, move or
+  delete writes the model's points into the file with the change.
 - An add button that is greyed out says why when you hover it.
 
 ## 5. A new gun and bullet
@@ -325,7 +327,7 @@ You can also click an original map and change it; your mod then saves only what 
    in groups: "Your mod's models" first, then "Bases", "Islands", "Asteroids", "Wrecks" and "Other" (the group comes from the
    type's name). Type in "search" to find a type. Next to each name: how many of your maps use it, whether it has dock points,
    and "no collision" when ships would sail through it.
-2. Click a name. The window shows the model from above at true size (lighter is higher), with its size in units; the cross is the
+2. Click a name. For a base, also choose whom it belongs to in "Belongs to" under its picture (see "Make a base"). The window shows the model from above at true size (lighter is higher), with its size in units; the cross is the
    point that lands where you click.
 3. Move the pointer over the plan: the type's outline follows it, at true size, where a click would put it. Click to place it.
    Hold Shift while clicking to place more than one; Esc stops. Click the name again to place another.
@@ -358,6 +360,31 @@ nobody never fires). The list is the map's players; on a mission's map it is the
 after the base's name. A player who owns a base cannot be deleted, here or in the Missions tab, until the base is given to
 someone else. (PROVISIONAL: which types take an owner, and what the game does with it, are read in the engine's source, not
 yet played.)
+
+### Make a base
+
+A base (a tower or camp that fires for its owner and can be boarded) is a scenery type named `Base_...` with a ship class of the
+same name. The class has no hull model of its own: the game draws the base with its scenery model and takes its hull parts and
+points from it.
+
+1. On the Ships tab, open "New base...". Type the name (`Base_` and a name of your own: the game makes a base only of a type named
+   so; another name is refused, and the buttons say why on hover) and choose the race.
+2. Pick the model: "New base from your own model (.glb)..." copies a `.glb` you made into the mod as the base's scenery model
+   (`models/scenery/<name>.glb`, with its collision, as "Import scenery model" does), or, when you imported a model of that name
+   already in the Scenery window, "Use the mod's model <name>" uses it. The editor writes `ships/<name>/ship.json` with the
+   scenery model (`scene`), the race and what the game needs to load it (its core hit points as the game works them out from the
+   model); it is saved with your next Save. A copy of one of your game's models is refused, as for scenery.
+3. With the base selected, click "3D view": the base's scenery model is drawn. Choose a gun in "A new mount gets:" and use "Add
+   gun" for its guns, and "Add boarding point" for where boarders cross (see "Place its points in 3D"). A base with no gun stays
+   plain scenery: it never fires and cannot be boarded.
+4. Dock points: in the Maps tab's 3D view, tick "Scenery points", select a placed base and click "Add dock point" (see "The 3D view
+   of a map").
+5. Save, then place it on a map (below).
+
+To place a base, pick it in the Scenery window as any scenery, then choose "Belongs to" under its picture: the player whose side
+it fights for. A base is not placed without an owner, nor when its ship class has no guns: the click says why and nothing is
+added. A placed base gets an id, so script rules and end conditions can name it. (PROVISIONAL: which names make a base is the
+engine's reading of the original's type names.)
 
 ### Players and starts
 
@@ -621,7 +648,6 @@ The line at the bottom of the window shows the last message, cut short when long
 
 Some things the editor cannot do yet:
 
-- Boarding points cannot be placed; they come from the model.
 - The Maps tab cannot place ships on a map; missions place ships on "Ships and players".
 - A sound for a speech line is copied in by typing its path; there is no file picker for it.
 

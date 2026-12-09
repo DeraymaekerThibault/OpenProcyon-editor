@@ -243,7 +243,7 @@ pub fn check_model_name(name: &str) -> Result<(), String> {
 /// Every name a scenery type or model goes by under the folder `dir` (your game's import, the mod, or the overlay of both): the
 /// types and scenes of its maps, the file names of every `.glb` under its `models/` (the editor finds a model by its file name
 /// anywhere there), and the types of its `data/collision.json`, `docks.json`, `crew_nodes.json` and `scenery.json`; lower case.
-fn names_in(dir: &Path) -> BTreeSet<String> {
+pub(crate) fn names_in(dir: &Path) -> BTreeSet<String> {
     let cat = super::catalogue::scan(dir);
     let mut out: BTreeSet<String> = cat.scenery.iter().flat_map(|t| std::iter::once(&t.name).chain(&t.scenes)).map(|s| s.to_lowercase()).collect();
     let mut files = HashMap::new();
@@ -265,6 +265,12 @@ fn names_in(dir: &Path) -> BTreeSet<String> {
 /// collision" does) as one undo step, saved with the next save.
 pub fn import_model(project: &mut crate::project::Project, file: &Path) -> Result<String, String> {
     let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+    import_model_as(project, file, &name)
+}
+
+/// [`import_model`] under the name `name` rather than the file's ("New base" names the type before the model is picked).
+pub fn import_model_as(project: &mut crate::project::Project, file: &Path, name: &str) -> Result<String, String> {
+    let name = name.to_string();
     check_model_name(&name)?;
     let key = name.to_lowercase();
     if let Some(import) = project.import.as_deref()
@@ -569,6 +575,9 @@ pub struct Browser {
     focus: bool,
     /// What the last "Import scenery model (.glb)..." did: the name added, or why not.
     pub note: Option<Result<String, String>>,
+    /// Whom a base placed next belongs to ("Belongs to" under the preview of a type that takes an owner): an index into the map's
+    /// owners; `None` until picked, and a base is not placed without one ([`super::owner::place_refusal`]).
+    pub owner: Option<usize>,
 }
 
 /// What the window asked for this frame.
@@ -589,7 +598,7 @@ impl Browser {
 }
 
 /// The browser window, over `plan` (the canvas's rect); `placing` is the type the plan places now.
-pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTreeSet<String>, placing: Option<&str>, plan: Rect) -> Option<Act> {
+pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTreeSet<String>, placing: Option<&str>, plan: Rect, owners: &[String]) -> Option<Act> {
     let mut act = None;
     let mut open = br.open;
     egui::Window::new("Scenery")
@@ -627,6 +636,7 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                 None => {}
             }
             preview(ui, br, cat, own, placing);
+            owner_row(ui, br, owners);
             ui.separator();
             egui::ScrollArea::vertical().id_salt("scenery-list").auto_shrink([false, false]).show(ui, |ui| {
                 let groups = grouped(cat, own, &br.filter);
@@ -660,6 +670,33 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
         br.note = None;
     }
     act
+}
+
+/// "Belongs to" for a type shown that takes an owner (a base): whom the next one placed belongs to, from the map's owners.
+fn owner_row(ui: &mut egui::Ui, br: &mut Browser, owners: &[String]) {
+    let Some(ty) = br.shown.as_deref().filter(|t| owner::takes_owner(t)) else { return };
+    if br.owner.is_some_and(|p| p >= owners.len()) {
+        br.owner = None;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Belongs to");
+        let text = br.owner.and_then(|p| owners.get(p)).map_or("(pick an owner)", String::as_str);
+        let r = ui.add_enabled_ui(!owners.is_empty(), |ui| {
+            egui::ComboBox::from_id_salt("browser-base-owner").selected_text(text).width(160.0).show_ui(ui, |ui| {
+                for (i, n) in owners.iter().enumerate() {
+                    ui.selectable_value(&mut br.owner, Some(i), n);
+                }
+            })
+        });
+        let hover = format!(
+            "Whose side {ty} fights for: a base is placed only with an owner, and only when its ship class has guns (\"New base\" on the Ships tab). Written as the object's player"
+        );
+        if owners.is_empty() {
+            r.response.on_disabled_hover_text("The map has no players yet: add one with \"Player\" in the Add group.");
+        } else {
+            r.response.on_hover_text(hover);
+        }
+    });
 }
 
 /// The preview of the type shown: its picture, its size and what a click on the plan does.

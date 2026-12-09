@@ -434,7 +434,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
         .on_disabled_hover_text("Switch to the 2D plan to place things");
     });
     if st.browser.open && !st.v3.on {
-        browser_window(ui.ctx(), st, project);
+        browser_window(ui.ctx(), st, project, owners.names());
     }
     crate::map::docks::ensure_open(project, st.t12.on); // T12: opens the data files the scenery-points mode reads, before the map is borrowed
     let Some(map) = maps::merged_view(project, &id) else {
@@ -980,14 +980,14 @@ fn snap_row(ui: &mut egui::Ui, snap: &mut SnapSettings) {
 }
 
 /// The scenery browser's window and what it asks for: a type picked arms placing (and stops the other placing tools).
-fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project) {
+fn browser_window(ctx: &egui::Context, st: &mut State, project: &mut Project, owners: &[String]) {
     st.browser.previews.set_root(&project.root);
     st.browser.previews.pump();
     st.catalogue(project, false);
     let cat = &st.cat.as_ref().expect("scanned just now").2;
     let own = own_scenes(project);
     let plan = if st.rect.is_positive() { st.rect } else { ctx.content_rect() };
-    match crate::map::browser::window(ctx, &mut st.browser, cat, &own, st.place.as_deref(), plan) {
+    match crate::map::browser::window(ctx, &mut st.browser, cat, &own, st.place.as_deref(), plan, owners) {
         Some(crate::map::browser::Act::Pick(t)) => {
             st.t8.stop();
             st.players.armed = None;
@@ -1094,7 +1094,8 @@ fn place_at(st: &mut State, project: &mut Project, id: &str, scene: &Scene, ty: 
         return;
     };
     let at = view2d::placement_pos(cursor, scene, &st.view.snap);
-    match maps::add_entry(project, id, Array::Objects, view2d::scenery_entry(&found, at)) {
+    // a base is placed with its owner, and only with a class with guns (owner::place_refusal)
+    match owner::place_scenery(project, id, &found, at, st.browser.owner) {
         Ok(index) => {
             st.select_next = vec![Ref::new(Array::Objects, index)];
             st.error = None;

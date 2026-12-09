@@ -120,6 +120,64 @@ pub fn set_owner(project: &mut Project, id: &str, index: usize, owner: Option<us
     project.do_step(&rel, &label, vec![Edit::set(pointer(&["objects", &index.to_string(), doc::OBJECT_PLAYER_KEY]), value)])
 }
 
+/// Why an object of type `ty` cannot be placed on map `id` with the owner `owner` (an index into [`owners`]), if it cannot. Only an
+/// object that takes an owner ([`takes_owner`]) is asked anything: it needs an owner that is one of the map's (or its mission's)
+/// players, and a ship class of its type with guns, as the engine's `authoring::scenery_types` tells (`armed`): without one the game
+/// leaves it plain scenery that never fires and cannot be boarded. The class is the one the mod has now, unsaved edits included.
+pub fn place_refusal(project: &mut Project, id: &str, ty: &str, owner: Option<usize>) -> Option<String> {
+    if !takes_owner(ty) {
+        return None;
+    }
+    let count = owners(project, id).names().len();
+    match owner {
+        None if count == 0 => return Some(format!("{ty} needs an owner and the map has no players yet: add one with \"Player\" in the Add group.")),
+        None => return Some(format!("Pick whom {ty} belongs to first (\"Belongs to\" in the scenery list): a base of nobody never fires.")),
+        Some(p) if p >= count => return Some(format!("Owner {p} is not one of the map's {count} player(s): pick another in \"Belongs to\".")),
+        Some(_) => {}
+    }
+    (!class_armed(project, ty)).then(|| {
+        format!(
+            "{ty} has no ship class with guns: on a map it stays plain scenery that never fires and cannot be boarded. Make it with \"New base\" on the Ships tab, add a gun in its 3D view, then place it."
+        )
+    })
+}
+
+/// Whether the ship class `ty` (as the mod has it now: the open document, else the overlay's file) arms an object of that type: the
+/// engine's `authoring::scenery_types` asked about a scratch folder holding only that class, so the rule stays the engine's.
+fn class_armed(project: &Project, ty: &str) -> bool {
+    let rel = crate::ships_panel::ship_rel(ty);
+    let class = match project.doc(&rel) {
+        Some(d) => d.edited.clone(),
+        None => openprocyon::authoring::read_merged(&project.root, &rel).unwrap_or(Value::Null),
+    };
+    if !class.is_object() {
+        return false;
+    }
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = crate::overlay::scratch(&format!("base-class-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let _ = crate::project::guard::remove_dir_all(&dir, None);
+    // the type is listed by its collision key; the class is the only file read for `armed`
+    let written = crate::project::guard::write(&dir.join(&rel), class.to_string(), None)
+        .and_then(|()| crate::project::guard::write(&dir.join("data/collision.json"), json!({ty: {}}).to_string(), None));
+    let armed = written.is_ok() && openprocyon::authoring::scenery_types(&dir).iter().any(|t| t.name == ty && t.armed);
+    let _ = crate::project::guard::remove_dir_all(&dir, None);
+    armed
+}
+
+/// Places an object of the catalogue's type `t` at `at` on map `id` as one undo step and returns its index: [`place_refusal`] first;
+/// an object that takes an owner is written with it (`player`). Every object gets the next free `id` ([`super::project::add_entry`]),
+/// which a base needs to be named by a script.
+pub fn place_scenery(project: &mut Project, id: &str, t: &super::catalogue::SceneryType, at: [f32; 2], owner: Option<usize>) -> Result<usize, String> {
+    if let Some(why) = place_refusal(project, id, &t.name, owner) {
+        return Err(why);
+    }
+    let mut entry = super::view2d::scenery_entry(t, at);
+    if let (true, Some(p)) = (takes_owner(&t.name), owner) {
+        entry[doc::OBJECT_PLAYER_KEY] = json!(p);
+    }
+    super::project::add_entry(project, id, doc::Array::Objects, entry)
+}
+
 /// The plan's label of an object that takes an owner, with the owner's name: `Base_Grant #3 (Navy)`; `None` when the object does not
 /// take one or belongs to nobody.
 pub fn owned_label(object: &Value, names: &[String], label: &str) -> Option<String> {
