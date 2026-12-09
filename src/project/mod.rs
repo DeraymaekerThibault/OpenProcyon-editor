@@ -58,6 +58,13 @@ fn own_id(rel: &str) -> String {
     nested_id(rel).map(str::to_string).unwrap_or_else(|| Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
+/// What the file `rel` that extends `p` gets from its parent (`parent`, the parent's merged file) before any change of its own: the
+/// engine's merge of a bare `extends` (`authoring::extend`). For a ship class based on another, that is the parent plus the kind keys
+/// it inherits (`kind`, `takes_owner`, `armed`), as the overlay writes them. The parent itself when the engine refuses the merge.
+fn below_extends(rel: &str, p: &str, parent: Value) -> Value {
+    openprocyon::authoring::extend(rel, parent.clone(), &json!({"extends": p})).map_or(parent, |(v, _)| v)
+}
+
 /// The file `parent` names for an `extends` in the file `rel`: the engine's `authoring::extends_parent` (the same file of another
 /// ship or map, else a sibling). A `parent` that is no name (a path) is given back as it is, which no read accepts.
 fn parent_rel(rel: &str, parent: &str) -> String {
@@ -468,7 +475,7 @@ impl Project {
                 // The parent as the engine reads it: from the overlay so far (the import, or the mod's own other file), except a
                 // file that extends itself in place, whose parent is the import's.
                 let from_root = (p != own_id(rel)).then(|| read_merged(&self.root, &parent_rel(rel, p)).ok()).flatten();
-                (from_root.unwrap_or_else(|| from_import(&parent_rel(rel, p))), Some(p.to_string()))
+                (below_extends(rel, p, from_root.unwrap_or_else(|| from_import(&parent_rel(rel, p)))), Some(p.to_string()))
             }
             (DocKind::Extends, None) => {
                 let base = from_import(rel);
@@ -484,7 +491,15 @@ impl Project {
         } else {
             // The engine's overlay merges the file (keyed lists included); when it skipped it (bad `extends`), show the file itself and
             // let the problems list say why.
-            read_merged(&self.root, rel).unwrap_or_else(|_| own.clone())
+            let mut merged = read_merged(&self.root, rel).unwrap_or_else(|_| own.clone());
+            // A per-class table of the overlay also holds the entries classes inherit through `extends`: neither the mod's nor your
+            // game's, they are left out, or a save would write them into the mod as entries of its own.
+            if openprocyon::authoring::class_tables().contains(&rel)
+                && let Some(o) = merged.as_object_mut()
+            {
+                o.retain(|k, _| own.get(k).is_some() || base.get(k).is_some());
+            }
+            merged
         };
         Ok(Doc { rel: rel.to_string(), kind, base, own, clean: edited.clone(), edited, dirty: false, disk, parent, conflict: None })
     }
@@ -509,7 +524,7 @@ impl Project {
             return Err(format!("{rel}: exists already"));
         }
         let base = match parent {
-            Some(p) => read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?,
+            Some(p) => below_extends(rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?),
             None => Value::Null,
         };
         let edited = if parent.is_some() { base.clone() } else { initial };

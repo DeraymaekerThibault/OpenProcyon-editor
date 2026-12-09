@@ -1,12 +1,12 @@
 //! "New base" (the Ships tab): an armed base of the mod's own, from a scenery model of the mod's own. A base on a map is a scenery type
-//! whose name the engine reads as a base (`authoring::scenery_kind`) and a ship class of the same name with no model of its own: the
-//! engine takes its layers and hardpoints from the scenery model its `scene` names (the engine's docs/modding.md "A base from its
-//! scenery model"). What is made here:
+//! and a ship class of the same name with no model of its own: the engine takes its layers and hardpoints from the scenery model its
+//! `scene` names (the engine's docs/modding.md "A base from its scenery model"). What is made here:
 //!
 //! - the scenery model, `models/scenery/<Type>.glb`, with its `data/collision.json` entry made by the engine (the scenery browser's
 //!   "Import scenery model", [`crate::map::browser::import_model_as`]); or a model the mod already has under the base's name;
 //! - `ships/<Type>/ship.json`: `scene` (the model), `race`, `points`, `skirmish`, the required fields the schema gives a default and
-//!   `core_hp` as the engine's loader fills it in, as a new ship from a model gets ([`crate::ships_panel::with_loader_core_hp`]).
+//!   `core_hp` as the engine's loader fills it in, as a new ship from a model gets ([`crate::ships_panel::with_loader_core_hp`]);
+//!   and the kind keys that make it an owned, armed base where its name does not say so already (`ClassKind::fill`).
 //!
 //! Guns and boarding points are added in the 3D ship view (it draws the base's scenery model), dock points in the Maps tab's 3D view
 //! ("Scenery points"); the base is placed from the scenery browser with an owner ([`crate::map::owner::place_scenery`]).
@@ -15,19 +15,19 @@ use crate::map::{browser, docks};
 use crate::project::Project;
 use crate::ships_panel::{class_model, form_schema, new_ship_refusal, ship_rel, with_loader_core_hp};
 use bevy_egui::egui;
-use openprocyon::authoring::{SceneryKind, scenery_kind};
+use openprocyon::authoring::{ClassKind, SceneryKind};
 use serde_json::json;
 use std::path::Path;
 
-/// Why "New base" refuses the name `name` and the race `race`, if it does: no name, a name the engine does not read as a base's, one
-/// that cannot be a file name, or no race (one of the engine's, [`new_ship_refusal`]).
+/// What a new base is: an armed base that takes an owner.
+const BASE: ClassKind = ClassKind { kind: SceneryKind::Base, takes_owner: true, armed: true };
+
+/// Why "New base" refuses the name `name` and the race `race`, if it does: no name, one that cannot be a file name, or no race (one
+/// of the engine's, [`new_ship_refusal`]).
 pub fn base_refusal(name: &str, race: &str) -> Option<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Some("Type the base's name first (Base_ and a name of your own).".into());
-    }
-    if scenery_kind(name) != SceneryKind::Base {
-        return Some(format!("'{name}' is not a base's name: the game makes a base only of a type whose name starts with Base_."));
+        return Some("Type the base's name first.".into());
     }
     if let Err(e) = browser::check_model_name(name) {
         return Some(e);
@@ -35,11 +35,10 @@ pub fn base_refusal(name: &str, race: &str) -> Option<String> {
     new_ship_refusal(race).map(|w| if race.trim().is_empty() { "Pick the base's race first: it picks its crew's faces and voices.".into() } else { w.into() })
 }
 
-/// The mod's own scenery models a new base can be made of: those with a base's name ([`scenery_kind`]) that your game does not
-/// have and that no ship class has yet.
+/// The mod's own scenery models a new base can be made of: those your game does not have and that no ship class has yet.
 pub fn own_base_models(project: &Project) -> Vec<String> {
     let game = project.import.as_deref().map(crate::map::catalogue::scene_files_in).unwrap_or_default();
-    crate::map::catalogue::scene_files_in(&project.dir).into_iter().filter(|s| !game.contains(s) && scenery_kind(s) == SceneryKind::Base && !class_exists(project, s)).collect()
+    crate::map::catalogue::scene_files_in(&project.dir).into_iter().filter(|s| !game.contains(s) && !class_exists(project, s)).collect()
 }
 
 fn class_exists(project: &Project, id: &str) -> bool {
@@ -83,7 +82,8 @@ pub fn new_base(project: &mut Project, name: &str, race: &str, model: Option<&Pa
     // the class first: a model the engine cannot load as the base's hull is refused before anything is written
     let schema = form_schema(crate::project_panel::schema_named("ship.schema.json"));
     let initial = crate::form::model::with_required_defaults(&schema, json!({"scene": name, "race": race.trim(), "points": 0, "skirmish": false}));
-    let initial = with_loader_core_hp(name, &bytes, &browser::model_rel(name), initial)?;
+    let mut initial = with_loader_core_hp(name, &bytes, &browser::model_rel(name), initial)?;
+    BASE.fill(name, &mut initial);
     match model {
         Some(file) => _ = browser::import_model_as(project, file, name)?,
         None if !has_collision(project, name) => {
@@ -118,7 +118,7 @@ pub fn ui(ui: &mut egui::Ui, form: &mut Form, project: &mut Project) -> Option<R
     let mut out = None;
     egui::CollapsingHeader::new("New base...").default_open(false).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Name").on_hover_text("The base's type: Base_ and a name of your own. The game makes a base only of a type named so");
+            ui.label("Name").on_hover_text("The base's type, a name of your own (the game's bases are named Base_...)");
             ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("Base_...").desired_width(140.0));
         });
         ui.horizontal(|ui| {
@@ -135,7 +135,7 @@ pub fn ui(ui: &mut egui::Ui, form: &mut Form, project: &mut Project) -> Option<R
         let has_own = match &form.has_own {
             Some((rev, n, has)) if *rev == project.revision() && *n == name => *has,
             _ => {
-                let has = scenery_kind(&name) == SceneryKind::Base && own_base_models(project).contains(&name);
+                let has = own_base_models(project).contains(&name);
                 form.has_own = Some((project.revision(), name.clone(), has));
                 has
             }
@@ -316,16 +316,17 @@ mod tests {
     }
 
     #[test]
-    fn new_base_is_refused_for_a_non_base_name_no_race_or_no_model_and_writes_nothing() {
+    fn new_base_is_refused_for_no_name_no_race_or_no_model_and_writes_nothing() {
         let (root, assets, m) = setup("refused");
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         let file = model_file(&root, "fort.glb");
-        for (name, race, want) in [("", "Navy", "name"), ("Fort", "Navy", "not a base's name"), ("Island_Fort", "Navy", "not a base's name"), ("Base_Fort", "", "race")] {
+        for (name, race, want) in [("", "Navy", "name"), ("Base_Fort", "", "race")] {
             let err = new_base(&mut p, name, race, Some(&file)).unwrap_err();
             assert!(err.contains(want), "{name}/{race}: {err}");
             assert_eq!(base_refusal(name, race), Some(err));
         }
         assert!(base_refusal("Base_Fort", "Navy").is_none());
+        assert!(base_refusal("Fort", "Navy").is_none(), "any name: the kind keys make it a base");
         let err = new_base(&mut p, "Base_Fort", "Navy", None).unwrap_err();
         assert!(err.contains("No model"), "{err}");
         assert!(!m.join("models").exists() && !m.join("ships").exists() && p.dirty_rels().is_empty(), "nothing made");
@@ -335,6 +336,13 @@ mod tests {
         assert!(p.doc(docks::COLLISION).is_some_and(|d| d.edited["Base_Fort"].is_object()));
         assert!(p.doc(&ship_rel("Base_Fort")).is_some());
         assert!(new_base(&mut p, "Base_Fort", "Navy", Some(&file)).unwrap_err().contains("exists already"));
+        // the name says it is a base: no kind keys; a free name gets them, and the engine reads both as an owned, armed base
+        new_base(&mut p, "Fort", "Navy", Some(&file)).unwrap();
+        for id in ["Base_Fort", "Fort"] {
+            let class = p.doc(&ship_rel(id)).unwrap().edited.clone();
+            assert_eq!(class.get("kind").is_some(), id == "Fort", "{class}");
+            assert_eq!(openprocyon::authoring::class_kind(&p.root, id, &class), BASE, "{id}");
+        }
         // the mod's own model of that name, when it is a copy of one of your game's, is refused as the import refuses it
         let copy = std::fs::read(&file).unwrap();
         for dir in [assets.join("models/scenery/Game_Fort.glb"), m.join("models/scenery/Base_Copy.glb")] {
@@ -342,6 +350,38 @@ mod tests {
             std::fs::write(dir, &copy).unwrap();
         }
         assert!(new_base(&mut p, "Base_Copy", "Navy", None).unwrap_err().contains("identical"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A base under a name the engine's name rule does not read as a base's: its kind keys make it one everywhere the editor and the
+    /// engine look (the Bases group, the scenery browser's owner, placing, the mod check).
+    #[test]
+    fn a_base_under_a_free_name_is_a_base_everywhere() {
+        let (root, assets, m) = setup("free-name");
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        new_base(&mut p, "Fort", "Navy", Some(&model_file(&root, "fort.glb"))).unwrap();
+        let rel = ship_rel("Fort");
+        p.do_edits(&rel, "Add a gun", vec![crate::edit::Edit::set("/guns", json!({"M1": {"gun": "Gun_T", "arc_deg": 90, "pos": [0, 1, 0.5], "rot": [0, 0, 0]}}))]).unwrap();
+        // unsaved, the scenery browser already offers it as a base that takes an owner (the Maps tab's catalogue, as edited)
+        let mut cat = crate::map::catalogue::scan(&p.root);
+        assert!(!cat.kind("Fort").takes_owner, "the overlay has no class yet");
+        browser::kinds_as_edited(&mut cat, &p);
+        assert_eq!((cat.kind("Fort").kind, cat.kind("Fort").takes_owner), (SceneryKind::Base, true));
+        crate::map::project::new_map(&mut p, "fortmap").unwrap();
+        crate::map::players::add_player(&mut p, "fortmap", None, Some([0.0, 0.0])).unwrap();
+        assert!(p.save().errors.is_empty());
+        let roles = crate::ships_panel::project_class_roles(&p);
+        assert_eq!(crate::ships_panel::role_of(&roles, "Fort"), openprocyon::authoring::ClassRole::Scenery(SceneryKind::Base), "listed under Bases");
+        let cat = crate::map::catalogue::scan(&p.root);
+        let t = cat.find("Fort").cloned().expect("the browser lists the base");
+        assert_eq!((t.kind().kind, t.kind().takes_owner), (SceneryKind::Base, true), "grouped as a base, with \"Belongs to\"");
+        assert!(crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], None).unwrap_err().contains("Pick whom"));
+        let at = crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], Some(0)).unwrap();
+        assert_eq!(crate::map::project::merged_view(&p, "fortmap").unwrap()["objects"][at]["player"], json!(0));
+        assert!(p.save().errors.is_empty());
+        let found = openprocyon::authoring::check_mod(&m, Some(&assets));
+        let lines: Vec<String> = found.iter().map(|f| format!("{:?} {}: {}: {}", f.level, f.file, f.path, f.message)).collect();
+        assert!(lines.is_empty(), "no finding, no warning about the kind keys: {lines:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

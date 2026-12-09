@@ -142,8 +142,9 @@ This makes a mod that changes one number on an original ship, then plays it.
    game's scenery objects: a base, an island, an asteroid or a wreck has a ship class too (its guns, hit points and points), but a
    map places it through the scenery browser, not as a ship. A class of your mod with no hull model of its own, drawn with a scenery
    model, is listed under "Other scenery" (shown only when there is one); the ship pickers of maps, missions and Play-test do not
-   offer any of these classes. The engine decides which kind a class is (PROVISIONAL: it tells them by the start of the class's name,
-   then by the model it is drawn with).
+   offer any of these classes. The engine decides which kind a class is: its `kind` key (`takes_owner` and `armed` likewise), else
+   the class it is based on, else (PROVISIONAL) the start of its name; a class of kind "other" is scenery when it is drawn with a
+   scenery model.
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
 7. Change one number whose effect you can see, for example "Core hit points". The field now says "changed", the
    ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
@@ -191,7 +192,9 @@ may use, stays as it was.
 To make a ship from an existing one instead, open "New ship...", type the "Id", choose the ship under "Based on" and click
 "Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
 also right-click a ship in the list and click "Duplicate". The new ship is tagged "[added]", before and after you save it (only
-your mod has it); its "Revert to parent" takes your changes back to the ship it is based on.
+your mod has it); its "Revert to parent" takes your changes back to the ship it is based on. A duplicate of a base, an island or an
+armed asteroid is what the original is in the game, whatever its name, and shares the original's collision, dock points and other
+per-type entries until you give it its own.
 
 **Removing what a ship inherits.** In a ship your mod changes or bases on another, a gun mount (or another entry) the parent has
 can be removed too: open it and click "Remove" (on a one-line entry, under "..."). Your mod's file then lists it under `unset`,
@@ -347,8 +350,8 @@ You can also click an original map and change it; your mod then saves only what 
 ### Place scenery
 
 1. In the "Add" group, click "Scenery...". The "Scenery" window opens over the plan and stays open while you work. Its list is
-   in groups: "Your mod's models" first, then "Bases", "Islands", "Asteroids", "Wrecks" and "Other" (the group comes from the
-   type's name). Type in "search" to find a type. Next to each name: how many of your maps use it, whether it has dock points,
+   in groups: "Your mod's models" first, then "Bases", "Islands", "Asteroids", "Wrecks" and "Other" (the group is the type's kind,
+   as the game reads it). Type in "search" to find a type. Next to each name: how many of your maps use it, whether it has dock points,
    and "no collision" when ships would sail through it.
 2. Click a name. For a base, also choose whom it belongs to in "Belongs to" under its picture (an armed base needs an owner; see "Make a base"). The window shows the model from above at true size (lighter is higher), with its size in units; the cross is the
    point that lands where you click.
@@ -377,8 +380,8 @@ with where to add them (see "The 3D view of a map"), and "No collision yet" if y
 "Selected" at the top of the right column says what is selected. With one thing selected it has number boxes: "x", "y" and
 "Height" for where it is, and "Heading" (degrees clockwise from the top of the plan) for which way it faces; mines have no
 heading. Drag a box or type a number: a typed number is used as it is, not snapped to the grid, and one drag of a box is one Undo.
-A tilted object keeps its tilt when its heading changes. With one base selected (a `Base_...` type, or an armed
-asteroid, `Asteroid_..._Armed`) it has "Belongs to": choose the player whose side the base fights for, or "nobody" (a base of
+A tilted object keeps its tilt when its heading changes. With one base or armed asteroid selected (a type the game gives an
+owner) it has "Belongs to": choose the player whose side the base fights for, or "nobody" (a base of
 nobody never fires). The list is the map's players; on a mission's map it is the mission's players. The plan writes the owner
 after the base's name. A player who owns a base cannot be deleted, here or in the Missions tab, until the base is given to
 someone else. (PROVISIONAL: which types take an owner, and what the game does with it, are read in the engine's source, not
@@ -386,12 +389,12 @@ yet played.)
 
 ### Make a base
 
-A base (a tower or camp that fires for its owner and can be boarded) is a scenery type named `Base_...` with a ship class of the
-same name. The class has no hull model of its own: the game draws the base with its scenery model and takes its hull parts and
+A base (a tower or camp that fires for its owner and can be boarded) is a scenery type with a ship class of the same name. The class has no hull model of its own: the game draws the base with its scenery model and takes its hull parts and
 points from it.
 
-1. On the Ships & bases tab, open "New base...". Type the name (`Base_` and a name of your own: the game makes a base only of a type named
-   so; another name is refused, and the buttons say why on hover) and choose the race.
+1. On the Ships & bases tab, open "New base...". Type the name (any name of your own; your game's bases are named `Base_...`) and
+   choose the race. A name that does not start with `Base_` gets the keys that make it a base (`kind`, `takes_owner`, `armed`) its name does not
+   already give.
 2. Pick the model: "New base from your own model (.glb)..." copies a `.glb` you made into the mod as the base's scenery model
    (`models/scenery/<name>.glb`, with its collision, as "Import scenery model" does), or, when you imported a model of that name
    already in the Scenery window, "Use the mod's model <name>" uses it. The editor writes `ships/<name>/ship.json` with the

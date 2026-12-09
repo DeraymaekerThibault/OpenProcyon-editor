@@ -2,14 +2,11 @@
 //! [`crate::overlay::build`]). Reads files only; names no map key (that is [`super::doc`]'s job).
 //!
 //! - scenery types: the engine's own list (`authoring::scenery_types`): every `type` of the `objects` of every `maps/<id>/map.json`
-//!   with the `scene`s the maps pair it with, and every key of `data/collision.json`, `data/docks.json` and `data/scenery.json`;
+//!   with the `scene`s the maps pair it with, every key of the per-class tables and every scenery class, with what each is (its
+//!   kind, whether it takes an owner); a type no map pairs with a scene is offered with its class's (`class_scene`);
 //!
 //! What the editor scans itself, PROVISIONAL (the engine lists none of these):
 //!
-//! - the scene of a type no map pairs with one: the `scene` its ship class `ships/<type>/ship.json` names (a class's `scene` and a
-//!   map object's are the same model name, `<scene>.glb` under `models/`), until the engine's `scenery_types` lists the scenery
-//!   classes (DeraymaekerThibault/OpenProcyon#928); a scenery class (`authoring::class_role`) no map places and no table names is
-//!   listed when its ship.json names a `scene`;
 //! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
 //!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
 //!   after its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that
@@ -19,6 +16,7 @@
 //! - files that do not parse, for the problems list (the engine's list skips them quietly).
 
 use super::doc;
+use openprocyon::authoring::ClassKind;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -33,13 +31,23 @@ pub struct SceneryType {
     /// names.
     pub uses: usize,
     pub has_collision: bool,
+    /// `has_collision` as the scan found it: an entry inherited through `extends` (the overlay writes it) counts.
+    pub scanned_collision: bool,
     pub has_docks: bool,
+    /// What the engine says the type is (`ClassKind::in_root`: its class's kind keys, else the class it extends, else its name);
+    /// `None` for a type the engine does not list (a model of the mod's own), which is what its name says ([`SceneryType::kind`]).
+    pub class_kind: Option<ClassKind>,
 }
 
 impl SceneryType {
     /// The scene a new object of this type gets: the first (sorted) one.
     pub fn scene(&self) -> Option<&str> {
         self.scenes.first().map(String::as_str)
+    }
+
+    /// What the type is: the engine's answer ([`SceneryType::class_kind`]), else the engine's name rule (`ClassKind::by_name`).
+    pub fn kind(&self) -> ClassKind {
+        self.class_kind.unwrap_or_else(|| ClassKind::by_name(&self.name))
     }
 }
 
@@ -59,6 +67,11 @@ impl Catalogue {
     pub fn find(&self, ty: &str) -> Option<&SceneryType> {
         self.scenery.iter().find(|t| t.name == ty)
     }
+
+    /// What the type `ty` is ([`SceneryType::kind`]); for a type the catalogue does not list, what its name says.
+    pub fn kind(&self, ty: &str) -> ClassKind {
+        self.find(ty).map_or_else(|| ClassKind::by_name(ty), SceneryType::kind)
+    }
 }
 
 /// `skybox_05_Layer2` -> `skybox_05`.
@@ -76,7 +89,7 @@ pub fn scan(root: &Path) -> Catalogue {
     for map_dir in sorted_entries(&root.join("maps")).into_iter().filter(|p| p.is_dir()) {
         read_json(root, &map_dir.join(doc::MAP_FILE), &mut problems);
     }
-    for rel in ["data/collision.json", "data/docks.json", "data/scenery.json"] {
+    for rel in openprocyon::authoring::class_tables() {
         read_json(root, &root.join(rel), &mut problems);
     }
     let keys = |rel: &str, problems: &mut Vec<String>| -> BTreeSet<String> {
@@ -84,27 +97,17 @@ pub fn scan(root: &Path) -> Catalogue {
     };
     let mut scenery: Vec<SceneryType> = openprocyon::authoring::scenery_types(root)
         .into_iter()
-        .map(|t| SceneryType { name: t.name, scenes: t.scenes, uses: t.uses, has_collision: t.has_collision, has_docks: t.has_docks })
+        .map(|t| SceneryType {
+            class_kind: Some(ClassKind::in_root(root, &t.name)),
+            // a type no map pairs with a scene yet (a new scenery class) is offered with its class's
+            scenes: if t.scenes.is_empty() { t.class_scene.into_iter().collect() } else { t.scenes },
+            name: t.name,
+            uses: t.uses,
+            has_collision: t.has_collision,
+            scanned_collision: t.has_collision,
+            has_docks: t.has_docks,
+        })
         .collect();
-    // A type no map pairs with a scene yet whose ship class names one (a duplicate of a scenery class, #79) is offered with it.
-    for t in scenery.iter_mut().filter(|t| t.scenes.is_empty()) {
-        let class = openprocyon::authoring::read_merged(root, &crate::ships_panel::ship_rel(&t.name)).unwrap_or(Value::Null);
-        if let Some(s) = class["scene"].as_str().filter(|s| !s.is_empty()) {
-            t.scenes.push(s.to_string());
-        }
-    }
-    // A scenery class no map places and no table names (a duplicate of one) that names a scene: offered with it too.
-    for id in openprocyon::authoring::ship_classes(root) {
-        if scenery.iter().any(|t| t.name == id) {
-            continue;
-        }
-        let class = openprocyon::authoring::read_merged(root, &crate::ships_panel::ship_rel(&id)).unwrap_or(Value::Null);
-        if let Some(s) = class["scene"].as_str().filter(|s| !s.is_empty())
-            && openprocyon::authoring::class_role(root, &id, &class) != openprocyon::authoring::ClassRole::Ship
-        {
-            scenery.push(SceneryType { name: id.clone(), scenes: vec![s.to_string()], ..SceneryType::default() });
-        }
-    }
     let mut scene_files = BTreeSet::new();
     glb_under_scenery(&root.join("models"), false, &mut scene_files);
 

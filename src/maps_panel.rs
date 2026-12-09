@@ -187,13 +187,15 @@ impl State {
     fn catalogue(&mut self, project: &Project, rescan: bool) -> &Catalogue {
         let fresh = rescan || self.cat.as_ref().is_none_or(|(root, _, _)| *root != project.root);
         // the disk is scanned again only on a rescan or another root; the collision flags follow every edit, undo and redo, as an
-        // open collision document (an import's entry not saved yet, or one an undo took back) says more than the disk
+        // open collision document (an import's entry not saved yet, or one an undo took back) says more than the disk; so do the kinds
+        // of the open ship classes (a new base under a free name, not saved yet)
         if fresh || self.cat.as_ref().is_some_and(|(_, key, _)| *key != project.cache_key()) {
             let mut cat = match self.cat.take() {
                 Some((_, _, cat)) if !fresh => cat,
                 _ => catalogue::scan(&project.root),
             };
             crate::map::browser::collision_as_edited(&mut cat, project);
+            crate::map::browser::kinds_as_edited(&mut cat, project);
             self.cat = Some((project.root.clone(), project.cache_key(), cat));
         }
         &self.cat.as_ref().expect("scanned just now").2
@@ -309,10 +311,12 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
                 // What is selected on the plan, and who a selected base belongs to.
                 if let Some(map) = maps::merged_view(project, &id) {
                     let scene = view2d::build_scene(map);
+                    st.catalogue(project, false);
+                    let cat = &st.cat.as_ref().expect("scanned just now").2;
                     egui::CollapsingHeader::new("Selected")
                         .id_salt(("map-selected", &id))
                         .default_open(true)
-                        .show(ui, |ui| picked = selected_section(ui, map, &scene, &st.sel, &owners));
+                        .show(ui, |ui| picked = selected_section(ui, map, &scene, &st.sel, &owners, cat));
                 }
                 egui::CollapsingHeader::new("Map settings").id_salt(("map-settings", &id)).show(ui, |ui| settings::show(ui, &mut st.settings, project, &id, &skies)); // T6
                 // T8: the picked nebula's form, here so that it never pushes the plan down
@@ -451,7 +455,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     };
     // The plan as the document is now: undo, redo and outside changes show at once. A base's label says whom it belongs to.
     let mut scene = view2d::build_scene(map);
-    owner::label_owners(&mut scene, map, owners.names());
+    owner::label_owners(&mut scene, map, owners.names(), st.catalogue(project, false));
     crate::map::ships::label_owners(&mut scene, map);
     let now = view2d::shape(map);
     if now != st.shape {
@@ -750,7 +754,7 @@ enum SelAct {
 
 /// The "Selected" section of the side column: what is selected; for one entry, its position and heading in number boxes; for one
 /// base, "Belongs to".
-fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, sel: &Selection, owners: &owner::Owners) -> Option<SelAct> {
+fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, sel: &Selection, owners: &owner::Owners, cat: &Catalogue) -> Option<SelAct> {
     let refs = view2d::selected_refs(scene, sel);
     if refs.is_empty() {
         // the mode line under the toolbar already says "Nothing selected" in its way: here only where to look
@@ -766,9 +770,9 @@ fn selected_section(ui: &mut egui::Ui, map: &serde_json::Value, scene: &Scene, s
     }
     let Some(object) = doc::objects(map).get(r.index) else { return placed };
     let ty = doc::kind(object).unwrap_or_default();
-    if !owner::takes_owner(ty) {
+    if !cat.kind(ty).takes_owner {
         ui.weak("Islands, rocks and other scenery belong to nobody: only a base has an owner.")
-            .on_hover_text("The game gives an owner to Base_... types and to armed asteroids (Asteroid_..._Armed) only (PROVISIONAL: the engine reads it from the retail naming).");
+            .on_hover_text("The game gives an owner to the bases and the armed asteroids only: a class says so with its kind keys (kind, takes_owner) or inherits them from the class it is based on.");
         return placed;
     }
     let names = owners.names();
@@ -1108,7 +1112,7 @@ fn place_at(st: &mut State, project: &mut Project, id: &str, scene: &Scene, ty: 
             st.select_next = vec![Ref::new(Array::Objects, index)];
             st.error = None;
             st.info = format!("Placed {ty} at {:.0}, {:.0}.", at[0], at[1]);
-            st.check_after_place = owner::takes_owner(ty);
+            st.check_after_place = found.kind().takes_owner;
             if !keep_armed {
                 st.place = None;
             }
@@ -1594,7 +1598,7 @@ mod tests {
         assert_eq!(rig.map()["objects"][0]["player"], json!(1));
         assert_eq!(rig.project().undo_label(), Some("Give Base_Fort #1 to Pirates"));
         let mut scene = view2d::build_scene(&rig.map());
-        owner::label_owners(&mut scene, &rig.map(), owners.names());
+        owner::label_owners(&mut scene, &rig.map(), owners.names(), &Catalogue::default());
         assert_eq!(scene.markers[0].label, "Base_Fort #1 (Pirates)");
         assert_eq!(scene.markers[1].label, "Rock_B #2", "a rock takes no owner");
         owner::set_owner(rig.project(), "red", 0, None, owners.names()).unwrap();
@@ -1629,7 +1633,7 @@ mod tests {
             sel.add(pick);
             let (map, scene, owners) = (map.clone(), scene.clone(), owners.clone());
             let mut h = egui_kittest::Harness::new_ui(move |ui| {
-                selected_section(ui, &map, &scene, &sel, &owners);
+                selected_section(ui, &map, &scene, &sel, &owners, &Catalogue::default());
             });
             h.run();
             assert_eq!(h.query_by_label("Belongs to").is_some(), base);
@@ -1639,7 +1643,7 @@ mod tests {
         let mut sel = Selection::new();
         sel.add(0);
         let mut h = egui_kittest::Harness::new_ui(move |ui| {
-            selected_section(ui, &map, &scene, &sel, &mission);
+            selected_section(ui, &map, &scene, &sel, &mission, &Catalogue::default());
         });
         h.run();
         assert!(h.query_by_label("Belongs to").is_some());
@@ -1677,7 +1681,7 @@ mod tests {
             sel.add(pick);
             let (map, owners) = (map.clone(), owner::Owners::Map(vec![]));
             let mut h = egui_kittest::Harness::new_ui(move |ui| {
-                selected_section(ui, &map, &scene, &sel, &owners);
+                selected_section(ui, &map, &scene, &sel, &owners, &Catalogue::default());
             });
             h.run();
             assert!(h.query_by_label("x").is_some() && h.query_by_label("Height").is_some());

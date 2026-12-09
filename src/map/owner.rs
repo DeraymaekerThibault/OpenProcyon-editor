@@ -2,27 +2,28 @@
 //! "Selected" section, the owner's name in the plan's label, and the groups of the scenery browser. Names no map key: that is
 //! [`super::doc`]; what is written goes through the project as one undo step.
 //!
-//! What the engine does with `player` on an object (read in its source at the pinned engine):
-//!
-//! - `game/src/scenario/spawn.rs` `spawn_bases` and `base_owner` (skirmish and historical maps): an object with an `id` whose type
-//!   starts with `Base_`, `Island_`, or `Asteroid_` and ends with `_Armed`, and is a ship class with guns, gets guns, hit points
-//!   and boarding. A base (and an armed asteroid) belongs to `players[player].name` of the map, unless the map script's
-//!   "Setup Island" names another owner; with no player (`-1`, a missing key, or an index past the list) it belongs to nobody
-//!   ("NO PLAYER") and never fires. An `Island_` (the volcanoes) belongs to nobody whatever `player` says.
-//! - `game/src/campaign.rs` (missions): a `Base_` object no "Setup Island" rule sets up belongs to `players[player]` of the
-//!   mission's `mission.json` (a list of names), nobody without one.
-//!
-//! Which types take an owner is the engine's `authoring::takes_owner` (PROVISIONAL in the engine: read from the retail naming of the
-//! types). PROVISIONAL: a map with a `mission.json` is taken to be a mission map (its owners are the mission's players).
+//! Whether an object takes an owner from its `player` is the engine's answer for its type (`authoring::ClassKind`: its class's
+//! `takes_owner`, else the class it extends, else the type's name; PROVISIONAL in the engine): such an object belongs to the
+//! player its `player` names (the map's players, or the mission's), unless a map script's "Setup Island" names another; with no
+//! player (`-1`, a missing key, or an index past the list) it belongs to nobody and never fires. PROVISIONAL: a map with a
+//! `mission.json` is taken to be a mission map (its owners are the mission's players).
 
+use super::catalogue::Catalogue;
 use super::doc;
 use crate::edit::{Edit, pointer};
 use crate::project::Project;
 use serde_json::{Value, json};
+use std::path::Path;
 
-/// What a scenery type is (the engine's `authoring::SceneryKind`, read from the type's name as the spawner reads it; PROVISIONAL in the
-/// engine, the retail naming): the browser's groups and the plan's outline colours; and whether an object of a type takes an owner (`authoring::takes_owner`).
-pub use openprocyon::authoring::{SceneryKind as Kind, scenery_kind as kind_of, takes_owner};
+/// What a scenery type is (the engine's `authoring::SceneryKind`): the browser's groups and the plan's outline colours.
+pub use openprocyon::authoring::{ClassKind, SceneryKind as Kind};
+
+/// What an object of type `ty` is as the mod has it now, its class's unsaved edits included: the engine's `authoring::class_kind`
+/// of the class, else (no class) `ClassKind::in_root` of the overlay.
+fn kind_now(project: &Project, ty: &str) -> ClassKind {
+    let class = project.view(&crate::ships_panel::ship_rel(ty));
+    if class.is_object() { openprocyon::authoring::class_kind(&project.root, ty, &class) } else { ClassKind::in_root(&project.root, ty) }
+}
 
 /// Every kind, in the scenery browser's order.
 pub const KINDS: [Kind; 5] = [Kind::Base, Kind::Island, Kind::Asteroid, Kind::Wreck, Kind::Other];
@@ -75,12 +76,12 @@ pub fn owners(project: &mut Project, id: &str) -> Owners {
 }
 
 /// The edits that keep the owners of `map`'s objects right when player `index` (named `name`) is deleted from the list they point
-/// into: an object that takes an owner ([`takes_owner`]) owned by a later player is renumbered; one owned by `index` refuses the
-/// delete. Objects that take no owner keep their `player`, which the game ignores.
-pub fn renumber_owners(map: &Value, index: usize, name: &str) -> Result<Vec<Edit>, String> {
+/// into: an object that takes an owner (`ClassKind::in_root` of the overlay `root`) owned by a later player is renumbered; one owned
+/// by `index` refuses the delete. Objects that take no owner keep their `player`, which the game ignores.
+pub fn renumber_owners(root: &Path, map: &Value, index: usize, name: &str) -> Result<Vec<Edit>, String> {
     let mut edits = Vec::new();
     for (i, o) in doc::objects(map).iter().enumerate() {
-        let Some(what) = doc::kind(o).filter(|k| takes_owner(k)) else { continue };
+        let Some(what) = doc::kind(o).filter(|k| ClassKind::in_root(root, k).takes_owner) else { continue };
         match doc::object_player(o) {
             Some(p) if p == index as i64 => {
                 return Err(format!("{name} owns {what} (objects #{i}): give it to someone else first (select it on the map, \"Belongs to\")"));
@@ -123,10 +124,10 @@ pub fn set_owner(project: &mut Project, id: &str, index: usize, owner: Option<us
 /// Why an object of type `ty` cannot be placed on map `id` with the owner `owner` (an index into [`owners`]; `None`: nobody), if it
 /// cannot. Never stricter than the game, which leaves a base with no class or a gunless class plain scenery and only warns
 /// (`check_mod`): an owner that is no index of the owners is refused (the engine's error), and an owner is required only for a type
-/// that takes one ([`takes_owner`]) whose class is armed (the engine's `authoring::scenery_types`, `armed`): one of nobody never fires,
-/// which is surely not wanted. The class is the one the mod has now, unsaved edits included.
+/// that takes one whose class is armed (the engine's `authoring::is_armed`): one of nobody never fires, which is surely not wanted.
+/// The class is the one the mod has now, unsaved edits included.
 pub fn place_refusal(project: &mut Project, id: &str, ty: &str, owner: Option<usize>) -> Option<String> {
-    if !takes_owner(ty) {
+    if !kind_now(project, ty).takes_owner {
         return None;
     }
     let count = owners(project, id).names().len();
@@ -143,7 +144,7 @@ pub fn place_refusal(project: &mut Project, id: &str, ty: &str, owner: Option<us
 /// engine's `authoring::is_armed`.
 fn class_armed(project: &Project, ty: &str) -> bool {
     let class = project.view(&crate::ships_panel::ship_rel(ty));
-    openprocyon::authoring::is_armed(ty, Some(&class).filter(|c| c.is_object()))
+    openprocyon::authoring::is_armed(&project.root, ty, Some(&class).filter(|c| c.is_object()))
 }
 
 /// Places an object of the catalogue's type `t` at `at` on map `id` as one undo step and returns its index: [`place_refusal`] first;
@@ -155,17 +156,17 @@ pub fn place_scenery(project: &mut Project, id: &str, t: &super::catalogue::Scen
         return Err(why);
     }
     let mut entry = super::view2d::scenery_entry(t, at);
-    if takes_owner(&t.name) {
+    if kind_now(project, &t.name).takes_owner {
         entry[doc::OBJECT_PLAYER_KEY] = owner.map_or(json!(-1), |p| json!(p));
     }
     super::project::add_entry(project, id, doc::Array::Objects, entry)
 }
 
 /// The plan's label of an object that takes an owner, with the owner's name: `Base_Grant #3 (Navy)`; `None` when the object does not
-/// take one or belongs to nobody.
-pub fn owned_label(object: &Value, names: &[String], label: &str) -> Option<String> {
+/// take one (as the catalogue `cat` has its type) or belongs to nobody.
+pub fn owned_label(object: &Value, names: &[String], label: &str, cat: &Catalogue) -> Option<String> {
     let ty = doc::kind(object)?;
-    if !takes_owner(ty) {
+    if !cat.kind(ty).takes_owner {
         return None;
     }
     let p = owner_of(object, names.len())?;
@@ -173,11 +174,11 @@ pub fn owned_label(object: &Value, names: &[String], label: &str) -> Option<Stri
 }
 
 /// Adds the owner's name to the plan's label of every object that belongs to someone ([`owned_label`]).
-pub fn label_owners(scene: &mut super::view2d::Scene, map: &Value, names: &[String]) {
+pub fn label_owners(scene: &mut super::view2d::Scene, map: &Value, names: &[String], cat: &Catalogue) {
     for (m, r) in scene.markers.iter_mut().zip(&scene.refs) {
         if r.array() == doc::Array::Objects
             && let Some(o) = doc::objects(map).get(r.index)
-            && let Some(l) = owned_label(o, names, &m.label)
+            && let Some(l) = owned_label(o, names, &m.label, cat)
         {
             m.label = l;
         }
@@ -196,22 +197,11 @@ mod tests {
             {"type": "Asteroid_Rock_Armed", "player": 1},
             {"type": "Rock01", "player": 3}
         ]});
-        let e = renumber_owners(&map, 0, "A").expect("an island's player is not an owner");
+        let root = Path::new("no-such-folder");
+        let e = renumber_owners(root, &map, 0, "A").expect("an island's player is not an owner");
         assert_eq!(e.len(), 2, "the base and the armed asteroid move down; the island and the rock keep theirs");
-        assert!(renumber_owners(&map, 1, "B").unwrap_err().contains("owns Asteroid_Rock_Armed"));
-        assert!(renumber_owners(&map, 3, "D").unwrap().is_empty());
-    }
-
-    #[test]
-    fn kinds_and_owners_are_the_engines() {
-        assert_eq!(kind_of("Base_Grant"), Kind::Base);
-        assert_eq!(kind_of("Island_Large01"), Kind::Island);
-        assert_eq!(kind_of("Island04"), Kind::Island);
-        assert_eq!(kind_of("Asteroid_Big_Armed"), Kind::Asteroid);
-        assert_eq!(kind_of("Ship_Frigate_Wrecked"), Kind::Wreck);
-        assert_eq!(kind_of("Terrain_BlackHole01"), Kind::Other);
-        assert!(takes_owner("Base_Grant") && takes_owner("Asteroid_Big_Armed"));
-        assert!(!takes_owner("Island_Volcano01") && !takes_owner("Asteroid_Big") && !takes_owner("Rock"));
+        assert!(renumber_owners(root, &map, 1, "B").unwrap_err().contains("owns Asteroid_Rock_Armed"));
+        assert!(renumber_owners(root, &map, 3, "D").unwrap().is_empty());
     }
 
     #[test]
@@ -221,8 +211,9 @@ mod tests {
         assert_eq!(owner_of(&json!({"player": 5}), 2), None);
         assert_eq!(owner_of(&json!({}), 2), None);
         let names = vec!["Navy".to_string(), "Pirates".to_string()];
-        assert_eq!(owned_label(&json!({"type": "Base_A", "player": 1}), &names, "Base_A #3").as_deref(), Some("Base_A #3 (Pirates)"));
-        assert_eq!(owned_label(&json!({"type": "Base_A", "player": -1}), &names, "Base_A #3"), None);
-        assert_eq!(owned_label(&json!({"type": "Rock", "player": 0}), &names, "Rock #3"), None, "a rock takes no owner");
+        let cat = Catalogue::default();
+        assert_eq!(owned_label(&json!({"type": "Base_A", "player": 1}), &names, "Base_A #3", &cat).as_deref(), Some("Base_A #3 (Pirates)"));
+        assert_eq!(owned_label(&json!({"type": "Base_A", "player": -1}), &names, "Base_A #3", &cat), None);
+        assert_eq!(owned_label(&json!({"type": "Rock", "player": 0}), &names, "Rock #3", &cat), None, "a rock takes no owner");
     }
 }
