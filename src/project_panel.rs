@@ -12,11 +12,11 @@ use crate::project::{NewMod, Notice, Project};
 #[cfg(test)]
 use egui_kittest::kittest::Queryable;
 
-/// What the user clicked in the problems list: later packages open the file and the field. `path` is the finding's dotted path.
+/// What the user clicked in the problems list: later packages open the file and the field. `pointer` is the finding's JSON pointer.
 #[derive(Resource, Default, Clone, Debug, PartialEq, Eq)]
 pub struct Focus {
     pub rel: String,
-    pub path: String,
+    pub pointer: String,
 }
 
 /// Which tab edits the file a problem names, and what to open there.
@@ -859,7 +859,7 @@ pub fn problems_panel(ui: &mut egui::Ui, st: &mut State, focus: &mut Focus) {
 /// clicked.
 fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus, fix: Option<&Fix>) -> bool {
     let color = if f.level == Level::Error { crate::theme::DANGER } else { crate::theme::WARNING };
-    let place = finding_place(&f.file, &f.path);
+    let place = finding_place(&f.file, &f.pointer);
     let text = egui::RichText::new(if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) }).color(color);
     let mut fixed = false;
     let row = ui
@@ -876,7 +876,7 @@ fn finding_row(ui: &mut egui::Ui, f: &Finding, focus: &mut Focus, fix: Option<&F
         (false, false) => row.on_hover_text(format!("In {}, at {}. Click to go there.", f.file, f.path)),
     };
     if row.clicked() && !f.file.is_empty() {
-        *focus = Focus { rel: f.file.clone(), path: f.path.clone() };
+        *focus = Focus { rel: f.file.clone(), pointer: f.pointer.clone() };
     }
     if let Some(s) = suggestion_line(f) {
         ui.label(s);
@@ -947,12 +947,14 @@ pub fn apply_fix(st: &mut State, fix: Fix) {
 }
 
 /// Where a finding is, in the modder's words: the entry it is about (the ship, the gun or bullet, the map or mission), or the file
-/// when no tab edits it; empty for a finding about no file. The file and the field are the row's hover text.
-pub fn finding_place(file: &str, path: &str) -> String {
+/// when no tab edits it; empty for a finding about no file. `pointer` is the finding's JSON pointer. The file and the field are the
+/// row's hover text.
+pub fn finding_place(file: &str, pointer: &str) -> String {
     if file.is_empty() {
         return String::new();
     }
-    let entry = path.split('.').next().unwrap_or_default();
+    let toks = crate::edit::tokens(pointer);
+    let entry = toks.first().map_or("", String::as_str);
     match destination(file) {
         Some(Destination::ModJson) => "Mod details".into(),
         Some(Destination::Ships) => format!("Ship {}", crate::ships_panel::ship_id_of(file).unwrap_or_default()),
@@ -1196,13 +1198,9 @@ pub fn schema_named(name: &str) -> serde_json::Value {
     all.iter().find(|(n, _)| n == name).map(|(_, s)| s.clone()).unwrap_or_default()
 }
 
-/// The findings about file `rel` as form notes, located by JSON pointer (`edit::dotted_to_pointer`, PROVISIONAL until findings carry one).
+/// The findings about file `rel` as form notes, located by the finding's JSON pointer.
 pub fn notes_for(findings: &[Finding], rel: &str) -> Vec<crate::form::FieldNote> {
-    findings
-        .iter()
-        .filter(|f| f.file == rel && !f.inherited)
-        .map(|f| crate::form::FieldNote { pointer: crate::edit::dotted_to_pointer(&f.path), level: f.level, message: f.message.clone() })
-        .collect()
+    findings.iter().filter(|f| f.file == rel && !f.inherited).map(|f| crate::form::FieldNote { pointer: f.pointer.clone(), level: f.level, message: f.message.clone() }).collect()
 }
 
 #[cfg(test)]
@@ -1673,13 +1671,23 @@ mod tests {
     }
 
     #[test]
+    fn a_findings_note_is_placed_by_its_pointer_even_when_a_key_holds_a_dot() {
+        let ship = serde_json::json!({"guns": {"Mount.1/a": {"arc_dge": 90}}});
+        let found = openprocyon::authoring::unknown_key_findings(&schema_named("ship.schema.json"), &ship, "ships/S/ship.json");
+        let notes = notes_for(&found, "ships/S/ship.json");
+        assert_eq!(notes.iter().map(|n| n.pointer.as_str()).collect::<Vec<_>>(), ["/guns/Mount.1~1a/arc_dge"], "{found:#?}");
+        assert!(notes_for(&found, "ships/T/ship.json").is_empty());
+    }
+
+    #[test]
     fn a_finding_names_its_entry_first() {
-        assert_eq!(finding_place("ships/Ship_A/ship.json", "sigth"), "Ship Ship_A");
-        assert_eq!(finding_place("data/weapons/guns.json", "Gun_A.range"), "Gun Gun_A");
+        assert_eq!(finding_place("ships/Ship_A/ship.json", "/sigth"), "Ship Ship_A");
+        assert_eq!(finding_place("data/weapons/guns.json", "/Gun_A/range"), "Gun Gun_A");
+        assert_eq!(finding_place("data/weapons/guns.json", "/Gun.A~1B/range"), "Gun Gun.A/B", "a name with a dot or a slash");
         assert_eq!(finding_place("data/weapons/bullets.json", ""), "Bullets");
-        assert_eq!(finding_place("mod.json", "version"), "Mod details");
+        assert_eq!(finding_place("mod.json", "/version"), "Mod details");
         assert_eq!(finding_place("maps/red/map.json", ""), "Map red");
-        assert_eq!(finding_place("maps/red/mission.json", "rules"), "Mission red");
+        assert_eq!(finding_place("maps/red/mission.json", "/rules"), "Mission red");
         assert_eq!(finding_place("data/render/look.json", ""), "data/render/look.json");
         assert_eq!(finding_place("", ""), "");
     }

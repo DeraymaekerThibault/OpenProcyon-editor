@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::model::{self, Kind, Node, Origin};
 use crate::edit::{self, Edit};
 
-/// A finding to draw under the field it names (`pointer` is a JSON pointer; see [`edit::dotted_to_pointer`] for the engine's dotted paths).
+/// A finding to draw under the field it names (`pointer` is a JSON pointer, the engine finding's `pointer`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldNote {
     pub pointer: String,
@@ -105,7 +105,9 @@ pub fn show(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx, id: e
 /// Set, add, remove, move, rename), which is always a step of its own.
 pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx, id: egui::Id) -> (Vec<Edit>, bool) {
     let root = Node::from_schema(schema);
-    let unknown = openprocyon::authoring::unknown_keys(schema, doc).into_iter().map(|(p, keys)| (edit::dotted_to_pointer(&p), keys)).collect();
+    // the same keys in the same order: the findings carry the JSON pointer (unambiguous), `unknown_keys` the keys listed there
+    let pointers = openprocyon::authoring::unknown_key_findings(schema, doc, "").into_iter().map(|f| f.pointer);
+    let unknown = pointers.zip(openprocyon::authoring::unknown_keys(schema, doc)).map(|(p, (_, keys))| (p, keys)).collect();
     let focus_key = id.with("focus");
     let last: Option<String> = ui.data(|d| d.get_temp(focus_key));
     let fresh = ctx.focus.is_some() && last.as_deref() != ctx.focus;
@@ -954,7 +956,9 @@ mod tests {
         let unknown = openprocyon::authoring::unknown_keys(&s, &ship);
         let sigth = unknown.iter().find(|(p, _)| p == "sigth").expect("the typo is reported");
         assert!(sigth.1.iter().any(|k| k == "sight"), "known keys are offered");
-        let ptr = edit::dotted_to_pointer(&sigth.0);
+        let found = openprocyon::authoring::unknown_key_findings(&s, &ship, "");
+        let ptr = found.iter().find(|f| f.path == "sigth").expect("the typo is a finding too").pointer.clone();
+        assert_eq!(ptr, "/sigth");
         let (parent, key) = model::split_pointer(&ptr).unwrap();
         let mut doc = ship.clone();
         let edits = model::rename_key(&parent, doc.pointer(&parent).unwrap(), &key, "sight");

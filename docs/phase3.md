@@ -52,7 +52,8 @@ coalesces them (P3), buttons do not (the form says which it returned).
 Engine requirements:
 
 - `Finding.path` is a dotted path (`guns.Gun_A.arc_deg`, `engines[0].fx`), ambiguous for keys holding `.` or `[` or made of digits.
-  Requirement: a JSON pointer in `Finding` (the editor converts, PROVISIONAL: `edit::dotted_to_pointer`).
+  Requirement: a JSON pointer in `Finding`. Done: the editor uses `Finding.pointer` (and `unknown_key_findings` for the form's
+  unknown keys); its dotted-path conversion is gone.
 - `unknown_keys` returns the keys known at that place but no nearest one; `check_mod` findings carry `suggestion`. Requirement: the
   nearest key from `unknown_keys` too (the form lists all, unranked).
 - `beam` (guns), `blast`, `mine`, `travel_snd` (bullets) are untyped in the schemas, so the form edits them as raw JSON. Requirement:
@@ -330,7 +331,7 @@ For the engine's `authoring` API, in the order they block the editor most:
 Requirements 1, 3 (merge rule and `extends` parent), 6, 7 and 9 are implemented on the engine branch `ccr-6c36e1b6-zoviru` (commit
 `4a5b1a9`: `Finding.pointer`, `unknown_key_findings`, `merge_rule` / `extends_parent` / `MERGED`, `game_to_bevy` / `bevy_to_game` /
 `mount_rotation` / `mount_rot`, crew nodes as `CrewNode` points of `derive::Facts`, `crew_kind` / `CREW_KINDS`), not merged yet. Once
-it is, the editor drops its PROVISIONAL mirrors (`edit::dotted_to_pointer` for findings, `project::merge_kind`'s path list,
+it is, the editor drops its PROVISIONAL mirrors (`edit::dotted_to_pointer` for findings: dropped, `project::merge_kind`'s path list,
 `ship_view::coords` inverse and `mount_rotation`, the crew kind list) and draws the model's crew nodes.
 
 1. A JSON pointer in every `Finding` (the dotted `path` is ambiguous). (P2)

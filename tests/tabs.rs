@@ -512,7 +512,7 @@ fn the_problems_panel_shows_the_findings_check_mod_json_prints() {
     assert!(texts.contains(&format!("Problems: {errors} error{}, {warnings} warning{}", s(errors), s(warnings))), "the counts are the command's: {texts:?}");
     for f in findings.iter().filter(|f| !f.inherited) {
         // the entry first; the file and the field are in the hover text
-        let place = project_panel::finding_place(&f.file, &f.path);
+        let place = project_panel::finding_place(&f.file, &f.pointer);
         let line = if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) };
         assert!(texts.contains(&line), "the finding {line:?} is listed with the command's wording: {texts:?}");
     }

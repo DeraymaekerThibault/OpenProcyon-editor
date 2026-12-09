@@ -12,7 +12,7 @@ use openprocyon::data::derive;
 use serde_json::{Value, json};
 
 use crate::compare;
-use crate::edit::{dotted_to_pointer, escape};
+use crate::edit::escape;
 use crate::project::{Doc, DocKind, Project};
 use crate::project_panel::{self, Focus};
 use crate::ship_view::{Loaded, ShipView};
@@ -660,7 +660,7 @@ impl State {
     pub fn take_focus(&mut self, focus: &Focus) -> bool {
         let Some(id) = ship_id_of(&focus.rel) else { return false };
         self.selected = Some(id.to_string());
-        self.focus = Some(dotted_to_pointer(&focus.path));
+        self.focus = Some(focus.pointer.clone());
         true
     }
 }
@@ -1556,8 +1556,8 @@ mod tests {
     #[test]
     fn focus_from_the_problems_list_selects_the_ship_and_the_field() {
         let mut st = State::default();
-        assert!(!st.take_focus(&Focus { rel: "data/weapons/guns.json".into(), path: "G.range".into() }));
-        assert!(st.take_focus(&Focus { rel: ship_rel("Ship_A"), path: "guns.M1.arc_deg".into() }));
+        assert!(!st.take_focus(&Focus { rel: "data/weapons/guns.json".into(), pointer: "/G/range".into() }));
+        assert!(st.take_focus(&Focus { rel: ship_rel("Ship_A"), pointer: "/guns/M1/arc_deg".into() }));
         assert_eq!((st.selected.as_deref(), st.focus.as_deref()), (Some("Ship_A"), Some("/guns/M1/arc_deg")));
     }
 

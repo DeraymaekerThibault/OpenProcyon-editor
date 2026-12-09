@@ -387,7 +387,9 @@ pub struct ModFinding {
     /// A warning the base game's own files have too (`"inherited": true` in the JSON): not the mod's, never blocks.
     pub inherited: bool,
     pub file: String,
+    /// The dotted path, for people, and the same place as a JSON pointer (empty from a game that does not write one yet).
     pub path: String,
+    pub pointer: String,
     pub message: String,
 }
 
@@ -445,6 +447,7 @@ pub fn parse_mod_check(output: &str) -> Result<ModCheck, String> {
             inherited: f["inherited"].as_bool().unwrap_or(false) && f["level"] != "error",
             file: text(f, "file"),
             path: text(f, "path"),
+            pointer: text(f, "pointer"),
             message: text(f, "message"),
         })
         .collect();
