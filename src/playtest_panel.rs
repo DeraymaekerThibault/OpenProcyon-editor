@@ -253,7 +253,7 @@ fn choices_now(project: &crate::project::Project) -> Choices {
     // the ship the player sails: a ship class, not a base's or an island's
     let mut ships: Vec<Choice> = crate::ships_panel::project_ship_ids(project)
         .into_iter()
-        .filter(|id| crate::ships_panel::is_ship_class(id))
+        .filter(|id| crate::ships_panel::is_ship_class(project, id))
         .map(|id| {
             let tag = match (in_mod.contains(&id), original.contains(&id)) {
                 (true, true) => "changed",

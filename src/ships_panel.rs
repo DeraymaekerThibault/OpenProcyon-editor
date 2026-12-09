@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::{ResMut, Resource};
 use bevy_egui::egui;
-use openprocyon::authoring::{ModEntry, SceneryKind, read_merged};
+use openprocyon::authoring::{ClassRole, ModEntry, SceneryKind, read_merged};
 use openprocyon::data::derive;
 use serde_json::{Value, json};
 
@@ -65,42 +65,84 @@ pub fn ship_id_of(rel: &str) -> Option<&str> {
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
 }
 
-/// The kinds of ship class the tab lists apart, in the list's order: ships (a class the engine's `authoring::scenery_kind` calls no
-/// scenery: [`SceneryKind::Other`]), then the classes of scenery objects (bases, islands, asteroids, wrecks).
-/// PROVISIONAL: the engine's kind goes by the start of the class's name (the retail naming); there is no "is a ship" answer.
-pub const CLASS_KINDS: [SceneryKind; 5] = [SceneryKind::Other, SceneryKind::Base, SceneryKind::Island, SceneryKind::Asteroid, SceneryKind::Wreck];
+/// The kinds of ship class the tab lists apart, in the list's order: ships, then the classes of scenery objects (bases, islands,
+/// asteroids, wrecks, and other scenery: a class the loader draws with a scenery model whose name the spawner does not read), as the
+/// engine's `authoring::class_role` tells them.
+pub const CLASS_ROLES: [ClassRole; 6] = [
+    ClassRole::Ship,
+    ClassRole::Scenery(SceneryKind::Base),
+    ClassRole::Scenery(SceneryKind::Island),
+    ClassRole::Scenery(SceneryKind::Asteroid),
+    ClassRole::Scenery(SceneryKind::Wreck),
+    ClassRole::Scenery(SceneryKind::Other),
+];
 
-/// The word for the classes of `kind` in the list's kind switch.
-pub fn kind_word(kind: SceneryKind) -> &'static str {
-    match kind {
-        SceneryKind::Other => "Ships",
-        SceneryKind::Base => "Bases",
-        SceneryKind::Island => "Islands",
-        SceneryKind::Asteroid => "Asteroids",
-        SceneryKind::Wreck => "Wrecks",
+/// The word for the classes of `role` in the list's kind switch.
+pub fn role_word(role: ClassRole) -> &'static str {
+    match role {
+        ClassRole::Ship => "Ships",
+        ClassRole::Scenery(SceneryKind::Base) => "Bases",
+        ClassRole::Scenery(SceneryKind::Island) => "Islands",
+        ClassRole::Scenery(SceneryKind::Asteroid) => "Asteroids",
+        ClassRole::Scenery(SceneryKind::Wreck) => "Wrecks",
+        ClassRole::Scenery(SceneryKind::Other) => "Other scenery",
     }
 }
 
-/// The kind of the ship class `id` (the engine's `authoring::scenery_kind`).
-pub fn class_kind(id: &str) -> SceneryKind {
-    openprocyon::authoring::scenery_kind(id)
+/// What each ship class is ([`CLASS_ROLES`]), by id.
+pub type Roles = std::rc::Rc<std::collections::HashMap<String, ClassRole>>;
+
+/// The role of `id` in `roles`; a class not in it (made since) is a ship until the roles are asked again.
+pub fn role_of(roles: &Roles, id: &str) -> ClassRole {
+    roles.get(id).copied().unwrap_or(ClassRole::Ship)
 }
 
-/// Whether the class `id` is a ship (sails, is placed as a ship), not the class of a scenery object (a base, an island, an asteroid,
-/// a wreck), which a map places through the scenery browser. PROVISIONAL: any class [`class_kind`] calls no scenery is taken for a ship.
-pub fn is_ship_class(id: &str) -> bool {
-    class_kind(id) == SceneryKind::Other
+/// The engine's `authoring::class_role` of each class of the open project, for its merged `ship.json` (the open document, saved or
+/// not, else the overlay's file). Memoised by the project's cache key ([`crate::memo`]): asked once per change, not per frame.
+pub fn project_class_roles(project: &Project) -> Roles {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, Roles> = Default::default();
+    }
+    MEMO.with(|m| {
+        m.get(project.cache_key(), || {
+            let ship = |id: &str| {
+                let rel = ship_rel(id);
+                project.doc(&rel).map(|d| d.edited.clone()).or_else(|| read_merged(&project.root, &rel).ok()).unwrap_or(Value::Null)
+            };
+            std::rc::Rc::new(project_ship_ids(project).into_iter().map(|id| (id.clone(), openprocyon::authoring::class_role(&project.root, &id, &ship(&id)))).collect())
+        })
+    })
 }
 
-/// The kinds the list can show and how many of `rows` each has: ships always, another kind when it has a class.
-pub fn kind_counts(rows: &[ShipRow]) -> Vec<(SceneryKind, usize)> {
-    CLASS_KINDS.iter().map(|k| (*k, rows.iter().filter(|r| class_kind(&r.id) == *k).count())).filter(|(k, n)| *n > 0 || *k == SceneryKind::Other).collect()
+/// [`project_class_roles`] of the player's import (no mod open), memoised as [`import_ship_ids`].
+pub fn import_class_roles(import: &Path) -> Roles {
+    thread_local! {
+        static MEMO: crate::memo::Memo<(PathBuf, Option<std::time::SystemTime>), Roles> = Default::default();
+    }
+    MEMO.with(|m| {
+        m.get((import.to_path_buf(), mtime(&import.join("ships"))), || {
+            let role = |id: &str| openprocyon::authoring::class_role(import, id, &read_merged(import, &ship_rel(id)).unwrap_or(Value::Null));
+            std::rc::Rc::new(list_ship_ids(import).into_iter().map(|id| (id.clone(), role(&id))).collect())
+        })
+    })
+}
+
+/// Whether the class `id` of the project is a ship (sails, is placed as a ship), not the class of a scenery object (a base, an
+/// island, an asteroid, a wreck, other scenery), which a map places through the scenery browser.
+pub fn is_ship_class(project: &Project, id: &str) -> bool {
+    role_of(&project_class_roles(project), id) == ClassRole::Ship
+}
+
+/// The kinds the list can show and how many of `rows` each has (`roles`: [`project_class_roles`]): ships always, another kind when
+/// it has a class.
+pub fn kind_counts(rows: &[ShipRow], roles: &Roles) -> Vec<(ClassRole, usize)> {
+    CLASS_ROLES.iter().map(|k| (*k, rows.iter().filter(|r| role_of(roles, &r.id) == *k).count())).filter(|(k, n)| *n > 0 || *k == ClassRole::Ship).collect()
 }
 
 /// The kind the list shows when `wanted` was picked and `kinds` ([`kind_counts`]) are there: `wanted`, or ships when it has no class
 /// left (its last one deleted, another mod opened), so the list is not left empty with its switch hidden.
-pub fn shown_kind(kinds: &[(SceneryKind, usize)], wanted: SceneryKind) -> SceneryKind {
-    if kinds.iter().any(|(k, _)| *k == wanted) { wanted } else { SceneryKind::Other }
+pub fn shown_kind(kinds: &[(ClassRole, usize)], wanted: ClassRole) -> ClassRole {
+    if kinds.iter().any(|(k, _)| *k == wanted) { wanted } else { ClassRole::Ship }
 }
 
 /// Every ship id with a `ships/<id>/ship.json` below `root`, sorted: the engine's `authoring::ship_classes` (the loader's own list).
@@ -692,8 +734,8 @@ pub struct State {
     schema: Option<Value>,
     /// Edit the mounts of fixed guns in the form too (off: listed read-only above it, [`crate::ship_view::guns`]).
     pub edit_fixed: bool,
-    /// Which kind of class the list shows ([`CLASS_KINDS`]); `None`: ships.
-    pub kind: Option<SceneryKind>,
+    /// Which kind of class the list shows ([`CLASS_ROLES`]); `None`: the selected class's kind (ships with none selected).
+    pub kind: Option<ClassRole>,
     /// The ship being asked about in the delete window, and what the window shows.
     pub confirm: Option<(String, crate::delete::Confirm)>,
     /// The document of a ship just deleted: the 3D view lets go of it ([`release_view`], called by the editor).
@@ -703,15 +745,15 @@ pub struct State {
 }
 
 impl State {
-    /// Selects the class `id`, and shows its kind in the list.
+    /// Selects the class `id`, and shows its kind in the list (the tab looks the kind up when it next draws).
     pub fn select(&mut self, id: &str) {
-        self.kind = Some(class_kind(id));
+        self.kind = None;
         self.selected = Some(id.to_string());
     }
 
     /// The kind of class the list shows.
-    pub fn kind(&self) -> SceneryKind {
-        self.kind.unwrap_or(SceneryKind::Other)
+    pub fn kind(&self) -> ClassRole {
+        self.kind.unwrap_or(ClassRole::Ship)
     }
 
     /// Forgets the selected ship (another mod was opened: its form is not the new mod's).
@@ -762,9 +804,14 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         None => listing.clone(),
     };
     let all_rows = ship_rows(&listing, entry.as_ref(), &unsaved, &original, "");
-    let kinds = kind_counts(&all_rows);
-    st.kind = Some(shown_kind(&kinds, st.kind()));
-    let rows: Vec<ShipRow> = all_rows.into_iter().filter(|r| class_kind(&r.id) == st.kind()).collect();
+    let roles = match &ps.project {
+        Some(p) => project_class_roles(p),
+        None => import_class_roles(&root),
+    };
+    let kinds = kind_counts(&all_rows, &roles);
+    let wanted = st.kind.or_else(|| st.selected.as_deref().map(|s| role_of(&roles, s))).unwrap_or(ClassRole::Ship);
+    st.kind = Some(shown_kind(&kinds, wanted));
+    let rows: Vec<ShipRow> = all_rows.into_iter().filter(|r| role_of(&roles, &r.id) == st.kind()).collect();
     // The list on the left and the form on the right, each with its own scroll area at the height left in the window, so the form
     // starts at the top and uses the width.
     let height = (remaining_height(ui) - 8.0).max(300.0);
@@ -810,7 +857,7 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
 }
 
 /// The left column of the tab: filter, the ship list and "New ship..." (its messages go to the window's status line).
-fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], kinds: &[(SceneryKind, usize)], rows: &[ShipRow], height: f32) {
+fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String], kinds: &[(ClassRole, usize)], rows: &[ShipRow], height: f32) {
     if ps.project.is_none() {
         ui.weak("No mod open: the game's own ships, read-only.");
     }
@@ -818,7 +865,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     if kinds.len() > 1 {
         ui.horizontal_wrapped(|ui| {
             for (k, n) in kinds {
-                if ui.selectable_label(st.kind() == *k, format!("{} ({n})", kind_word(*k))).clicked() {
+                if ui.selectable_label(st.kind() == *k, format!("{} ({n})", role_word(*k))).clicked() {
                     st.kind = Some(*k);
                 }
             }
@@ -1109,7 +1156,7 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             ui.label(word).on_hover_text(hover);
             let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
             egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
-                for id in listing.iter().filter(|i| is_ship_class(i)) {
+                for id in listing.iter().filter(|i| ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))) {
                     ui.selectable_value(&mut st.new_parent, id.clone(), id);
                 }
             });

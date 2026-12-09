@@ -99,17 +99,20 @@ fn ship_types_come_from_the_overlay_and_the_mod() {
     let (p, _) = opened("types");
     let t = ships::ship_types(&p);
     assert_eq!(t, ["Mine_Own", "Ship_A", "Ship_B"], "a base's class is no ship to place");
-    // the Ships tab lists every class, ships and bases apart
-    let all = openprocyon_editor::ships_panel::project_ship_ids(&p);
+    // the Ships tab lists every class, ships and bases apart (the engine's `authoring::class_role`)
+    use openprocyon::authoring::{ClassRole, SceneryKind};
+    use openprocyon_editor::ships_panel::{kind_counts, project_class_roles, project_ship_ids, role_word, ship_rows, shown_kind};
+    let all = project_ship_ids(&p);
     assert!(all.contains(&"Base_Navy".to_string()));
-    let rows = openprocyon_editor::ships_panel::ship_rows(&all, None, &[], &[], "");
-    use openprocyon::authoring::SceneryKind;
-    assert_eq!(openprocyon_editor::ships_panel::kind_counts(&rows), [(SceneryKind::Other, 3), (SceneryKind::Base, 1)]);
-    assert_eq!(openprocyon_editor::ships_panel::kind_word(SceneryKind::Base), "Bases");
+    let rows = ship_rows(&all, None, &[], &[], "");
+    let roles = project_class_roles(&p);
+    let base = ClassRole::Scenery(SceneryKind::Base);
+    assert_eq!(kind_counts(&rows, &roles), [(ClassRole::Ship, 3), (base, 1)]);
+    assert_eq!(role_word(base), "Bases");
     // a kind with no class left falls back to ships (else the list is empty and its switch hidden)
-    let kinds = openprocyon_editor::ships_panel::kind_counts(&rows);
-    assert_eq!(openprocyon_editor::ships_panel::shown_kind(&kinds, SceneryKind::Base), SceneryKind::Base);
-    assert_eq!(openprocyon_editor::ships_panel::shown_kind(&kinds, SceneryKind::Island), SceneryKind::Other);
+    let kinds = kind_counts(&rows, &roles);
+    assert_eq!(shown_kind(&kinds, base), base);
+    assert_eq!(shown_kind(&kinds, ClassRole::Scenery(SceneryKind::Island)), ClassRole::Ship);
     assert!(ships::unknown_type(&t, "Ship_Z") && !ships::unknown_type(&t, "Ship_A"));
     // a mission that already places a base's class: known, not flagged as dropped
     assert!(!ships::unknown_type(&all, "Base_Navy") && ships::unknown_type(&all, "Ship_Z"));
@@ -349,14 +352,33 @@ fn a_retail_mission_is_saved_as_a_diff_and_unkeyed_lists_refuse() {
     assert_eq!(read_merged(&p.root, M1).unwrap(), want, "the engine's overlay agrees with the document");
 }
 
+/// A class whose name the spawner does not read but that the loader draws with a scenery model (no hull model of its own) is
+/// scenery, listed apart as "Other scenery" and offered by no ship picker.
 #[test]
-fn the_picker_lists_ships_first_and_a_new_ship_starts_as_a_ship_of_the_humans_side() {
-    let types: Vec<String> = ["Asteroid_Large_Armed", "Base_Navy", "Island_A", "Ship_A", "Ship_B"].map(String::from).to_vec();
-    assert_eq!(ships::picker_order(&types), ["Ship_A", "Ship_B", "Base_Navy", "Island_A", "Asteroid_Large_Armed"]);
+fn a_class_drawn_with_a_scenery_model_is_other_scenery() {
+    let (_root, assets, m) = setup("otherscenery");
+    put(&assets, "ships/Pillar/ship.json", &json!({"points": 0, "scene": "Pillar"}));
+    let glb = assets.join("models/scenery/Pillar.glb");
+    std::fs::create_dir_all(glb.parent().unwrap()).unwrap();
+    std::fs::write(&glb, b"x").unwrap();
+    let p = Project::open(&m, Some(assets)).unwrap();
+    use openprocyon::authoring::{ClassRole, SceneryKind};
+    use openprocyon_editor::ships_panel::{is_ship_class, kind_counts, project_class_roles, project_ship_ids, role_word, ship_rows};
+    let other = ClassRole::Scenery(SceneryKind::Other);
+    let rows = ship_rows(&project_ship_ids(&p), None, &[], &[], "");
+    assert_eq!(kind_counts(&rows, &project_class_roles(&p)), [(ClassRole::Ship, 3), (ClassRole::Scenery(SceneryKind::Base), 1), (other, 1)]);
+    assert_eq!(role_word(other), "Other scenery");
+    assert!(!is_ship_class(&p, "Pillar") && is_ship_class(&p, "Ship_A"));
+    assert_eq!(ships::ship_types(&p), ["Mine_Own", "Ship_A", "Ship_B"]);
+}
+
+#[test]
+fn a_new_ship_starts_as_a_ship_of_the_humans_side() {
+    let types: Vec<String> = ["Ship_A", "Ship_B"].map(String::from).to_vec();
     // the human is Hero; no ships yet: the mod's own ship, else the first Ship_ of the import
     let m = json!({"players": ["Raiders", "Hero"], "player_start": {"name": "Hero"}, "ships": []});
     assert_eq!(ships::new_ship_defaults(&m, &types, &[]), Some(("Ship_A".to_string(), "Hero".to_string())));
-    assert_eq!(ships::new_ship_defaults(&m, &types, &["Ship_B".to_string(), "Island_A".to_string()]), Some(("Ship_B".to_string(), "Hero".to_string())));
+    assert_eq!(ships::new_ship_defaults(&m, &types, &["Island_A".to_string(), "Ship_B".to_string()]), Some(("Ship_B".to_string(), "Hero".to_string())));
     // Hero already has a ship: the next one is of the same class; another player's ship does not count
     let m = json!({"players": ["Raiders", "Hero"], "player_start": {"name": "Hero"}, "ships": [
         {"id": 1, "type": "Ship_B", "group": "Hero"}, {"id": 2, "type": "Ship_A", "group": "Raiders"}]});
