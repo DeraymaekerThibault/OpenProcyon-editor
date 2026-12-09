@@ -576,7 +576,7 @@ pub struct Browser {
     /// What the last "Import scenery model (.glb)..." did: the name added, or why not.
     pub note: Option<Result<String, String>>,
     /// Whom a base placed next belongs to ("Belongs to" under the preview of a type that takes an owner): an index into the map's
-    /// owners; `None` until picked, and a base is not placed without one ([`super::owner::place_refusal`]).
+    /// owners; `None` for nobody, which an armed base is not placed with ([`super::owner::place_refusal`]).
     pub owner: Option<usize>,
 }
 
@@ -680,16 +680,17 @@ fn owner_row(ui: &mut egui::Ui, br: &mut Browser, owners: &[String]) {
     }
     ui.horizontal(|ui| {
         ui.label("Belongs to");
-        let text = br.owner.and_then(|p| owners.get(p)).map_or("(pick an owner)", String::as_str);
+        let text = br.owner.and_then(|p| owners.get(p)).map_or("nobody", String::as_str);
         let r = ui.add_enabled_ui(!owners.is_empty(), |ui| {
             egui::ComboBox::from_id_salt("browser-base-owner").selected_text(text).width(160.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut br.owner, None, "nobody");
                 for (i, n) in owners.iter().enumerate() {
                     ui.selectable_value(&mut br.owner, Some(i), n);
                 }
             })
         });
         let hover = format!(
-            "Whose side {ty} fights for: a base is placed only with an owner, and only when its ship class has guns (\"New base\" on the Ships tab). Written as the object's player"
+            "Whose side {ty} fights for, written as the object's player. A base whose ship class has guns needs one (of nobody it never fires); one with no guns is plain scenery and may belong to nobody"
         );
         if owners.is_empty() {
             r.response.on_disabled_hover_text("The map has no players yet: add one with \"Player\" in the Add group.");

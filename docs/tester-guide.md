@@ -173,7 +173,8 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
    `Base_Fort`, pick a race, click "New base from your own model (.glb)..." and pick a `.glb` you made. `Base_Fort` is selected.
 2. "3D view": your model is drawn. Pick a gun, "Add gun", click the model; "Add boarding point", click the model. Save.
 3. Maps tab: a new map, one player ("Player" in the Add group). "Scenery...", click `Base_Fort`; click the plan without choosing
-   "Belongs to" first: refused, nothing placed. Choose the player in "Belongs to", click the plan: placed, with an id.
+   "Belongs to" first ("nobody"): refused, nothing placed. Choose the player in "Belongs to", click the plan: placed, with an id.
+   (A base with no guns may be placed for nobody: the problems list then shows the game's warning about it.)
 4. Save and Check: no error, and no warning about `Base_Fort`.
 
 ## Report back

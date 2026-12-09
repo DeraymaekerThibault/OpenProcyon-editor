@@ -196,16 +196,32 @@ mod tests {
         assert!(own_base_models(&p).is_empty(), "the model has its class now");
 
         // the 3D ship view opens it, drawn with its scenery model
+        let line = |f: &openprocyon::authoring::Finding| format!("{:?} {}: {}: {}", f.level, f.file, f.path, f.message);
         let (mut view, mut link) = (ShipView::default(), crate::ships_panel::Linked::default());
         crate::ships_panel::show_in_3d(&p, "Base_Fort", &mut view, &mut link).unwrap();
         assert!(view.facts.as_ref().is_some_and(|f| f.layers.iter().any(|l| l.name == "Hull_Fort")), "the scenery model is drawn");
 
-        // a map with a player; the base without guns is not placed
+        // a map with a player. A base with no guns, or with no class, is plain scenery to the game, which only warns: it is placed,
+        // of nobody, and the mod check has the engine's warnings about it and nothing else
         crate::map::project::new_map(&mut p, "fortmap").unwrap();
         crate::map::players::add_player(&mut p, "fortmap", None, Some([0.0, 0.0])).unwrap();
         let t = crate::map::catalogue::scan(&p.root).find("Base_Fort").cloned().expect("the browser lists the base");
-        let err = crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], Some(0)).unwrap_err();
-        assert!(err.contains("no ship class with guns"), "{err}");
+        let bare = crate::map::catalogue::SceneryType { name: "Base_Bare".into(), ..Default::default() };
+        let gunless = crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], None).unwrap();
+        crate::map::owner::place_scenery(&mut p, "fortmap", &bare, [-100.0, 50.0], None).unwrap();
+        let map = crate::map::project::merged_view(&p, "fortmap").unwrap().clone();
+        assert_eq!(map["objects"][gunless]["player"], json!(-1), "nobody, as the original maps write it");
+        assert!(crate::map::owner::place_refusal(&mut p, "fortmap", "Base_Fort", Some(9)).is_some_and(|e| e.contains("not one of")), "an owner out of range stays refused");
+        assert!(p.save().errors.is_empty());
+        let found = openprocyon::authoring::check_mod(&m, Some(&assets));
+        let errors: Vec<String> = found.iter().filter(|f| f.level == Level::Error).map(line).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let mut about: Vec<String> = found.iter().filter(|f| f.file.contains("fortmap")).map(|f| f.message.clone()).collect();
+        about.sort();
+        assert_eq!(about.len(), 2, "{about:#?}");
+        assert!(about.iter().any(|w| w.contains("'Base_Bare' is no ship class")) && about.iter().any(|w| w.contains("'Base_Fort' has no `guns`")), "{about:#?}");
+        p.undo();
+        p.undo();
 
         // a gun mount (gun picked first) and a boarding point, through the view's actions and into the undo stack
         view.new_gun = "Gun_T".into();
@@ -218,7 +234,7 @@ mod tests {
         let class = p.doc(&ship_rel("Base_Fort")).unwrap().edited.clone();
         assert_eq!(class["boarding"], json!([[1.0, 0.5, 0.25]]));
 
-        // placed: refused without an owner, then with one; it gets an id
+        // armed now: refused without an owner, then placed with one; it gets an id
         let err = crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], None).unwrap_err();
         assert!(err.contains("Pick whom"), "{err}");
         let at = crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], Some(0)).unwrap();
@@ -230,7 +246,6 @@ mod tests {
         let report = p.save();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         let found = openprocyon::authoring::check_mod(&m, Some(&assets));
-        let line = |f: &openprocyon::authoring::Finding| format!("{:?} {}: {}: {}", f.level, f.file, f.path, f.message);
         let errors: Vec<String> = found.iter().filter(|f| f.level == Level::Error).map(line).collect();
         assert!(errors.is_empty(), "{errors:#?}");
         let about: Vec<String> = found.iter().filter(|f| f.message.contains("base") || f.message.contains("Base_Fort") || f.file.contains("Base_Fort")).map(line).collect();

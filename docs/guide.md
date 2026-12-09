@@ -327,7 +327,7 @@ You can also click an original map and change it; your mod then saves only what 
    in groups: "Your mod's models" first, then "Bases", "Islands", "Asteroids", "Wrecks" and "Other" (the group comes from the
    type's name). Type in "search" to find a type. Next to each name: how many of your maps use it, whether it has dock points,
    and "no collision" when ships would sail through it.
-2. Click a name. For a base, also choose whom it belongs to in "Belongs to" under its picture (see "Make a base"). The window shows the model from above at true size (lighter is higher), with its size in units; the cross is the
+2. Click a name. For a base, also choose whom it belongs to in "Belongs to" under its picture (an armed base needs an owner; see "Make a base"). The window shows the model from above at true size (lighter is higher), with its size in units; the cross is the
    point that lands where you click.
 3. Move the pointer over the plan: the type's outline follows it, at true size, where a click would put it. Click to place it.
    Hold Shift while clicking to place more than one; Esc stops. Click the name again to place another.
@@ -382,8 +382,10 @@ points from it.
 5. Save, then place it on a map (below).
 
 To place a base, pick it in the Scenery window as any scenery, then choose "Belongs to" under its picture: the player whose side
-it fights for. A base is not placed without an owner, nor when its ship class has no guns: the click says why and nothing is
-added. A placed base gets an id, so script rules and end conditions can name it. (PROVISIONAL: which names make a base is the
+it fights for, or "nobody". A base whose ship class has guns is not placed for nobody (it would never fire): the click says why
+and nothing is added. A base with no ship class, or one with no guns, is plain scenery to the game (some of your game's own maps
+have such bases): it is placed, for nobody if you like, and the problems list then shows the game's warning about it. A placed
+base gets an id, so script rules and end conditions can name it. (PROVISIONAL: which names make a base is the
 engine's reading of the original's type names.)
 
 ### Players and starts

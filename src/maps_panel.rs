@@ -35,6 +35,8 @@ const HANDLE_DIST: f32 = 36.0;
 pub struct State {
     /// The map shown (its id); it is open in the project.
     pub map: Option<String>,
+    /// A base was just placed: run the mod check, so the problems list shows the engine's warnings about it.
+    check_after_place: bool,
     maps: Vec<MapEntry>,
     maps_stale: bool,
     view: PlanView,
@@ -94,6 +96,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             map: None,
+            check_after_place: false,
             seen_dirty: 0,
             list_filter: String::new(),
             maps: vec![],
@@ -214,6 +217,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State) {
         return;
     };
     body(ui, st, project);
+    // a base was placed: the mod check shows what the engine says of it (a base with no class or no guns is only warned about)
+    if std::mem::take(&mut st.check_after_place) {
+        ps.check();
+    }
     delete_window(ui.ctx(), st, ps);
 }
 
@@ -1100,6 +1107,7 @@ fn place_at(st: &mut State, project: &mut Project, id: &str, scene: &Scene, ty: 
             st.select_next = vec![Ref::new(Array::Objects, index)];
             st.error = None;
             st.info = format!("Placed {ty} at {:.0}, {:.0}.", at[0], at[1]);
+            st.check_after_place = owner::takes_owner(ty);
             if !keep_armed {
                 st.place = None;
             }
