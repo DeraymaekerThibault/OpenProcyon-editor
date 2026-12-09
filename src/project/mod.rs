@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use openprocyon::authoring::{ENGINE_VERSION, ModEntry, ModReport, read_merged, to_json_string};
+use openprocyon::modding::{MOD_FORMAT, parse_version};
 use serde_json::{Value, json};
 
 use crate::edit::{self, Edit};
@@ -193,6 +194,17 @@ pub struct SaveReport {
     /// Changes a mod file cannot express (a removed inherited key), with the file named.
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+    /// `mod.json` `game_version` was missing or older than this editor's engine and the save set it to [`ENGINE_VERSION`].
+    pub raised: bool,
+}
+
+/// The open mod was made for a newer OpenProcyon than this editor's engine ([`Project::too_new`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TooNew {
+    /// The banner: what made it and what to do.
+    pub text: String,
+    /// Its `format` is higher than the engine reads: saving is refused (it would drop what this version does not know).
+    pub refuse_save: bool,
 }
 
 /// What a new mod is made with.
@@ -352,6 +364,23 @@ impl Project {
         let meta = self.doc("mod.json").map(|d| &d.edited);
         let named = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         named("name").or_else(|| named("id")).unwrap_or_else(|| self.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+    }
+
+    /// `mod.json` `game_version` newer than this editor's engine, or `format` higher than the engine reads (the engine's
+    /// `modding::parse_version` and `MOD_FORMAT`, read as leniently as the engine: a wrong type counts as absent). `None`: neither.
+    pub fn too_new(&self) -> Option<TooNew> {
+        let meta = &self.doc("mod.json")?.edited;
+        let made = meta.get("game_version").and_then(Value::as_str).filter(|v| matches!((parse_version(v), parse_version(ENGINE_VERSION)), (Some(m), Some(e)) if m > e));
+        let format = meta.get("format").and_then(Value::as_u64).and_then(|f| u32::try_from(f).ok()).filter(|f| *f > MOD_FORMAT);
+        if made.is_none() && format.is_none() {
+            return None;
+        }
+        let mut text = made.map_or(String::new(), |v| format!("Made with OpenProcyon {v}; this editor is {ENGINE_VERSION}. "));
+        text += &match format {
+            Some(f) => format!("The mod is format {f}; this editor reads format {MOD_FORMAT}. Update the editor: saving is off, as it would lose what this version doesn't know."),
+            None => "Update the editor before editing: saving may lose what this version doesn't know.".into(),
+        };
+        Some(TooNew { text, refuse_save: format.is_some() })
     }
 
     /// The engine's report entry for this mod.
@@ -663,6 +692,31 @@ impl Project {
     /// equal in meaning to the one on disk is not written.
     pub fn save(&mut self) -> SaveReport {
         let mut report = SaveReport::default();
+        if let Some(t) = self.too_new().filter(|t| t.refuse_save) {
+            report.errors.push(t.text);
+            return report;
+        }
+        // The mod is now saved by this engine's editor: a missing or older `game_version` becomes this engine's version, as an undo
+        // step of its own. Never lowered. A wrong type or an empty string counts as missing, as the engine reads it; a string that is
+        // not a version is left for the mod check to report. A mod.json that is not an object is left alone too.
+        let older = self.doc("mod.json").is_some_and(|d| {
+            d.edited.is_object()
+                && match d.edited.get("game_version") {
+                    Some(Value::String(v)) if !v.trim().is_empty() => {
+                        matches!((parse_version(v), parse_version(ENGINE_VERSION)), (Some(m), Some(e)) if m < e)
+                    }
+                    _ => true,
+                }
+        });
+        if older && !self.dirty_rels().is_empty() {
+            // A save is not an edit: what Redo would apply again is kept.
+            let redo = std::mem::take(&mut self.redo);
+            match self.do_step("mod.json", "Raise game_version", vec![Edit::set("/game_version", ENGINE_VERSION.into())]) {
+                Ok(()) => report.raised = true,
+                Err(e) => report.errors.push(e),
+            }
+            self.redo = redo;
+        }
         self.revision += 1;
         // What was saved is a point to come back to: the next edit of the same field is a new step, not part of the one before.
         self.undo.iter_mut().for_each(|c| c.open = false);
@@ -1495,6 +1549,99 @@ mod tests {
         assert_eq!(report.written, ["ships/Ship_C/ship.json"], "the clone itself stays");
         let file: Value = serde_json::from_slice(&std::fs::read(m.join("ships/Ship_C/ship.json")).unwrap()).unwrap();
         assert_eq!(file, json!({"extends": "Ship_X"}));
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `mod.json` read back from disk.
+    fn meta_on_disk(m: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(m.join("mod.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_mod_made_with_a_newer_engine_warns_and_still_saves_keeping_its_game_version() {
+        let (root, assets, m) = setup("newer-version");
+        write(&m, "mod.json", r#"{"id": "t", "format": 1, "game_version": "999.0.0"}"#);
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let t = p.too_new().expect("a banner");
+        assert!(t.text.contains("Made with OpenProcyon 999.0.0") && t.text.contains(ENGINE_VERSION) && !t.refuse_save, "{t:?}");
+        p.do_edits("data/weapons/guns.json", "Edit", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+        let report = p.save();
+        assert!(report.errors.is_empty() && !report.raised, "{report:?}");
+        assert_eq!(report.written, ["data/weapons/guns.json"], "mod.json untouched: never lowered");
+        assert_eq!(meta_on_disk(&m)["game_version"], "999.0.0");
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_higher_format_refuses_to_save_with_the_reason() {
+        let (root, assets, m) = setup("higher-format");
+        let text = format!(r#"{{"id": "t", "format": {}}}"#, MOD_FORMAT + 1);
+        write(&m, "mod.json", &text);
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let t = p.too_new().expect("a banner");
+        assert!(t.refuse_save && t.text.contains("saving is off"), "{t:?}");
+        p.do_edits("data/weapons/guns.json", "Edit", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+        let report = p.save();
+        assert_eq!(report.errors, [t.text]);
+        assert!(report.written.is_empty() && !m.join("data").exists(), "nothing written");
+        assert_eq!(std::fs::read_to_string(m.join("mod.json")).unwrap(), text);
+        assert!(p.doc("data/weapons/guns.json").unwrap().dirty, "the edit is kept, unsaved");
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saving_raises_an_older_or_missing_game_version_and_opening_changes_nothing() {
+        for (name, meta) in [("old", r#"{"id": "t", "game_version": "0.0.1"}"#), ("none", r#"{"id": "t"}"#), ("empty", r#"{"id": "t", "game_version": " "}"#)] {
+            let (root, assets, m) = setup(&format!("raise-{name}"));
+            write(&m, "mod.json", meta);
+            let mut p = Project::open(&m, Some(assets)).unwrap();
+            assert!(p.too_new().is_none() && p.dirty_rels().is_empty() && p.undo_label().is_none(), "opening alone changes nothing");
+            assert_eq!(std::fs::read_to_string(m.join("mod.json")).unwrap(), meta);
+            assert!(!p.save().raised, "nothing to save: nothing raised");
+            assert_eq!(std::fs::read_to_string(m.join("mod.json")).unwrap(), meta);
+            p.do_edits("data/weapons/guns.json", "Edit", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+            let report = p.save();
+            assert!(report.errors.is_empty() && report.raised, "{report:?}");
+            assert_eq!(meta_on_disk(&m)["game_version"], ENGINE_VERSION);
+            assert_eq!(meta_on_disk(&m)["id"], "t", "the rest is kept");
+            assert_eq!(p.undo_label(), Some("Raise game_version"), "an undo step of its own");
+            assert!(p.dirty_rels().is_empty());
+            // the next save has nothing to raise
+            p.do_edits("data/weapons/guns.json", "Edit", vec![Edit::set("/Gun_A/range", 30.into())]).unwrap();
+            assert!(!p.save().raised);
+            drop(p);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn a_mod_json_that_is_not_an_object_is_not_raised_and_the_save_goes_through() {
+        let (root, assets, m) = setup("raise-array");
+        write(&m, "mod.json", "[]");
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        p.do_edits("data/weapons/guns.json", "Edit", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+        let report = p.save();
+        assert!(report.errors.is_empty() && !report.raised, "{report:?}");
+        assert_eq!(report.written, ["data/weapons/guns.json"]);
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_save_that_raises_game_version_keeps_what_redo_would_apply() {
+        let (root, assets, m) = setup("raise-redo");
+        write(&m, "mod.json", r#"{"id": "t", "game_version": "0.0.1"}"#);
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        p.do_step("data/weapons/guns.json", "Range", vec![Edit::set("/Gun_A/range", 20.into())]).unwrap();
+        p.do_step("data/weapons/guns.json", "Speed", vec![Edit::set("/Gun_A/speed", 5.into())]).unwrap();
+        p.undo();
+        assert!(p.save().raised);
+        assert_eq!(p.redo().as_deref(), Some("Speed"), "the save did not drop the redo step");
+        assert_eq!(p.doc("data/weapons/guns.json").unwrap().edited["Gun_A"]["speed"], 5);
+        assert_eq!(p.doc("mod.json").unwrap().edited["game_version"], ENGINE_VERSION);
         drop(p);
         let _ = std::fs::remove_dir_all(root);
     }

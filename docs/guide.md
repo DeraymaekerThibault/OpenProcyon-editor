@@ -95,6 +95,13 @@ window's title ends with `*`. Hover "Undo" or "Redo" to see which step they take
 the bottom of the window says so and offers its own "Undo". If you close the window with unsaved changes, the editor asks:
 "Save and quit", "Quit without saving" or "Cancel".
 
+**Mods and editor versions.** The Mod tab's "Engine version" (`game_version` in `mod.json`) is the oldest OpenProcyon the mod
+was made for. When you save, the editor raises it to its own version if it is missing or older, and the Mod tab says so once
+("game_version raised to ..."); it is never lowered, and opening a mod alone changes nothing. Opening a mod made with a newer
+OpenProcyon shows "⚑ Made with a newer OpenProcyon" in the top bar and the reason on the Mod tab: update the editor before
+editing, as saving may lose what this version doesn't know. If the mod's "Format" is higher than this editor reads, "Save" is
+off (hover it for why).
+
 **The Problems list.** The editor checks your mod the way the game does: after you open it, after every save, and when you click
 "Check" (top right). The two counts next to "Check" are errors (⊗) and warnings (⚑). The Problems drawer at the bottom of the
 window opens by itself when a check finds problems, and closes when there are none; click the counts to open or close it by hand.
