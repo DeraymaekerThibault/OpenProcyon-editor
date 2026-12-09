@@ -7,8 +7,7 @@ data file by hand: the editor shows everything as forms, lists and plans.
 Button and field names are written in quotes, exactly as the editor shows them. Each chapter can be read on its own. Anything
 marked PROVISIONAL is not verified yet; if you find it wrong, please say so (chapter 9).
 
-The guide has no pictures. The project's automatic build makes pictures of the Ships & bases tab, the 3D ship view, the Play-test tab and
-the Maps tab (plan and 3D) from a made-up test ship and map, and attaches them to each build on GitHub.
+The guide has no pictures.
 
 ## Contents
 
