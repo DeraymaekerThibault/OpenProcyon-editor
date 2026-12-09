@@ -318,8 +318,12 @@ impl<'a> St<'a> {
         if !self.show_all {
             self.seen.insert(ptr.to_string());
         }
-        // ids from the pointer: a field or section heading that comes into view above a box being typed in does not change the box's id
-        ui.push_id(ptr, |ui| if node.is_compound() { self.section(ui, label, node, ptr, Slot::Field) } else { self.row(ui, label, node, ptr, Slot::Field) });
+        // The id from the form's id and the pointer alone (not `push_id`, whose child id also counts the widgets drawn before it): a
+        // field or section heading that comes into view above a box being typed in does not change the box's id.
+        let id = self.id.with(("field", ptr));
+        ui.scope_builder(egui::UiBuilder::new().id(id), |ui| {
+            if node.is_compound() { self.section(ui, label, node, ptr, Slot::Field) } else { self.row(ui, label, node, ptr, Slot::Field) }
+        });
     }
 
     /// The contents of a compound value (no heading).
@@ -857,25 +861,24 @@ mod tests {
 
     #[test]
     fn a_field_coming_into_view_above_the_box_being_typed_in_does_not_take_its_focus() {
-        // "Show all fields" is off: the ship's Name (display_name, beside the points in Basics) is not set and hidden until a finding
-        // names it. The engine's schema lists it after the points (it did at v0.3.1 too). A field that comes into view ABOVE the box
-        // (the fleet screen scene, say) still drops the focus: known, to fix apart.
+        // "Show all fields" is off: the ship's scene (listed before the points in Basics) is not set and hidden until a finding
+        // names it; then it comes into view above the points box being typed in.
         let base = json!({"race": "Navy", "points": 10});
         let doc = base.clone();
         let egui_ctx = egui::Context::default();
         run(&egui_ctx, &doc, &base, &[], 0, vec![]);
         let (_, texts) = run(&egui_ctx, &doc, &base, &[], 0, vec![]);
-        assert!(!texts.iter().any(|(t, _, _)| t == "Name"));
         let (_, pos, size) = texts.iter().find(|(t, _, _)| t == "Victory point cost").cloned().expect("a points label");
         let click = egui::pos2(pos.x + size.x + 8.0 + 10.0, pos.y + size.y / 2.0);
         let button = |pressed| egui::Event::PointerButton { pos: click, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         run(&egui_ctx, &doc, &base, &[], 0, vec![egui::Event::PointerMoved(click), button(true)]);
         run(&egui_ctx, &doc, &base, &[], 0, vec![button(false)]);
         let focused = egui_ctx.memory(|m| m.focused()).expect("the click put the number box in edit mode");
-        let findings = [FieldNote { pointer: "/display_name".into(), level: Level::Warning, message: "w".into() }];
+        let findings = [FieldNote { pointer: "/scene".into(), level: Level::Warning, message: "w".into() }];
         run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
         let (_, texts) = run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
-        assert!(texts.iter().any(|(t, _, _)| t == "Name"), "the finding shows the field");
+        let (_, moved, _) = texts.iter().find(|(t, _, _)| t == "Victory point cost").cloned().expect("a points label");
+        assert!(moved.y > pos.y + 5.0, "the finding shows a field above the points: {} -> {}", pos.y, moved.y);
         run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
         assert_eq!(egui_ctx.memory(|m| m.focused()), Some(focused), "the box being typed in keeps its focus");
         assert!(egui_ctx.read_response(focused).is_some(), "and its id");
