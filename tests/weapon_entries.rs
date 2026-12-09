@@ -77,7 +77,7 @@ fn a_new_gun_and_bullet_and_a_duplicate_of_an_original_save_as_extends_and_pass_
 
     // The form shows the entry as the game reads it, laid over its parent; a change writes only what differs.
     let doc = p.doc(Table::Guns.rel()).unwrap();
-    let view = w::entry_view(doc, "Gun_N");
+    let view = w::entry_view(&p, doc, "Gun_N");
     assert_eq!((view.parent.as_deref(), view.base.as_ref()), (Some("Gun_A"), Some(&gun("B"))));
     assert_eq!(view.shown, gun("B"), "every value is inherited");
     let raw = doc.edited["Gun_N"].clone();
@@ -91,7 +91,7 @@ fn a_new_gun_and_bullet_and_a_duplicate_of_an_original_save_as_extends_and_pass_
 
     // Changing it back to the parent's value takes the key out again.
     let doc = p.doc(Table::Guns.rel()).unwrap();
-    let view = w::entry_view(doc, "Gun_N");
+    let view = w::entry_view(&p, doc, "Gun_N");
     let raw = doc.edited["Gun_N"].clone();
     let (e, _) = w::based_on_form_edits(&raw, &view.shown, "Gun_A", view.base.as_ref().unwrap(), &[Edit::set("/MuzzleSpeed", json!(1))]).unwrap();
     assert_eq!(e.len(), 1);
@@ -232,7 +232,7 @@ fn removing_an_inherited_key_saves_unset_and_the_check_stays_clean() {
         let i = p.open_doc(Table::Guns.rel()).unwrap();
         p.docs[i].clone()
     });
-    let view = w::entry_view(&doc, "Gun_P");
+    let view = w::entry_view(&p, &doc, "Gun_P");
     assert_eq!(view.shown["SoundName"], "x", "inherited from Gun_N");
     let (e, warnings) = w::based_on_form_edits(&doc.edited["Gun_P"], &view.shown, "Gun_N", view.base.as_ref().unwrap(), &[Edit::remove("/SoundName")]).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -246,8 +246,9 @@ fn removing_an_inherited_key_saves_unset_and_the_check_stays_clean() {
     let mut p = Project::open(&m, Some(base.clone())).unwrap();
     let i = p.open_doc(ship).unwrap();
     assert!(p.docs[i].edited["guns"].get("M1").is_none() && p.docs[i].edited["guns"].get("M2").is_some(), "{}", p.docs[i].edited);
-    let t = table(&mut p, Table::Guns);
-    assert!(w::resolved(&t)["Gun_P"].get("SoundName").is_none() && w::resolved(&t)["Gun_N"]["SoundName"] == "x");
+    table(&mut p, Table::Guns);
+    let t = p.table(Table::Guns.rel());
+    assert!(t["Gun_P"].get("SoundName").is_none() && t["Gun_N"]["SoundName"] == "x");
     assert_eq!(new_errors(&m, &base, &baseline), Vec::<String>::new());
     drop(p);
     let _ = std::fs::remove_dir_all(&root);

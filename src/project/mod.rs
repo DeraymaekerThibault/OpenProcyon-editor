@@ -59,10 +59,12 @@ fn own_id(rel: &str) -> String {
 }
 
 /// What the file `rel` that extends `p` gets from its parent (`parent`, the parent's merged file) before any change of its own: the
-/// engine's merge of a bare `extends` (`authoring::extend`). For a ship class based on another, that is the parent plus the kind keys
-/// it inherits (`kind`, `takes_owner`, `armed`), as the overlay writes them. The parent itself when the engine refuses the merge.
-fn below_extends(rel: &str, p: &str, parent: Value) -> Value {
-    openprocyon::authoring::extend(rel, parent.clone(), &json!({"extends": p})).map_or(parent, |(v, _)| v)
+/// engine's merge of a bare `extends` (`authoring::extend`). For a ship class based on another, that is the parent plus the keys the
+/// overlay writes for it: the kind keys it inherits (`kind`, `takes_owner`, `armed`) and the `model` / `geometry` that make the
+/// parent's folder files its own. `root` is the project overlay: it holds the parent's folder and the class's own saved files (an
+/// own `model.glb` or `geometry.json` keeps the key out, as in the game). The parent itself when the engine refuses the merge.
+fn below_extends(root: &Path, rel: &str, p: &str, parent: Value) -> Value {
+    openprocyon::authoring::extend(root, rel, parent.clone(), &json!({"extends": p})).map_or(parent, |(v, _)| v)
 }
 
 /// The file `parent` names for an `extends` in the file `rel`: the engine's `authoring::extends_parent` (the same file of another
@@ -475,7 +477,7 @@ impl Project {
                 // The parent as the engine reads it: from the overlay so far (the import, or the mod's own other file), except a
                 // file that extends itself in place, whose parent is the import's.
                 let from_root = (p != own_id(rel)).then(|| read_merged(&self.root, &parent_rel(rel, p)).ok()).flatten();
-                (below_extends(rel, p, from_root.unwrap_or_else(|| from_import(&parent_rel(rel, p)))), Some(p.to_string()))
+                (below_extends(&self.root, rel, p, from_root.unwrap_or_else(|| from_import(&parent_rel(rel, p)))), Some(p.to_string()))
             }
             (DocKind::Extends, None) => {
                 let base = from_import(rel);
@@ -524,7 +526,7 @@ impl Project {
             return Err(format!("{rel}: exists already"));
         }
         let base = match parent {
-            Some(p) => below_extends(rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?),
+            Some(p) => below_extends(&self.root, rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?),
             None => Value::Null,
         };
         let edited = if parent.is_some() { base.clone() } else { initial };

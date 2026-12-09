@@ -2,33 +2,19 @@
 //! the tabs stop rebuilding "the open document, else the file on disk" each in their own way.
 //!
 //! - [`Project::view`]: a file as the project sees it now.
-//! - [`Project::table`]: a table with every entry's `extends` resolved as the game reads it (the engine's
-//!   `authoring::extend_entries`); the 3D view, the Ships form and the Weapons tab read the guns table through it (#78).
+//! - [`Project::table`]: a table as the game reads it (the engine's `authoring::read_resolved` / `resolve_doc`, every entry's
+//!   `extends` resolved); the 3D view, the Ships form and the Weapons tab read the guns table through it (#78).
 //! - [`Project::ship_ids`] / [`Project::own_ship_ids`]: the ship classes, the unsaved ones included (#77).
 //! - [`Project::own_map_ids`]: the mod's maps, the unsaved ones included.
 //!
-//! Not yet done here (#80): memoising `view` and `table`, reading without opening, `exists` and `origin`, and the missions' ids. When the engine has `read_resolved` / `resolve_doc` (DeraymaekerThibault/OpenProcyon#929), `view` and `table`
-//! call it.
+//! Not yet done here (#80): memoising `view` and `table`, reading without opening, `exists` and `origin`, and the missions' ids.
 
-use openprocyon::authoring::read_merged;
-use serde_json::{Map, Value};
+use std::path::PathBuf;
+
+use openprocyon::authoring::{read_merged, read_resolved, resolve_doc};
+use serde_json::Value;
 
 use super::Project;
-
-/// `table` (a JSON object keyed by entry name) with every entry's `extends` resolved as the game reads it (the engine's
-/// `authoring::extend_entries`), `$schema` left out. An entry that cannot be resolved stays as written (the mod check says why). Not
-/// an object: empty.
-pub fn resolve_entries(table: &Value) -> Map<String, Value> {
-    let mut map = table.as_object().cloned().unwrap_or_default();
-    map.shift_remove("$schema");
-    openprocyon::authoring::extend_entries(&mut map);
-    map
-}
-
-/// [`resolve_entries`] as a value: `Null` stays `Null` (no such table), anything else becomes the resolved object.
-pub fn resolved(table: &Value) -> Value {
-    if table.is_null() { Value::Null } else { Value::Object(resolve_entries(table)) }
-}
 
 impl Project {
     /// The file `rel` as the project sees it now: the open document's `edited` (unsaved edits included) when it is open and not
@@ -40,10 +26,22 @@ impl Project {
         }
     }
 
-    /// The table `rel` (`data/weapons/guns.json`, ...) as [`Project::view`] sees it, with every entry's `extends` resolved
-    /// ([`resolve_entries`]): what the game reads for each entry. `Null` when there is no such file.
+    /// The merged table `rel` (`data/weapons/guns.json`, ...) as the game reads it, unsaved edits included: the open document
+    /// through the engine's `resolve_doc`, else the overlay's file through `read_resolved` (every entry's `extends` resolved, for the
+    /// files that have them). An entry that cannot be resolved stays as written. `Null` when there is no such file.
     pub fn table(&self, rel: &str) -> Value {
-        resolved(&self.view(rel))
+        match self.doc(rel).filter(|d| !d.edited.is_null()) {
+            Some(d) => resolve_doc(&self.below_mod(), rel, &d.edited).unwrap_or(Value::Null),
+            None => read_resolved(&self.root, rel).unwrap_or(Value::Null),
+        }
+    }
+
+    /// The tree an open merged table is laid over (`resolve_doc`'s `below`): your game's import, the only layer below the mod's
+    /// file; with no import, a folder that does not exist (nothing is below). Not the project overlay: it still holds the saved
+    /// entries the document has since deleted, which would come back. The document itself holds the import's entries too (the
+    /// overlay's merge, as loaded), so laying it over the import adds nothing it lacks.
+    fn below_mod(&self) -> PathBuf {
+        self.import.clone().unwrap_or_else(|| self.dir.join(".no-import"))
     }
 
     /// The ids of the ship classes whose open document (`ships/<id>/ship.json`) holds a ship, saved or not.
@@ -118,6 +116,11 @@ mod tests {
         let table = p.table("data/weapons/guns.json");
         assert_eq!((table["Gun_N"]["visual"].as_str(), table["Gun_N"]["Mount Type"].as_str(), table["Gun_N"]["Range"].as_i64()), (Some("Mortar"), Some("Heavy"), Some(7)));
         assert!(table.get("$schema").is_none());
+        // saved, then deleted unsaved: gone from the table though the overlay still has it; an unknown parent stays as written
+        assert!(p.save().errors.is_empty());
+        p.do_edits("data/weapons/guns.json", "Del", vec![Edit::remove("/Gun_N"), Edit::set("/Gun_X", json!({"extends": "Nope"}))]).unwrap();
+        let table = p.table("data/weapons/guns.json");
+        assert!(table.get("Gun_N").is_none() && table["Gun_X"] == json!({"extends": "Nope"}), "{table}");
         let _ = std::fs::remove_dir_all(root);
     }
 

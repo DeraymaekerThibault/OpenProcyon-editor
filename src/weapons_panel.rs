@@ -197,12 +197,6 @@ pub fn parent_choices(table: &Value, name: Option<&str>) -> Vec<String> {
     map.keys().filter(|k| !k.starts_with('$') && !leads_to_name(k)).cloned().collect()
 }
 
-/// The table `table` with every entry's `extends` resolved as the game reads it: [`crate::project::read::resolve_entries`], the
-/// one resolution the 3D view and the Ships form read the guns table through too (#78).
-pub fn resolved(table: &Value) -> serde_json::Map<String, Value> {
-    crate::project::read::resolve_entries(table)
-}
-
 /// What the form of the entry `name` of `doc` shows and compares with: the entry as the game reads it (its `extends` resolved), and
 /// what it is laid over: for an entry based on another, that parent as the game reads it (and its name); for an original entry, the
 /// import's; for a whole entry of the mod, nothing.
@@ -212,11 +206,13 @@ pub struct EntryView {
     pub parent: Option<String>,
 }
 
-pub fn entry_view(doc: &Doc, name: &str) -> EntryView {
+/// The [`EntryView`] of the entry `name` of `doc`, an open table of `project`, resolved by [`Project::table`] (the engine's), the
+/// read the 3D view and the Ships form use too (#78).
+pub fn entry_view(project: &Project, doc: &Doc, name: &str) -> EntryView {
     let raw = doc.edited.get(name).cloned().unwrap_or(Value::Null);
     match parent_of(&raw).map(str::to_string) {
         Some(p) => {
-            let table = resolved(&doc.edited);
+            let table = project.table(&doc.rel);
             let shown = table.get(name).cloned().unwrap_or(raw);
             EntryView { shown, base: table.get(&p).cloned(), parent: Some(p) }
         }
@@ -590,7 +586,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     let doc = &project.docs[i];
                     ui.strong(&name);
                     let raw = &doc.edited[&name];
-                    let view = entry_view(doc, &name);
+                    let view = entry_view(project, doc, &name);
                     let entry = &view.shown;
                     let pointer_of_entry = format!("/{}", escape(&name));
                     // The entry's own button stays where it is (disabled when there is nothing to take back); the file's is above the list.
@@ -822,6 +818,11 @@ mod tests {
     use super::*;
     use crate::form::model::{Kind, Node};
     use std::path::{Path, PathBuf};
+
+    /// The guns table `doc` as the game reads it, nothing below it (the engine's `resolve_doc`).
+    fn resolved(doc: &Value) -> Value {
+        openprocyon::authoring::resolve_doc(Path::new("/nonexistent"), "data/weapons/guns.json", doc).unwrap()
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("procyon-editor-weapons-{}-{name}", std::process::id()));
