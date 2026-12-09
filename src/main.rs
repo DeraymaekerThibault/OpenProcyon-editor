@@ -345,7 +345,7 @@ fn panel(
             Some(Destination::Weapons) => *tab = Tab::Weapons,
             Some(Destination::ModJson) => {
                 *tab = Tab::Mod;
-                project.mod_focus = Some(openprocyon_editor::edit::dotted_to_pointer(&focus.path));
+                project.mod_focus = Some(focus.pointer.clone());
                 *focus = Default::default();
             }
             Some(Destination::Map(id)) => {

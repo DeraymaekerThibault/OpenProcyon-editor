@@ -6,7 +6,7 @@ use bevy::prelude::Resource;
 use bevy_egui::egui;
 use serde_json::{Value, json};
 
-use crate::edit::{Edit, dotted_to_pointer, escape, tokens};
+use crate::edit::{Edit, escape, tokens};
 use crate::form::FieldNote;
 use crate::project::{Doc, Project};
 use crate::project_panel::{self, Focus};
@@ -86,10 +86,9 @@ pub fn entry_notes(notes: &[FieldNote], name: &str) -> Vec<FieldNote> {
         .collect()
 }
 
-/// A finding's dotted path split into the entry name and the pointer inside it (`""` for the whole entry).
-pub fn split_focus(path: &str) -> Option<(String, String)> {
-    let ptr = dotted_to_pointer(path);
-    let toks = tokens(&ptr);
+/// A finding's JSON pointer split into the entry name and the pointer inside it (`""` for the whole entry).
+pub fn split_focus(ptr: &str) -> Option<(String, String)> {
+    let toks = tokens(ptr);
     let (name, rest) = toks.split_first()?;
     Some((name.clone(), crate::edit::pointer(rest)))
 }
@@ -432,7 +431,7 @@ impl State {
     pub fn take_focus(&mut self, focus: &Focus) -> bool {
         let Some(table) = Table::of_file(&focus.rel) else { return false };
         self.table = table;
-        match split_focus(&focus.path) {
+        match split_focus(&focus.pointer) {
             Some((name, rest)) => {
                 self.selected = Some(name);
                 self.focus = Some(rest);
@@ -854,8 +853,8 @@ mod tests {
         ];
         let got = entry_notes(&notes, "Gun/A~1");
         assert_eq!((got.len(), got[0].pointer.as_str()), (1, "/range"));
-        assert_eq!(split_focus("Gun_A.arc_deg"), Some(("Gun_A".into(), "/arc_deg".into())));
-        assert_eq!(split_focus("Gun_A"), Some(("Gun_A".into(), "".into())));
+        assert_eq!(split_focus("/Gun_A/arc_deg"), Some(("Gun_A".into(), "/arc_deg".into())));
+        assert_eq!(split_focus("/Gun_A"), Some(("Gun_A".into(), "".into())));
     }
 
     #[test]
@@ -921,8 +920,8 @@ mod tests {
     #[test]
     fn focus_selects_the_table_entry_and_field() {
         let mut st = State::default();
-        assert!(!st.take_focus(&Focus { rel: "ships/A/ship.json".into(), path: String::new() }));
-        assert!(st.take_focus(&Focus { rel: Table::Bullets.rel().into(), path: "B1.lifetime".into() }));
+        assert!(!st.take_focus(&Focus { rel: "ships/A/ship.json".into(), pointer: String::new() }));
+        assert!(st.take_focus(&Focus { rel: Table::Bullets.rel().into(), pointer: "/B1/lifetime".into() }));
         assert_eq!((st.table, st.selected.as_deref(), st.focus.as_deref()), (Table::Bullets, Some("B1"), Some("/lifetime")));
     }
 

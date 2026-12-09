@@ -387,7 +387,11 @@ pub struct ModFinding {
     /// A warning the base game's own files have too (`"inherited": true` in the JSON): not the mod's, never blocks.
     pub inherited: bool,
     pub file: String,
+    /// The dotted path, for people.
     pub path: String,
+    /// The same place as a JSON pointer. From a game that does not write one yet, only the entry is kept: the first key of `path`
+    /// as a one-token pointer (PROVISIONAL: a key holding `.` or `[` is cut there).
+    pub pointer: String,
     pub message: String,
 }
 
@@ -422,6 +426,13 @@ impl ModCheck {
     }
 }
 
+/// The one-token pointer of a dotted path's first key (`guns.Gun_A.range` is `/guns`, `""` is `""`), for a game that writes no
+/// `pointer`.
+fn entry_pointer(path: &str) -> String {
+    let key = path.split(['.', '[']).next().unwrap_or_default();
+    if key.is_empty() { String::new() } else { crate::edit::pointer(&[key]) }
+}
+
 /// The command line of the mod check: `--check-mod <abs mod folder> --json`.
 pub fn check_mod_args(mod_dir: &Path) -> Vec<OsString> {
     vec!["--check-mod".into(), absolute(mod_dir).into(), "--json".into()]
@@ -445,6 +456,7 @@ pub fn parse_mod_check(output: &str) -> Result<ModCheck, String> {
             inherited: f["inherited"].as_bool().unwrap_or(false) && f["level"] != "error",
             file: text(f, "file"),
             path: text(f, "path"),
+            pointer: f["pointer"].as_str().map_or_else(|| entry_pointer(&text(f, "path")), String::from),
             message: text(f, "message"),
         })
         .collect();

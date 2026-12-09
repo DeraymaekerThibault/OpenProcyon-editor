@@ -26,38 +26,43 @@ pub fn move_point(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: 
     }
 }
 
-/// A point only the model has: write the `ship.json` entry that wins over the node.
-fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64; 3], (gun, arc_deg): (&str, f64)) -> Result<Vec<Edit>, String> {
-    match hp.kind {
-        Kind::Gun => {
-            // The entry the move writes is a whole mount (the game refuses one without `gun` and `arc_deg`): what an entry of this
-            // name (case ignored, as the engine matches mounts) already gives is kept, the rest comes from the new-mount picker. The
-            // model's node carries neither a gun nor an arc the editor reads.
-            let guns = ship.get("guns").and_then(Value::as_object);
-            let (name, entry) = guns.and_then(|g| g.iter().find(|(k, _)| k.eq_ignore_ascii_case(&hp.label))).map_or((hp.label.as_str(), None), |(k, v)| (k.as_str(), Some(v)));
-            let has = |k: &str| entry.and_then(|e| e.get(k)).is_some();
-            let gun = gun.trim();
-            if !has("gun") && gun.is_empty() {
-                return Err(NO_GUN.into());
-            }
-            if !has("arc_deg") && !arc_deg.is_finite() {
-                return Err("the firing arc must be a number".into());
-            }
-            let base = format!("/guns/{}", escape(name));
-            let mut edits = vec![];
-            if !has("gun") {
-                edits.push(Edit::set(format!("{base}/gun"), json!(gun)));
-            }
-            if !has("arc_deg") {
-                edits.push(Edit::set(format!("{base}/arc_deg"), crate::map_view::short(arc_deg as f32)));
-            }
-            edits.push(Edit::set(format!("{base}/pos"), pos_value(new_pos)));
-            // An entry needs both pos and rot to bypass the node.
-            if !has("rot") {
-                edits.push(Edit::set(format!("{base}/rot"), pos_value(hp.rot.unwrap_or([0.0; 3]))));
-            }
-            Ok(edits)
+/// The edits that make gun mount `hp`, which only the model places, a whole `guns` entry (the game refuses one without `gun` and
+/// `arc_deg`, and an entry needs both `pos` and `rot` to bypass the node): `pos` and `rot` are written when given, else kept from an
+/// entry of this name or taken from the point. What an entry of this name (case ignored, as the engine matches mounts) already gives
+/// is kept, the rest comes from the new-mount picker. The model's node carries neither a gun nor an arc the editor reads.
+fn model_mount(ship: &Value, hp: &Hardpoint, pos: Option<[f64; 3]>, rot: Option<[f64; 3]>, (gun, arc_deg): (&str, f64)) -> Result<Vec<Edit>, String> {
+    let guns = ship.get("guns").and_then(Value::as_object);
+    let (name, entry) = guns.and_then(|g| g.iter().find(|(k, _)| k.eq_ignore_ascii_case(&hp.label))).map_or((hp.label.as_str(), None), |(k, v)| (k.as_str(), Some(v)));
+    let has = |k: &str| entry.and_then(|e| e.get(k)).is_some();
+    let gun = gun.trim();
+    if !has("gun") && gun.is_empty() {
+        return Err(NO_GUN.into());
+    }
+    if !has("arc_deg") && !arc_deg.is_finite() {
+        return Err("the firing arc must be a number".into());
+    }
+    let base = format!("/guns/{}", escape(name));
+    let mut edits = vec![];
+    if !has("gun") {
+        edits.push(Edit::set(format!("{base}/gun"), json!(gun)));
+    }
+    if !has("arc_deg") {
+        edits.push(Edit::set(format!("{base}/arc_deg"), crate::map_view::short(arc_deg as f32)));
+    }
+    for (key, given, from_point) in [("pos", pos, hp.pos), ("rot", rot, hp.rot.unwrap_or([0.0; 3]))] {
+        match given {
+            Some(v) => edits.push(Edit::set(format!("{base}/{key}"), pos_value(v))),
+            None if !has(key) => edits.push(Edit::set(format!("{base}/{key}"), pos_value(from_point))),
+            None => {}
         }
+    }
+    Ok(edits)
+}
+
+/// A point only the model has: write the `ship.json` entry that wins over the node.
+fn from_model(ship: &Value, facts: Option<&Facts>, hp: &Hardpoint, new_pos: [f64; 3], new_mount: (&str, f64)) -> Result<Vec<Edit>, String> {
+    match hp.kind {
+        Kind::Gun => model_mount(ship, hp, Some(new_pos), None, new_mount),
         Kind::Homing => Ok(vec![Edit::set("/homing", pos_value(new_pos))]),
         Kind::TowTower | Kind::TowTowee => Ok(vec![tow(ship, facts, hp.kind, new_pos)?]),
         Kind::Flag | Kind::Wake => {
@@ -370,16 +375,20 @@ pub fn delete_hover(hp: &Hardpoint) -> String {
     }
 }
 
-/// The edit that turns gun mount `hp` to `degrees` from forward (stored as radians in the first number of its `rot`; the other two
-/// numbers are kept). PROVISIONAL: which way a positive heading turns follows the editor's copy of the engine's mount rotation
+/// The edits that turn gun mount `hp` to `degrees` from forward (stored as radians in the first number of its `rot`; the other two
+/// numbers are kept). A mount only the model has becomes a whole `guns` entry, as when it is moved ([`move_point`]'s `new_mount`).
+/// PROVISIONAL: which way a positive heading turns follows the editor's copy of the engine's mount rotation
 /// ([`super::coords::mount_rotation`]: positive turns to port).
-pub fn set_heading(hp: &Hardpoint, degrees: f64) -> Result<Vec<Edit>, String> {
+pub fn set_heading(ship: &Value, hp: &Hardpoint, degrees: f64, new_mount: (&str, f64)) -> Result<Vec<Edit>, String> {
     if hp.kind != Kind::Gun || !degrees.is_finite() {
         return Err("only a gun mount has a heading here".into());
     }
     let mut rot = hp.rot.unwrap_or([0.0; 3]);
     rot[0] = degrees.to_radians();
-    Ok(vec![Edit::set(format!("/guns/{}/rot", escape(&hp.label)), pos_value(rot))])
+    match &hp.source {
+        Source::Json(ptr) => Ok(vec![Edit::set(format!("{ptr}/rot"), pos_value(rot))]),
+        Source::Model(_) => model_mount(ship, hp, None, Some(rot), new_mount),
+    }
 }
 
 /// The edit that fits `gun` on mount `label`.
@@ -812,7 +821,7 @@ mod tests {
     fn the_heading_is_degrees_on_screen_and_radians_in_rot() {
         let ship = json!({"guns": {"A": {"pos": [0, 0, 0], "rot": [0, 0.25, 0]}}});
         let a = pick(&ship, None, Kind::Gun, "A");
-        let out = run(&ship, &set_heading(&a, 90.0).unwrap());
+        let out = run(&ship, &set_heading(&ship, &a, 90.0, PICK).unwrap());
         let rot = out["guns"]["A"]["rot"].as_array().unwrap();
         assert!((rot[0].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-5 && rot[1] == 0.25, "{rot:?}");
         assert_eq!(set_gun("A/B", "G"), Edit::set("/guns/A~1B/gun", json!("G")));
@@ -938,6 +947,28 @@ mod tests {
         half["guns"]["Gun_Mount_B"] = json!({"pos": [0.0, 1.0, 1.0], "rot": [0.0, 0.0, 0.0]});
         assert!(!engine_errors_with(&half, &guns).is_empty());
         assert_eq!(move_point(&ship, Some(&f), &hp, [0.0, 1.0, 1.0], ("", 45.0)), Err(NO_GUN.to_string()));
+    }
+
+    #[test]
+    fn turning_a_mount_only_the_model_has_writes_a_whole_mount_or_nothing() {
+        let ship = json!({"race": "Navy", "core_hp": 10, "points": 5,
+            "physics": {"Mass": 1, "MaxThrust": 1, "MaxSpeed": 1, "RotationalFriction": 1, "MaxAngularAcceleration": 1}});
+        let guns = json!({"Gun_T": {"Mount Type": "Medium Mount"}});
+        let f = facts();
+        let hp = pick(&ship, Some(&f), Kind::Gun, "Gun_Mount_B");
+        let turned = run(&ship, &set_heading(&ship, &hp, 90.0, PICK).unwrap());
+        let m = &turned["guns"]["Gun_Mount_B"];
+        assert_eq!((&m["gun"], &m["arc_deg"], &m["pos"]), (&json!(PICK.0), &json!(PICK.1), &pos_value(hp.pos)), "{m}");
+        assert!((m["rot"][0].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-5, "{m}");
+        assert_eq!(engine_errors_with(&turned, &guns), Vec::<String>::new(), "{}", turned["guns"]);
+        // without a gun picked the turn is refused and writes nothing
+        assert_eq!(set_heading(&ship, &hp, 90.0, ("", 45.0)), Err(NO_GUN.to_string()));
+        // an entry named with another case is the one completed, and what it gives wins over the picker
+        let other_case = json!({"guns": {"gun_mount_b": {"gun": "G", "arc_deg": 10}}});
+        let hp = hardpoints(&other_case, Some(&f)).into_iter().find(|h| h.kind == Kind::Gun && h.label.eq_ignore_ascii_case("Gun_Mount_B")).unwrap();
+        let out = run(&other_case, &set_heading(&other_case, &hp, 0.0, ("", 45.0)).unwrap());
+        assert_eq!(out["guns"].as_object().unwrap().len(), 1, "{}", out["guns"]);
+        assert_eq!(out["guns"]["gun_mount_b"], json!({"gun": "G", "arc_deg": 10, "pos": pos_value(hp.pos), "rot": [0.0, 0.0, 0.0]}));
     }
 
     #[test]

@@ -1206,7 +1206,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
 
 /// One finding of the game's check: the entry it is about first, as in the problems drawer; the file, field and message on hover.
 fn finding_line(ui: &mut egui::Ui, color: egui::Color32, f: &launch::ModFinding) {
-    let place = crate::project_panel::finding_place(&f.file, &f.path);
+    let place = crate::project_panel::finding_place(&f.file, &f.pointer);
     let text = if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) };
     ui.colored_label(color, text).on_hover_text(f.line());
 }

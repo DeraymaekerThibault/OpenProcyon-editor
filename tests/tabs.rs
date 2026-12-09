@@ -512,7 +512,7 @@ fn the_problems_panel_shows_the_findings_check_mod_json_prints() {
     assert!(texts.contains(&format!("Problems: {errors} error{}, {warnings} warning{}", s(errors), s(warnings))), "the counts are the command's: {texts:?}");
     for f in findings.iter().filter(|f| !f.inherited) {
         // the entry first; the file and the field are in the hover text
-        let place = project_panel::finding_place(&f.file, &f.path);
+        let place = project_panel::finding_place(&f.file, &f.pointer);
         let line = if place.is_empty() { f.message.clone() } else { format!("{place}: {}", f.message) };
         assert!(texts.contains(&line), "the finding {line:?} is listed with the command's wording: {texts:?}");
     }
@@ -891,7 +891,9 @@ fn a_misspelt_key_has_a_fix_button_that_renames_it_and_one_undo_takes_it_back() 
         let doc = &p.doc("ships/Ship_Typo/ship.json").unwrap().edited;
         assert_eq!((doc.get("sight"), doc.get("sigth")), (Some(&json!(5)), None), "renamed, value kept");
         assert_eq!(p.undo_label(), Some("Rename sigth to sight"));
-        assert!(ps.checking(), "the mod is checked again");
+        // the check started with the fix may be running or already done: either way it is of the mod as it is now
+        let last = ps.last_check();
+        assert!(last == "Checking the mod..." || last.starts_with("Last check:"), "the mod is checked again: {last}");
     }
     wait_check(&mut rig, |s| &s.0);
     assert!(!rig.state().0.findings.iter().any(|f| f.pointer == "/sigth"), "the check no longer finds it");
