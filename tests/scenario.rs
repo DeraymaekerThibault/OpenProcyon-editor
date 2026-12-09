@@ -99,9 +99,9 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
     assert!(warnings.is_empty(), "{warnings:?}");
     p.apply_form(Table::Guns.rel(), "Edit Gun_Mortar_Long", pick, false).unwrap();
 
-    // 2. Ships & bases: a copy of the armed asteroid under a free name (no Asteroid_ prefix, no _Armed suffix). Duplicate does not
-    //    ask for a name yet (#83): the copy is made by the call Duplicate makes it with, `new_ship_extending`, given the name. The 3D
-    //    view fits the new mortar on its mount.
+    // 2. Ships & bases: a copy of the armed asteroid under a free name (no Asteroid_ prefix, no _Armed suffix). Duplicate fills
+    //    "New ship..." with the original and a name to change (#83); its Create makes the copy with `new_ship_extending`, as here.
+    //    The 3D view fits the new mortar on its mount.
     let id = "Pebble".to_string();
     ships_panel::new_ship_extending(&mut p, &id, "Asteroid_Rock_Armed").unwrap();
     let (mut view, mut link) = (ship_view::ShipView::default(), ships_panel::Linked::default());
