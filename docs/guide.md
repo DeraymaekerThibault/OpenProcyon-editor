@@ -7,7 +7,7 @@ data file by hand: the editor shows everything as forms, lists and plans.
 Button and field names are written in quotes, exactly as the editor shows them. Each chapter can be read on its own. Anything
 marked PROVISIONAL is not verified yet; if you find it wrong, please say so (chapter 9).
 
-The guide has no pictures. The project's automatic build makes pictures of the Ships tab, the 3D ship view, the Play-test tab and
+The guide has no pictures. The project's automatic build makes pictures of the Ships & bases tab, the 3D ship view, the Play-test tab and
 the Maps tab (plan and 3D) from a made-up test ship and map, and attaches them to each build on GitHub.
 
 ## Contents
@@ -63,7 +63,7 @@ means there is something to do.
 - "Your OpenProcyon game is version ...; this editor needs .... Locate the matching game." Click "Locate the game..." and pick the
   OpenProcyon of the version it names.
 
-You can make and edit a mod while a line still has a flag. Without an imported game, though, the Ships and Weapons tabs have
+You can make and edit a mod while a line still has a flag. Without an imported game, though, the Ships & bases and Weapons tabs have
 nothing to show, and without the game you cannot play-test.
 
 The Start screen also has "Check GitHub for a newer editor at start". A downloaded editor then asks GitHub once at start whether
@@ -138,7 +138,7 @@ This makes a mod that changes one number on an original ship, then plays it.
    Campaign, Gameplay, Visuals, Sound or Other; "Custom..." takes your own word) and choose a "Licence" (CC-BY-4.0 is the
    default). The Mod tab's "Category" field offers the same list later.
 4. Click "Create mod". The bottom line says "Made a new mod in ...", and the top left now reads "Mod: ..." with your mod.
-5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]". Above it, "Ships",
+5. Click the "Ships & bases" tab. The list on the left shows the ships of your game, each tagged "[original]". Above it, "Ships",
    "Bases", "Islands", "Asteroids" and "Wrecks" (with how many of each) switch the list between the ships and the classes of your
    game's scenery objects: a base, an island, an asteroid or a wreck has a ship class too (its guns, hit points and points), but a
    map places it through the scenery browser, not as a ship. A class of your mod with no hull model of its own, drawn with a scenery
@@ -156,7 +156,7 @@ This makes a mod that changes one number on an original ship, then plays it.
     shorten the list. Next to "Ship", click "(no ship chosen)" and choose the ship you changed (it reads "(changed)"). The line
     under them says "A battle straight on ...: ... is your ship, against the game's default enemy ships."
 11. Click "Play-test". The editor checks the mod, then the game opens on that map with your ship. Close the game when you are done.
-12. To take your change back: on the Ships tab, select the ship and click "Revert to original", then "Save". Or press Ctrl+Z
+12. To take your change back: on the Ships & bases tab, select the ship and click "Revert to original", then "Save". Or press Ctrl+Z
     ("Undo") before you save.
 
 You have made a mod. Chapter 8 explains how to share it.
@@ -170,7 +170,7 @@ even if you changed it.
 ### Make the ship
 
 1. Open or make a mod (chapter 3, steps 1 to 4).
-2. Click the "Ships" tab, then open "New ship..." under the list.
+2. Click the "Ships & bases" tab, then open "New ship..." under the list.
 3. Type the new ship's id in "Id", for example `Ship_Test`.
 4. Pick the ship's "Race": Navy, Pirate or Procyon. It picks the crew's faces and voices, outfits, sails and trails. The next
    button stays greyed out until you pick one.
@@ -204,7 +204,7 @@ changes in place cannot lose a key: saving says so, and the key stays.
 
 A ship only your mod has (tagged "[added]", for example a duplicate you no longer want) can be deleted from the editor:
 
-1. Select it in the Ships tab and click "Delete ship..." under its name, or right-click it in the list and click "Delete ship...".
+1. Select it in the Ships & bases tab and click "Delete ship..." under its name, or right-click it in the list and click "Delete ship...".
 2. A window lists the folder that goes (`ships/<id>` in your mod) and every file in it, and says that deleted files cannot be brought
    back with Undo. If other ships of your mod are based on it or use its model, or a mission of your mod places it, the window
    lists them too: they are not changed, and the check shows what no longer works. "Cancel" is then the default button.
@@ -218,7 +218,7 @@ A ship you started and never saved has no files: the same window says so, and de
 
 Guns, engines, wakes, flags and the other points sit on the hull. You place them in the 3D view.
 
-1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
+1. With your ship selected, click "3D view" at the top of the Ships & bases tab ("Form" goes back). The hull appears, with the controls
    on the right. Each hit layer the game builds the ship from has its own colour; a part of the model that is no hit layer is grey.
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
 3. For a gun mount, first choose its gun in the box "A new mount gets:" above the add buttons: the "Gun" (the same list
@@ -315,7 +315,7 @@ change of them back.
 
 ### Mount it on the ship
 
-1. Click the "Ships" tab, select your ship and click "3D view".
+1. Click the "Ships & bases" tab, select your ship and click "3D view".
 2. Click a gun mount you placed (or its line in the list). In its details, choose your gun in "Gun" (type part of its name in the
    list's box to find it) and set "Firing arc (degrees)". For mounts still to place, choose the gun under "A new mount gets:"
    before you click "Add gun".
@@ -391,7 +391,7 @@ A base (a tower or camp that fires for its owner and can be boarded) is a scener
 same name. The class has no hull model of its own: the game draws the base with its scenery model and takes its hull parts and
 points from it.
 
-1. On the Ships tab, open "New base...". Type the name (`Base_` and a name of your own: the game makes a base only of a type named
+1. On the Ships & bases tab, open "New base...". Type the name (`Base_` and a name of your own: the game makes a base only of a type named
    so; another name is refused, and the buttons say why on hover) and choose the race.
 2. Pick the model: "New base from your own model (.glb)..." copies a `.glb` you made into the mod as the base's scenery model
    (`models/scenery/<name>.glb`, with its collision, as "Import scenery model" does), or, when you imported a model of that name

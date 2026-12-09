@@ -1,4 +1,4 @@
-//! The "Ships" tab: the list of ships of the import and the mod, the schema form of one ship (`ship.json`), new ships (extending
+//! The "Ships & bases" tab: the list of ship classes (ships, bases, islands, asteroids, wrecks) of the import and the mod, the schema form of one ship (`ship.json`), new ships (extending
 //! one, or from the player's own GLB), the comparison table, and the link to the 3D view (the view's edits go through the project's
 //! undo stack, and the view follows undo and redo). The rules are the engine's: this module only lists, opens and edits documents.
 
@@ -826,7 +826,7 @@ pub fn remaining_height(ui: &egui::Ui) -> f32 {
 
 /// Draws the Ships tab's form view (the "3D view" switch above it is the caller's).
 pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, focus: &mut Focus, import: Option<&Path>) {
-    ui.heading("Ships");
+    ui.heading("Ships & bases");
     if ship_id_of(&focus.rel).is_some() && st.take_focus(focus) {
         *focus = Focus::default();
     }

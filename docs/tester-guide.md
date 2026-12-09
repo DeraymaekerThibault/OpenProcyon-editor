@@ -12,7 +12,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 - Build and run the editor: `cargo run` (Rust 1.97.1 or newer; on Linux the usual Bevy packages, see `AGENTS.md`).
 - The editor reads your own import of the game, only at run time. It finds it through `PROCYON_ASSETS`, else the per-user folder
-  (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships and
+  (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships & bases and
   Weapons tabs say "Your game is not imported yet" and you cannot go on.
 - Play-test and preview run the game: press "Locate the game" on the Start screen or in the Play-test tab and pick the
   `openprocyon` binary, or set `PROCYON_GAME_BIN` to it, or have `openprocyon` next to the editor or on the path. The same binary
@@ -35,12 +35,12 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    list as in the "New mod" window; a category of your own shows as "Custom..." with its text and is kept), and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
    The problems drawer at the bottom opens by itself when a check finds problems and is closed while there are none; click the
    counts to open or close it.
-3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
+3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships & bases and Weapons tabs have the same "New mod..."
    button. The `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
 
 ## 2. New ship from your GLB
 
-1. Open the Ships tab. Open the collapsing section "New ship...".
+1. Open the Ships & bases tab. Open the collapsing section "New ship...".
 2. Type the ship's Id and pick its "Race" (Navy, Pirate or Procyon; the button below stays greyed out until you do), then click
    "New ship from your own model (.glb)..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
@@ -66,7 +66,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 Place the points in 3D:
 
-1. On the Ships tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
+1. On the Ships & bases tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
 2. Orbit with right or middle drag, zoom with the wheel. Hover a layer to see its section.
 3. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing" (no name to type
    first). The panel reads "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." or similar; click on
@@ -103,7 +103,7 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
 
 ## 4. Mount the gun on the ship
 
-1. Back on the Ships tab, select your ship and click "3D view".
+1. Back on the Ships & bases tab, select your ship and click "3D view".
 2. Click one of the gun mounts you placed (or its line in the list). Its details show under the list: "Name" with "Rename",
    "Gun" with the gun chosen when it was placed, "Firing arc (degrees)", "Weapon bank" ("not set, the engine fills it in (nearest free slot)"), "Starboard", "Forward", "Up",
    "Heading" and "Delete point".
@@ -169,7 +169,7 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
 
 ## 8. A base (optional)
 
-1. Ships tab, "New base...": type `Fort` and check both buttons are greyed out with "not a base's name" on hover. Type
+1. Ships & bases tab, "New base...": type `Fort` and check both buttons are greyed out with "not a base's name" on hover. Type
    `Base_Fort`, pick a race, click "New base from your own model (.glb)..." and pick a `.glb` you made. `Base_Fort` is selected.
 2. "3D view": your model is drawn. Pick a gun, "Add gun", click the model; "Add boarding point", click the model. Save.
 3. Maps tab: a new map, one player ("Player" in the Add group). "Scenery...", click `Base_Fort`; click the plan without choosing

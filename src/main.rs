@@ -205,8 +205,8 @@ fn screenshot_and_exit(flags: Res<Flags>, mut frame: Local<u32>, mut commands: C
     }
 }
 
-/// The central area's tabs, in the order of the modding workflow. The label is what the tab bar shows; `--tab` takes the same word
-/// in lower case (`startup::TABS`). Ctrl+1 … Ctrl+6 select them in this order. `Ship3d` is the Ships tab with its 3D view on (the
+/// The central area's tabs, in the order of the modding workflow. The label is what the tab bar shows; `--tab` takes a short
+/// lower-case word (`startup::TABS`: `ships` for "Ships & bases"). Ctrl+1 … Ctrl+6 select them in this order. `Ship3d` is the Ships tab with its 3D view on (the
 /// "Form | 3D view" switch at its top; `--tab 3d`): it has no tab of its own.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -222,7 +222,7 @@ enum Tab {
 
 impl Tab {
     const ALL: [(Tab, &'static str); 6] =
-        [(Tab::Mod, "Mod"), (Tab::Ships, "Ships"), (Tab::Weapons, "Weapons"), (Tab::Maps, "Maps"), (Tab::Missions, "Missions"), (Tab::Playtest, "Play-test")];
+        [(Tab::Mod, "Mod"), (Tab::Ships, "Ships & bases"), (Tab::Weapons, "Weapons"), (Tab::Maps, "Maps"), (Tab::Missions, "Missions"), (Tab::Playtest, "Play-test")];
 
     /// The tab that edits the files of `d`.
     fn of(d: &project_panel::Destination) -> Tab {
