@@ -222,7 +222,7 @@ enum Tab {
 
 impl Tab {
     const ALL: [(Tab, &'static str); 6] =
-        [(Tab::Mod, "Mod"), (Tab::Ships, "Ships"), (Tab::Weapons, "Weapons"), (Tab::Maps, "Maps"), (Tab::Missions, "Missions"), (Tab::Playtest, "Play-test")];
+        [(Tab::Mod, "Mod"), (Tab::Ships, "Ships & bases"), (Tab::Weapons, "Weapons"), (Tab::Maps, "Maps"), (Tab::Missions, "Missions"), (Tab::Playtest, "Play-test")];
 
     /// The tab that edits the files of `d`.
     fn of(d: &project_panel::Destination) -> Tab {

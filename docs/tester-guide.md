@@ -40,7 +40,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 ## 2. New ship from your GLB
 
-1. Open the Ships tab. Open the collapsing section "New ship...".
+1. Open the Ships & bases tab. Open the collapsing section "New ship...".
 2. Type the ship's Id and pick its "Race" (Navy, Pirate or Procyon; the button below stays greyed out until you do), then click
    "New ship from your own model (.glb)..." and pick your `.glb`.
 3. The status line says "Copied the model into the mod; set the ship's values and save." The ship is selected and unsaved. The
@@ -66,7 +66,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 Place the points in 3D:
 
-1. On the Ships tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
+1. On the Ships & bases tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
 2. Orbit with right or middle drag, zoom with the wheel. Hover a layer to see its section.
 3. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing" (no name to type
    first). The panel reads "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." or similar; click on
@@ -103,7 +103,7 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
 
 ## 4. Mount the gun on the ship
 
-1. Back on the Ships tab, select your ship and click "3D view".
+1. Back on the Ships & bases tab, select your ship and click "3D view".
 2. Click one of the gun mounts you placed (or its line in the list). Its details show under the list: "Name" with "Rename",
    "Gun" with the gun chosen when it was placed, "Firing arc (degrees)", "Weapon bank" ("not set, the engine fills it in (nearest free slot)"), "Starboard", "Forward", "Up",
    "Heading" and "Delete point".
@@ -169,7 +169,7 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
 
 ## 8. A base (optional)
 
-1. Ships tab, "New base...": type `Fort` and check both buttons are greyed out with "not a base's name" on hover. Type
+1. Ships & bases tab, "New base...": type `Fort` and check both buttons are greyed out with "not a base's name" on hover. Type
    `Base_Fort`, pick a race, click "New base from your own model (.glb)..." and pick a `.glb` you made. `Base_Fort` is selected.
 2. "3D view": your model is drawn. Pick a gun, "Add gun", click the model; "Add boarding point", click the model. Save.
 3. Maps tab: a new map, one player ("Player" in the Add group). "Scenery...", click `Base_Fort`; click the plan without choosing
