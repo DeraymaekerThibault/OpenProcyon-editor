@@ -381,7 +381,10 @@ impl<'a> St<'a> {
                             continue;
                         }
                         let slot = Slot::Entry(ptr, k);
-                        if vnode.is_compound() { self.section(ui, k, vnode, &p, slot) } else { self.row(ui, k, vnode, &p, slot) }
+                        // keyed by pointer, as a field is ([`St::field`]): what comes into view above does not change its boxes' ids
+                        ui.scope_builder(egui::UiBuilder::new().id(self.id.with(("field", &p))), |ui| {
+                            if vnode.is_compound() { self.section(ui, k, vnode, &p, slot) } else { self.row(ui, k, vnode, &p, slot) }
+                        });
                     }
                 }
                 if let Some((_, there)) = self.ctx.add_elsewhere.iter().find(|(p, _)| *p == ptr) {
@@ -403,7 +406,9 @@ impl<'a> St<'a> {
                         Some(n) => format!("[{i}] {n}"),
                         None => format!("[{i}]"),
                     };
-                    if inode.is_compound() { self.section(ui, &title, inode, &p, slot) } else { self.row(ui, &format!("[{i}]"), inode, &p, slot) }
+                    ui.scope_builder(egui::UiBuilder::new().id(self.id.with(("field", &p))), |ui| {
+                        if inode.is_compound() { self.section(ui, &title, inode, &p, slot) } else { self.row(ui, &format!("[{i}]"), inode, &p, slot) }
+                    });
                 }
                 let len = arr.map_or(0, Vec::len);
                 let item_node = prefix.get(len).or(items.as_deref());
@@ -894,6 +899,53 @@ mod tests {
         run(&egui_ctx, &doc, &base, &findings, 0, vec![]);
         assert_eq!(egui_ctx.memory(|m| m.focused()), Some(focused), "the box being typed in keeps its focus");
         assert!(egui_ctx.read_response(focused).is_some(), "and its id");
+    }
+
+    #[test]
+    fn a_box_in_a_map_entry_or_list_item_keeps_its_focus_when_something_appears_above_it() {
+        // a map of numbers and a list of numbers: their rows are drawn by the map and the list, not as fields
+        let schema = json!({"type": "object", "properties": {
+            "m": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "l": {"type": "array", "items": {"type": "integer"}}
+        }});
+        let doc = json!({"m": {"a": 1, "b": 2}, "l": [3, 4]});
+        for (label, above, open) in [("b", "/m/a", "/m"), ("[1]", "/l/0", "/l")] {
+            let egui_ctx = egui::Context::default();
+            let frame = |findings: &[FieldNote], events: Vec<egui::Event>| {
+                // the focus opens the section of the map or list
+                let ctx = FormCtx { base: None, findings, focus: Some(open), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+                let mut texts = vec![];
+                let mut full = egui_ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                    let _ = show(ui, &schema, &doc, &ctx, egui::Id::new("form"));
+                });
+                full.textures_delta.clear();
+                fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2, egui::Vec2)>) {
+                    match shape {
+                        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos, t.galley.size())),
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                        _ => {}
+                    }
+                }
+                full.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+                texts
+            };
+            frame(&[], vec![]);
+            let texts = frame(&[], vec![]);
+            let (_, pos, size) = texts.iter().find(|(t, _, _)| t == label).cloned().unwrap_or_else(|| panic!("{label}: {texts:?}"));
+            let click = egui::pos2(pos.x + size.x + 8.0 + 10.0, pos.y + size.y / 2.0);
+            let button = |pressed| egui::Event::PointerButton { pos: click, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(&[], vec![egui::Event::PointerMoved(click), button(true)]);
+            frame(&[], vec![button(false)]);
+            let focused = egui_ctx.memory(|m| m.focused()).expect("the click put the number box in edit mode");
+            // a finding on the entry above: its note comes into view above the box
+            let findings = [FieldNote { pointer: above.into(), level: Level::Warning, message: "w".into() }];
+            frame(&findings, vec![]);
+            let texts = frame(&findings, vec![]);
+            let (_, moved, _) = texts.iter().find(|(t, _, _)| t == label).cloned().unwrap();
+            assert!(moved.y > pos.y + 5.0, "{label}: the note is above the box: {} -> {}", pos.y, moved.y);
+            frame(&findings, vec![]);
+            assert_eq!(egui_ctx.memory(|m| m.focused()), Some(focused), "{label}: the box being typed in keeps its focus");
+        }
     }
 
     #[test]
