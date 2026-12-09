@@ -279,20 +279,32 @@ mod tests {
     }
 
     #[test]
-    fn a_class_with_a_geometry_of_its_own_takes_no_points_from_its_scenery_model() {
+    fn a_game_style_base_is_drawn_with_its_scenery_model_but_takes_no_points_from_it() {
         let (root, assets, m) = setup("geometry");
         let put = |p: PathBuf, v: &[u8]| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, v).unwrap();
         };
         // as your game's bases are: geometry.json and a scene, no model.glb; the engine takes their points from their own folder
-        put(assets.join("ships/Base_Old/ship.json"), br#"{"scene": "Base_Old"}"#);
+        put(assets.join("ships/Base_Old/ship.json"), br#"{"scene": "Base_Old", "guns": {"Tower_1": {"gun": "G", "pos": [1, 2, 3], "rot": [0, 0, 0], "arc_deg": 90}}}"#);
         put(assets.join("ships/Base_Old/geometry.json"), b"{}");
-        put(assets.join("models/scenery/Base_Old.glb"), &std::fs::read(model_file(&root, "Base_Old.glb")).unwrap());
-        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let scenery = assets.join("models/scenery/Base_Old.glb");
+        put(scenery.clone(), &std::fs::read(model_file(&root, "Base_Old.glb")).unwrap());
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         p.open_doc(&ship_rel("Base_Old")).unwrap();
         let loaded = crate::ships_panel::loaded_from_project(&p, "Base_Old").unwrap();
-        assert!(loaded.facts.is_none() && loaded.glb.is_none());
+        // drawn with its scenery model (it was drawn with nothing before)...
+        let facts = loaded.facts.as_ref().expect("the scenery model is drawn");
+        assert!(loaded.glb.as_ref().is_some_and(|g| g.ends_with("models/scenery/Base_Old.glb")), "{:?}", loaded.glb);
+        assert!(facts.layers.iter().any(|l| l.name == "Hull_Fort"), "{:?}", facts.layers.iter().map(|l| &l.name).collect::<Vec<_>>());
+        // ...but the model's own nodes are no points of it: they are its ship.json's
+        assert!(facts.points.is_empty() && !openprocyon::data::derive::read(&std::fs::read(&scenery).unwrap()).unwrap().points.is_empty(), "the test model has nodes");
+        let hp = crate::ship_view::points::hardpoints(&loaded.ship, loaded.facts.as_ref());
+        assert_eq!(hp.iter().map(|h| (h.label.as_str(), h.pos)).collect::<Vec<_>>(), [("Tower_1", [1.0, 2.0, 3.0])], "{hp:?}");
+        // with no mod open too (the game's own base, read-only)
+        let (mut view, mut link) = (ShipView::default(), crate::ships_panel::Linked::default());
+        crate::ships_panel::load_by_id(None, Some(&assets), "Base_Old", &mut view, &mut link).unwrap();
+        assert!(view.facts.as_ref().is_some_and(|f| f.layers.iter().any(|l| l.name == "Hull_Fort") && f.points.is_empty()), "{}", view.status);
         let _ = std::fs::remove_dir_all(&root);
     }
 

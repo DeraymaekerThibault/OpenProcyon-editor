@@ -496,31 +496,55 @@ pub struct Linked {
     generation: u64,
 }
 
-/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the model its points are derived from
-/// ([`class_model`]).
+/// The ship `id` of the project as the 3D view wants it: the document's merged `ship.json`, and the models of [`class_models`]: the
+/// layers the view draws (and the mouse lands on) are those of the model the class is drawn with, the model's points (its gun and
+/// engine nodes) those of the model the engine derives them from. For one of your game's bases (a `geometry.json` and a scenery
+/// model, no `model.glb`) that is its scenery model and no model points: its points are all in its `ship.json`.
 pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String> {
     let doc = project.doc(&ship_rel(id)).ok_or_else(|| format!("{id}: not open"))?;
-    let (glb, facts) = match class_model(project, id, &doc.edited) {
-        Some(p) => {
-            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let facts = derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))?;
-            (Some(p), Some(facts))
-        }
-        None => (None, None),
-    };
-    Ok(Loaded { ship_id: id.to_string(), ship: doc.edited.clone(), glb, facts })
+    loaded_from(&[&project.root, &project.dir], id, &doc.edited)
 }
 
-/// The model file of the ship class `id` whose merged `ship.json` is `ship` (saved or not), in the overlay: the one its section layers
-/// and hardpoints are derived from, as the engine decides it (`authoring::class_models`: its own `ships/<model or id>/model.glb`, or
-/// for a base with no model and no geometry of its own the scenery model its `scene` names). `None` when that file is missing (one
-/// of your game's bases, whose points come from its geometry). Asked of the mod folder too when the overlay has none, for a model
-/// put there since the overlay was last built.
+/// [`loaded_from_project`] for the class `id` whose merged `ship.json` is `ship`, its models looked up in `roots` in turn.
+fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String> {
+    let read = |p: &PathBuf| -> Result<derive::Facts, String> {
+        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))
+    };
+    let (drawn, points) = model_files(roots, id, ship);
+    let facts = match (&drawn, &points) {
+        (Some(d), Some(p)) if d == p => Some(read(d)?),
+        (Some(d), p) => Some(derive::Facts { layers: read(d)?.layers, points: p.as_ref().map(read).transpose()?.map(|f| f.points).unwrap_or_default() }),
+        (None, Some(p)) => Some(read(p)?),
+        (None, None) => None,
+    };
+    Ok(Loaded { ship_id: id.to_string(), ship: ship.clone(), glb: drawn.or(points), facts })
+}
+
+/// The model files of the ship class `id` whose merged `ship.json` is `ship` (saved or not), as the engine decides them
+/// (`authoring::class_models`): the one it is drawn with (its own `ships/<model or id>/model.glb`, else the scenery model its `scene`
+/// names) and the one its section layers and hardpoints are derived from (the drawn one for a base with no geometry of its own, else
+/// its own `model.glb`). `None` for a file that is missing (the points model of your game's bases, whose points come from their
+/// `geometry.json` and `ship.json`). Looked up in the overlay, then in the mod folder, for a model put there since the overlay was
+/// last built.
+pub fn class_models(project: &Project, id: &str, ship: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
+    model_files(&[&project.root, &project.dir], id, ship)
+}
+
+/// [`class_models`] looked up in `roots` in turn.
+fn model_files(roots: &[&Path], id: &str, ship: &Value) -> (Option<PathBuf>, Option<PathBuf>) {
+    let find = |pick: fn(openprocyon::authoring::ClassModels) -> String| {
+        roots.iter().find_map(|d| {
+            let path = d.join(pick(openprocyon::authoring::class_models(d, id, ship)));
+            path.is_file().then_some(path)
+        })
+    };
+    (find(|m| m.drawn), find(|m| m.points))
+}
+
+/// The model file the class `id` (`ship`, merged) is drawn with ([`class_models`]).
 pub fn class_model(project: &Project, id: &str, ship: &Value) -> Option<PathBuf> {
-    [&project.root, &project.dir].into_iter().find_map(|d| {
-        let path = d.join(openprocyon::authoring::class_models(d, id, ship).points);
-        path.is_file().then_some(path)
-    })
+    class_models(project, id, ship).0
 }
 
 /// Where the project's ship `id` comes from, for the 3D tab's status line: a ship only the mod has ("the mod's own ship"), a retail
@@ -586,8 +610,10 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
             show_in_3d(p, id, view, link)
         }
         None => {
-            let dir = import.map(|i| i.join("ships").join(id)).filter(|d| d.is_dir()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
-            let loaded = crate::ship_view::load(&dir)?;
+            let import = import.filter(|i| i.join(ship_rel(id)).is_file()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
+            let ship = read_merged(import, &ship_rel(id)).map_err(|e| e.to_string())?;
+            let loaded = loaded_from(&[import], id, &ship)?;
+            let import = Some(import);
             view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref()));
             view.set(loaded);
             let guns = import.and_then(|i| retail_file(i, GUNS_REL).ok()).map_or(Value::Null, |g| (*g).clone());
