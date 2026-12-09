@@ -751,7 +751,7 @@ fn apply(st: &mut State, project: &mut Project, id: &str, rel: &str, acts: Vec<A
                 }
             }),
             Act::Flag(i, key, on) => rules::set_rule_flag(project, &t, i, key, on),
-            Act::Rename(i, name) => rename_rule(project, rel, i, name.trim()),
+            Act::Rename(i, name) => rename_rule(project, rel, i, &name),
             Act::AddItem(is_condition, ty) => {
                 let item = schema().find(is_condition, &ty).map(sf::new_item).ok_or_else(|| format!("'{ty}' is not a Type of the rule schema"));
                 item.and_then(|item| rules::add_item(project, &t, st.rule, is_condition, item)).map(|_| st.menu = None)
@@ -784,8 +784,9 @@ pub fn add_rule(project: &mut Project, id: &str, rel: &str) -> Result<usize, Str
 }
 
 /// Renames rule `index` and every field of the mission that names it, as one undo step. Refused for an empty name, a name another
-/// rule has, and a rule of the retail mission underneath (a new `name` would add a second rule there).
+/// rule has, and a rule of the retail mission underneath (a new `name` would add a second rule there). The name is trimmed.
 pub fn rename_rule(project: &mut Project, rel: &str, index: usize, name: &str) -> Result<(), String> {
+    let name = name.trim();
     if name.is_empty() {
         return Err("a rule needs a name".into());
     }

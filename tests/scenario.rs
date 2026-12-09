@@ -197,16 +197,14 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     let mid = "pebble_run";
     let ask = NewMission { human: "Navy".into(), ending: Some("survive".into()), params: [("group".to_string(), "Navy".to_string())].into() };
     mproject::new_mission_asked(&mut p, mid, None, &ask).unwrap();
-    // the ships section: its type picker offers the new, unsaved ship; "Add ship" adds one for Navy, the picker sets its type
+    // the ships section: its type picker offers the new, unsaved ship; "Add ship" adds one of it for Navy
     let types = ships::ship_types(&p);
     assert!(types.contains(&id), "the type picker offers the unsaved ship: {types:?}");
     let mission = mproject::merged_mission(&p, mid).unwrap().clone();
     let (ty, owner) = ships::new_ship_defaults(&mission, &types, &ships_panel::mod_ship_ids(&p)).expect("Add ship is offered");
     assert_eq!(owner, "Navy");
+    assert_eq!(ty, id, "Add ship starts with the mod's own new class, so the type picker is not needed");
     let at = ships::add_ship(&mut p, mid, &ty, &owner).unwrap();
-    if ty != id {
-        ships::set_ship_type(&mut p, mid, at, &id).unwrap();
-    }
     let ship_name = mdoc::ships(mproject::merged_mission(&p, mid).unwrap())[at][mdoc::SHIP_NAME].as_str().unwrap().to_string();
     // the rules view: "New rule", renamed; "Add condition" Group Destroyed, its group field set to Navy's new ship; "Add action" End
     // Game, its message a new entry of the Messages section
@@ -238,6 +236,17 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     let sound = |_: &str| false;
     let problems = openprocyon::rules::cli::check_map_in(&game.join("maps").join(mid), Some((&game, &sound))).unwrap();
     assert!(problems.is_empty(), "{:#?}", problems.iter().map(ToString::to_string).collect::<Vec<_>>());
+    // the same check on a copy of the mission whose ship names a class that does not exist reports it: the ships are looked up
+    let probe = root.join("probe").join(mid);
+    std::fs::create_dir_all(&probe).unwrap();
+    for f in ["map", "media"] {
+        std::fs::copy(game.join("maps").join(mid).join(format!("{f}.json")), probe.join(format!("{f}.json"))).unwrap();
+    }
+    let mut bogus = read_merged(&game, &format!("maps/{mid}/mission.json")).unwrap();
+    bogus["ships"][0]["type"] = json!("No_Such_Ship");
+    std::fs::write(probe.join("mission.json"), bogus.to_string()).unwrap();
+    let problems = openprocyon::rules::cli::check_map_in(&probe, Some((&game, &sound))).unwrap();
+    assert!(problems.iter().any(|p| p.to_string().contains("No_Such_Ship")), "{:#?}", problems.iter().map(ToString::to_string).collect::<Vec<_>>());
     // and what the Missions tab shows (`checks::run`, the engine's `authoring::check_mission`), on the files as the game reads them
     let read = |f: &str| read_merged(&game, &format!("maps/{mid}/{f}.json")).unwrap();
     let shown = openprocyon_editor::checks::run(&read("mission"), &read("map"), &read("media"));
