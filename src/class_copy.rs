@@ -289,7 +289,8 @@ mod tests {
         let i = p.open_doc(Table::Guns.rel()).unwrap();
         let view = crate::weapons_panel::entry_view(&p.docs[i], "Gun_Mortar_Long");
         let raw = p.docs[i].edited["Gun_Mortar_Long"].clone();
-        let pick = crate::weapons_panel::bullet_pick_edits(&view, &raw, "Gun_Mortar_Long", "BulletTypeName_Primary", "Bullet_Mortar_Big").unwrap();
+        let (pick, warnings) = crate::weapons_panel::bullet_pick_edits(&view, &raw, "Gun_Mortar_Long", "BulletTypeName_Primary", "Bullet_Mortar_Big").unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
         p.apply_form(Table::Guns.rel(), "Edit Gun_Mortar_Long", pick, false).unwrap();
 
         // 2. Ships & bases: duplicate the armed asteroid; the 3D view fits the new mortar on its mount
