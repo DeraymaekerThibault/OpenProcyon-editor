@@ -1164,6 +1164,8 @@ fn duplicating_an_asteroid_asks_for_the_name_refuses_a_bad_one_at_once_and_keeps
     right_click_text(&mut rig, "Asteroid_Rock_Armed  [");
     rig.click_text("Duplicate");
     assert!(has_text(&rig, "Asteroid_Rock_Armed_copy2"), "New ship... opened with a free name: {:?}", texts_of(&rig));
+    assert!(has_text(&rig, "Copy of Asteroid_Rock_Armed") && !has_text(&rig, "New ship..."), "the section says what is copied: {:?}", texts_of(&rig));
+    assert!(!has_text(&rig, "Race") && !has_text(&rig, "New ship from your own model (.glb)..."), "no rows of a ship from your own model");
     assert!(rig.focused(), "the id box has the focus");
     let bottom = rig.texts().iter().find(|d| d.text == "Create").unwrap().rect.max.y;
     assert!(bottom <= 900.0, "the opened section stays in the window (#76): Create ends at {bottom}");
@@ -1171,8 +1173,10 @@ fn duplicating_an_asteroid_asks_for_the_name_refuses_a_bad_one_at_once_and_keeps
     // a name a table has: refused as it is typed, and Create does nothing
     rig.key(egui::Key::Backspace);
     assert!(rig.texts().iter().any(|d| d.text.starts_with("'Asteroid_Rock_Armed_copy' is taken")), "{:?}", texts_of(&rig));
+    let asked = rig.state().1.status.clone();
     rig.click_text("Create");
     assert_eq!(made(&rig, "Asteroid_Rock_Armed_copy"), None);
+    assert_eq!(rig.state().1.status, asked, "Create is greyed out: it did not even try");
     // a character a folder name cannot have (the click on Create took the focus from the box)
     rig.click_text("Asteroid_Rock_Armed_copy");
     select_all(&mut rig);
@@ -1188,6 +1192,13 @@ fn duplicating_an_asteroid_asks_for_the_name_refuses_a_bad_one_at_once_and_keeps
     assert_eq!(st.selected.as_deref(), Some("Pebble"));
     assert_eq!(st.kind(), authoring::ClassRole::Scenery(SceneryKind::Asteroid), "the list stays on the asteroids");
     assert!(rig.texts().iter().any(|d| d.text.ends_with("Pebble  [added]")), "{:?}", texts_of(&rig));
+    assert!(has_text(&rig, "New ship...") && !has_text(&rig, "Copy of Asteroid_Rock_Armed"), "the copy is over: {:?}", texts_of(&rig));
+    // Duplicate again, then close the section: the next "New ship..." is empty
+    right_click_text(&mut rig, "Asteroid_Rock_Armed  [");
+    rig.click_text("Duplicate");
+    rig.click_text("Copy of Asteroid_Rock_Armed");
+    rig.click_text("New ship...");
+    assert!(has_text(&rig, "(pick a ship)") && !has_text(&rig, "Asteroid_Rock_Armed_copy2"), "nothing of the copy is left: {:?}", texts_of(&rig));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1214,8 +1225,10 @@ fn duplicating_a_gun_asks_for_the_name_without_a_space_and_refuses_a_bad_one_at_
     select_all(&mut rig);
     rig.type_text("$x");
     assert!(has_text(&rig, "A name cannot start with '$'."), "{:?}", texts_of(&rig));
+    let asked = rig.state().1.status.clone();
     rig.click_text("New gun");
     assert_eq!(entry(&rig, "$x"), None);
+    assert_eq!(rig.state().1.status, asked, "New gun is greyed out: it did not even try");
     rig.click_text("$x");
     select_all(&mut rig);
     rig.type_text("Gun_Long");

@@ -314,9 +314,9 @@ pub fn new_ship_refusal(race: &str) -> Option<&'static str> {
 /// save, so the new ship passes the mod check as it is. Refused without a race, for a model identical to one of the import's, and
 /// for a file that is no readable binary glTF.
 pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str) -> Result<(), String> {
-    if let Some(why) = class_name_refusal(project, id) {
-        return Err(why);
-    }
+    // not [`class_name_refusal`]: a ship of its own inherits nothing, so a table entry under its name is its own (one left by a
+    // deleted ship of that name, say); a class or folder of that name is refused below
+    check_new_id(id)?;
     if let Some(why) = new_ship_refusal(race) {
         return Err(why.into());
     }
@@ -806,6 +806,9 @@ pub struct State {
     new_parent: String,
     /// The list's Duplicate filled "New ship..." this frame: the section opens and its id box takes the focus.
     open_new: bool,
+    /// The section was opened by Duplicate: it is headed "Copy of <new_parent>", with the original fixed and without the rows of a
+    /// ship from your own model, until Create or until it is closed.
+    copying: bool,
     /// The race of a ship made from your own model (one of [`new_ship_races`]); empty until picked.
     new_race: String,
     /// "New base...": the name and race typed.
@@ -857,7 +860,15 @@ impl State {
         self.new_id = copy_suggestion(project, from);
         self.new_parent = from.to_string();
         self.open_new = true;
-        self.status = format!("Name the copy of {from} under \"New ship...\", then Create.");
+        self.copying = true;
+        self.status = format!("Name the copy of {from} below, then Create.");
+    }
+
+    /// Ends what Duplicate started (Create, the section closed, another mod): "New ship..." starts empty again.
+    fn end_copy(&mut self) {
+        (self.copying, self.open_new) = (false, false);
+        self.new_id.clear();
+        self.new_parent.clear();
     }
 
     /// The kind of class the list shows.
@@ -873,6 +884,7 @@ impl State {
         self.compare_with.clear();
         self.confirm = None;
         self.name_edit = None;
+        self.end_copy();
     }
 
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
@@ -988,7 +1000,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable.contains(&r.id) }).collect();
     let menu = crate::entity_list::Menu {
         duplicate: ps.project.is_some().then_some(
-            "A new class based on this one (it extends it: only what you change is saved): fills \"New ship...\" below with a free name to change, and Create makes it. It is what this one is in the game (base, asteroid, armed, ...) and shares its entries in the per-type tables (collision, docks, ...) until you give it its own",
+            "A new class based on this one (it extends it: only what you change is saved): opens \"Copy of ...\" below with a free name to change, and Create makes it. It is what this one is in the game (base, asteroid, armed, ...) and shares its entries in the per-type tables (collision, docks, ...) until you give it its own",
         ),
         delete: Some("Delete ship..."),
     };
@@ -1265,7 +1277,8 @@ pub fn reference_ship(project: &Project, doc: &Doc, picked: &str) -> Option<Valu
 fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String]) {
     // the list's Duplicate filled the section this frame: open it, with the id box focused
     let opened = std::mem::take(&mut st.open_new);
-    egui::CollapsingHeader::new("New ship...").default_open(false).open(opened.then_some(true)).show(ui, |ui| {
+    let heading = if st.copying { format!("Copy of {}", st.new_parent) } else { "New ship...".to_string() };
+    let section = egui::CollapsingHeader::new(heading).id_salt("new-ship").default_open(false).open(opened.then_some(true)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("Id");
             let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id_salt("new-ship-id"));
@@ -1282,14 +1295,17 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         ui.horizontal(|ui| {
             let (word, hover) = crate::weapons_panel::parent_label(&project_panel::schema_named("ship.schema.json"));
             ui.label(word).on_hover_text(hover);
-            let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
-            egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
-                // ships, and the class Duplicate set (a base, an asteroid, ...)
-                let set = st.new_parent.clone();
-                for id in listing.iter().filter(|i| **i == set || ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))) {
-                    ui.selectable_value(&mut st.new_parent, id.clone(), id);
-                }
-            });
+            if st.copying {
+                // the original Duplicate was asked on (a base, an asteroid, ...): fixed
+                ui.label(&st.new_parent);
+            } else {
+                let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
+                egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
+                    for id in listing.iter().filter(|i| ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))) {
+                        ui.selectable_value(&mut st.new_parent, id.clone(), id);
+                    }
+                });
+            }
             let why_not = refusal.clone().or_else(|| st.new_parent.is_empty().then(|| "Pick the ship to base it on first.".to_string()));
             if crate::layout::add_unless(ui, why_not.as_deref(), egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
@@ -1299,11 +1315,17 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                         st.select(&id);
                         st.status = format!("{id} is based on {}: only what you change is saved; save to add it to the mod.", st.new_parent);
                         st.new_id.clear();
+                        if st.copying {
+                            st.end_copy();
+                        }
                     }
                     Err(e) => st.status = e,
                 }
             }
         });
+        if st.copying {
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label("Race").on_hover_text("For a ship from your own model: picks its crew faces and voices, outfits, sails and trails");
             let shown = if st.new_race.is_empty() { "(pick a race)".to_string() } else { st.new_race.clone() };
@@ -1313,7 +1335,8 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 }
             });
         });
-        let why_not = refusal.or_else(|| new_ship_refusal(&st.new_race).map(str::to_string));
+        // a taken name is refused when the file is picked (a table entry under it is no reason here: see new_ship_from_glb)
+        let why_not = refusal.filter(|_| check_new_id(&id).is_err()).or_else(|| new_ship_refusal(&st.new_race).map(str::to_string));
         let button = egui::Button::new("New ship from your own model (.glb)...");
         if crate::layout::add_unless(ui, why_not.as_deref(), button)
             .on_hover_text("Pick a binary glTF (.glb) you made. Copies your model into the mod; a model identical to one of the game's is refused")
@@ -1331,6 +1354,10 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             }
         }
     });
+    // closing the section backs out of the copy
+    if st.copying && section.header_response.clicked() {
+        st.end_copy();
+    }
 }
 
 /// Prefixes the pointer of `edit`, relative to a ship's part, with `/<escaped key>` (shared with the weapons tab's entries).

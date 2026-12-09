@@ -418,6 +418,7 @@ impl State {
         self.status.clear();
         self.confirm = None;
         self.new_parents = Default::default();
+        self.new_names = Default::default();
     }
 
     /// The name box of the table that is shown: guns and bullets each keep their own text.
@@ -564,14 +565,16 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         Err(e) => st.status = e,
                     }
                 }
-                if crate::layout::add_if(ui, st.selected.is_some(), "Select an entry in the list first.", egui::Button::new("Duplicate selected")).clicked()
+                let why_not = refusal.clone().or_else(|| st.selected.is_none().then(|| "Select an entry in the list first.".to_string()));
+                if crate::layout::add_unless(ui, why_not.as_deref(), egui::Button::new("Duplicate selected")).clicked()
                     && let Some(from) = st.selected.clone()
                 {
-                    match duplicate_edits(&project.docs[i].edited, &from, &st.new_names[table as usize]) {
+                    match duplicate_edits(&project.docs[i].edited, &from, &typed) {
                         Ok(e) => {
                             edits = e;
-                            label = format!("Duplicate {from} as {}", st.new_names[table as usize].trim());
-                            st.selected = Some(st.new_names[table as usize].trim().to_string());
+                            label = format!("Duplicate {from} as {typed}");
+                            st.selected = Some(typed.clone());
+                            st.new_names[table as usize].clear();
                         }
                         Err(e) => st.status = e,
                     }
