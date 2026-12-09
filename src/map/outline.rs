@@ -1,5 +1,5 @@
 //! The outlines of placed scenery on the Maps tab's plan: each object drawn at its true footprint under its dot and label, in the
-//! colour of its kind ([`super::owner::kind_of`]), so that a base does not look like a rock and overlaps show.
+//! colour of its kind (the engine's, [`super::catalogue::SceneryType::kind`]), so that a base does not look like a rock and overlaps show.
 //!
 //! The footprint is the browser's ([`super::browser::Footprint`], read once per type off the editor's thread and kept); an object's
 //! outline is that footprint's convex hull placed by the engine's rule for the object (`view3d::placement`: its `pos`, its `rot` and
@@ -10,7 +10,7 @@
 use super::browser::{Footprint, Previews, new_object_placement};
 use super::catalogue::Catalogue;
 use super::doc::{self, Array};
-use super::owner::{self, Kind};
+use super::owner::Kind;
 use super::view2d::Scene;
 use crate::map_edit::plan_view::PlanView;
 use crate::map_edit::select::Selection;
@@ -82,7 +82,7 @@ pub fn outlines(map: &Value, scene: &Scene, cat: &Catalogue, previews: &mut Prev
         let at = scene.markers[marker].pos;
         let radius = pts.iter().map(|p| (p[0] - at[0]).hypot(p[1] - at[1])).fold(0.0, f32::max);
         if pts.len() >= 3 {
-            out.push(Outline { marker, pts, radius, kind: owner::kind_of(ty) });
+            out.push(Outline { marker, pts, radius, kind: t.kind().kind });
         }
     }
     out

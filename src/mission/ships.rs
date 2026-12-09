@@ -179,7 +179,7 @@ pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<()
     let mut steps = vec![(rel, edits)];
     if !super::project::is_script(project, id) && crate::map::project::open_map(project, id).is_ok() {
         let map = crate::map::project::merged_view(project, id).ok_or_else(|| format!("map '{id}' is not open"))?;
-        steps.push((crate::map::project::map_rel(id)?, crate::map::owner::renumber_owners(map, index, &format!("'{name}'"))?));
+        steps.push((crate::map::project::map_rel(id)?, crate::map::owner::renumber_owners(&project.root, map, index, &format!("'{name}'"))?));
     }
     project.do_group(&format!("Delete player {name}"), steps)
 }

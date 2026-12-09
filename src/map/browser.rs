@@ -1,5 +1,5 @@
 //! The scenery browser of the Maps tab: a window that stays open while placing, with a search box, the scenery types grouped so that
-//! they can be found (the mod's own models first, then bases, islands, asteroids, wrecks and the rest, [`super::owner::kind_of`]), a
+//! they can be found (the mod's own models first, then bases, islands, asteroids, wrecks and the rest, the engine's kind, [`super::catalogue::SceneryType::kind`]), a
 //! top-down preview of the type picked, and the footprint the plan draws under the cursor while placing (the "ghost").
 //!
 //! The preview is the model's triangles seen from above at true scale, placed by the engine's own rule (`view3d::placement`, which
@@ -54,7 +54,7 @@ pub fn grouped<'a>(cat: &'a Catalogue, own: &BTreeSet<String>, filter: &str) -> 
         .map(|g| {
             let of = |t: &&SceneryType| match g {
                 Group::Own => is_own(t, own),
-                Group::Kind(k) => !is_own(t, own) && owner::kind_of(&t.name) == k,
+                Group::Kind(k) => !is_own(t, own) && t.kind().kind == k,
             };
             (g, found.iter().copied().filter(of).collect::<Vec<_>>())
         })
@@ -242,15 +242,14 @@ pub fn check_model_name(name: &str) -> Result<(), String> {
 
 /// Every name a scenery type or model goes by under the folder `dir` (your game's import, or the overlay of the mod over it): the
 /// types and scenes of its maps, the file names of every `.glb` under its `models/` (the editor finds a model by its file name
-/// anywhere there), and the types of its `data/collision.json`, `docks.json`, `crew_nodes.json` and `scenery.json` as `table`
-/// reads them; lower case.
+/// anywhere there), and the types of the engine's per-class tables (`authoring::class_tables`) as `table` reads them; lower case.
 fn names_in(dir: &Path, table: impl Fn(&str) -> Value) -> BTreeSet<String> {
     let cat = super::catalogue::scan(dir);
     let mut out: BTreeSet<String> = cat.scenery.iter().flat_map(|t| std::iter::once(&t.name).chain(&t.scenes)).map(|s| s.to_lowercase()).collect();
     let mut files = HashMap::new();
     super::view3d::walk_glb(&dir.join("models"), 0, &mut files);
     out.extend(files.keys().map(|f| Path::new(f).file_stem().map_or(f.as_str(), |s| s.to_str().unwrap_or(f)).to_lowercase()));
-    for rel in ["data/collision.json", "data/docks.json", "data/crew_nodes.json", "data/scenery.json"] {
+    for rel in openprocyon::authoring::class_tables() {
         out.extend(table(rel).as_object().into_iter().flat_map(|o| o.keys()).map(|k| k.to_lowercase()));
     }
     out
@@ -637,7 +636,7 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
                 None => {}
             }
             preview(ui, br, cat, own, placing);
-            owner_row(ui, br, owners);
+            owner_row(ui, br, owners, cat);
             ui.separator();
             egui::ScrollArea::vertical().id_salt("scenery-list").auto_shrink([false, false]).show(ui, |ui| {
                 let groups = grouped(cat, own, &br.filter);
@@ -674,8 +673,8 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
 }
 
 /// "Belongs to" for a type shown that takes an owner (a base): whom the next one placed belongs to, from the map's owners.
-fn owner_row(ui: &mut egui::Ui, br: &mut Browser, owners: &[String]) {
-    let Some(ty) = br.shown.as_deref().filter(|t| owner::takes_owner(t)) else { return };
+fn owner_row(ui: &mut egui::Ui, br: &mut Browser, owners: &[String], cat: &Catalogue) {
+    let Some(ty) = br.shown.as_deref().filter(|t| cat.kind(t).takes_owner) else { return };
     if br.owner.is_some_and(|p| p >= owners.len()) {
         br.owner = None;
     }
@@ -755,7 +754,7 @@ mod tests {
 
     #[test]
     fn an_object_drawn_with_another_scene_than_its_types_first_gets_a_footprint_of_its_own() {
-        let t = SceneryType { name: "Base_Fort".into(), scenes: vec!["Fort".into(), "Fort_Big".into()], uses: 2, has_collision: false, has_docks: false };
+        let t = SceneryType { name: "Base_Fort".into(), scenes: vec!["Fort".into(), "Fort_Big".into()], uses: 2, has_collision: false, has_docks: false, class_kind: None };
         assert_eq!((slot_key(&t, None), slot_key(&t, Some("Fort"))), ("Base_Fort".to_string(), "Base_Fort".to_string()));
         assert_eq!(slot_key(&t, Some("Fort_Big")), "Base_Fort/Fort_Big");
     }

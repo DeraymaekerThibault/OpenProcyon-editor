@@ -254,7 +254,7 @@ pub fn delete_player(project: &mut Project, id: &str, index: usize) -> Result<()
     }
     // Bases name their owner by index too (`objects[].player`, -1 for nobody): the same renumbering, and the same refusal.
     if !mission {
-        edits.extend(super::owner::renumber_owners(map, index, &name)?);
+        edits.extend(super::owner::renumber_owners(&project.root, map, index, &name)?);
     }
     edits.push(Edit::remove(pointer(&["players", &index.to_string()])));
     project.do_step(&rel, &format!("Delete player {name}"), edits)
