@@ -12,7 +12,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
 
 - Build and run the editor: `cargo run` (Rust 1.97.1 or newer; on Linux the usual Bevy packages, see `AGENTS.md`).
 - The editor reads your own import of the game, only at run time. It finds it through `PROCYON_ASSETS`, else the per-user folder
-  (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships and
+  (`~/.local/share/openprocyon/assets`, Windows `%APPDATA%\openprocyon\assets`). Without an import it starts, but the Ships & bases and
   Weapons tabs say "Your game is not imported yet" and you cannot go on.
 - Play-test and preview run the game: press "Locate the game" on the Start screen or in the Play-test tab and pick the
   `openprocyon` binary, or set `PROCYON_GAME_BIN` to it, or have `openprocyon` next to the editor or on the path. The same binary
@@ -35,7 +35,7 @@ Labels below are copied from the editor. Anything marked PROVISIONAL is a guess:
    list as in the "New mod" window; a category of your own shows as "Custom..." with its text and is kept), and the mod is checked: the counts at the right of the mod bar give its errors and warnings.
    The problems drawer at the bottom opens by itself when a check finds problems and is closed while there are none; click the
    counts to open or close it.
-3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships and Weapons tabs have the same "New mod..."
+3. The Start screen (the Mod tab with no mod open) and the read-only line on the Ships & bases and Weapons tabs have the same "New mod..."
    button. The `LICENSE` file is only a notice (PROVISIONAL): replace it with the full text before you share the mod.
 
 ## 2. New ship from your GLB

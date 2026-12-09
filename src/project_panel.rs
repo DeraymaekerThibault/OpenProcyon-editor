@@ -1168,7 +1168,7 @@ pub fn start_screen(ui: &mut egui::Ui, st: &mut State, import: Option<&Path>, ch
     ui.label("2. Add or change ships and weapons.");
     ui.label("3. Build a map or a mission.");
     ui.label("4. Test it on the \"Play-test\" tab, then export it from the Mod tab.");
-    ui.weak("Without a mod the Ships and Weapons tabs show the game's own files, read-only.");
+    ui.weak("Without a mod the Ships & bases and Weapons tabs show the game's own files, read-only.");
     action
 }
 

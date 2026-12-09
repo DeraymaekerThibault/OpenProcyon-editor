@@ -63,7 +63,7 @@ means there is something to do.
 - "Your OpenProcyon game is version ...; this editor needs .... Locate the matching game." Click "Locate the game..." and pick the
   OpenProcyon of the version it names.
 
-You can make and edit a mod while a line still has a flag. Without an imported game, though, the Ships and Weapons tabs have
+You can make and edit a mod while a line still has a flag. Without an imported game, though, the Ships & bases and Weapons tabs have
 nothing to show, and without the game you cannot play-test.
 
 The Start screen also has "Check GitHub for a newer editor at start". A downloaded editor then asks GitHub once at start whether

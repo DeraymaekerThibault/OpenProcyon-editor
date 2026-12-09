@@ -1,4 +1,4 @@
-//! The "Ships & bases" tab: the list of ship classes (ships, bases, islands, asteroids) of the import and the mod, the schema form of one ship (`ship.json`), new ships (extending
+//! The "Ships & bases" tab: the list of ship classes (ships, bases, islands, asteroids, wrecks) of the import and the mod, the schema form of one ship (`ship.json`), new ships (extending
 //! one, or from the player's own GLB), the comparison table, and the link to the 3D view (the view's edits go through the project's
 //! undo stack, and the view follows undo and redo). The rules are the engine's: this module only lists, opens and edits documents.
 
