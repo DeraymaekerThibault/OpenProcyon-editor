@@ -1123,3 +1123,117 @@ fn the_new_ship_and_new_base_sections_stay_in_the_window_when_opened() {
     assert!(row.is_some_and(|y| y <= height), "a ship of the list still shows: {row:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- #83: Duplicate asks for the name: it fills the tab's "New ..." row, and nothing is made until that is confirmed ----
+
+fn right_click_text<S>(rig: &mut Rig<S>, starts: &str) {
+    let at = rig.texts().into_iter().find(|t| t.text.starts_with(starts)).unwrap_or_else(|| panic!("no text {starts:?} drawn")).rect.center();
+    let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+    rig.event(egui::Event::PointerMoved(at));
+    rig.event(b(true));
+    rig.event(b(false));
+    rig.settle();
+}
+
+/// Ctrl+A in the focused text box: what is typed next replaces its text.
+fn select_all<S>(rig: &mut Rig<S>) {
+    let e = |pressed| egui::Event::Key { key: egui::Key::A, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::COMMAND };
+    rig.event(e(true));
+    rig.event(e(false));
+}
+
+fn has_text<S>(rig: &Rig<S>, text: &str) -> bool {
+    rig.texts().iter().any(|d| d.text == text)
+}
+
+#[test]
+fn duplicating_an_asteroid_asks_for_the_name_refuses_a_bad_one_at_once_and_keeps_the_list_on_asteroids() {
+    use openprocyon::authoring::SceneryKind;
+    use openprocyon_editor::ships_panel::{self, ship_rel};
+    let (root, assets, m) = world("dup_asteroid");
+    put(&assets, "ships/Asteroid_Rock_Armed/ship.json", &json!({"points": 0, "scene": "rock"}));
+    // a per-class table has an entry under the first name a copy would get: that name is taken
+    put(&assets, "data/collision.json", &json!({"Asteroid_Rock_Armed_copy": {"min": [-1, -1, -1], "max": [1, 1, 1]}}));
+    let mut st = ships_panel::State::default();
+    st.kind = Some(authoring::ClassRole::Scenery(SceneryKind::Asteroid));
+    let import = assets.clone();
+    let mut rig = Rig::new((1000.0, 900.0), (open(&m, &assets), st, Focus::default()), move |ui, (ps, st, focus)| {
+        ships_panel::tab(ui, st, ps, focus, Some(&import));
+    });
+    let made = |rig: &Rig<(project_panel::State, ships_panel::State, Focus)>, id: &str| rig.state().0.project.as_ref().unwrap().doc(&ship_rel(id)).map(|d| d.parent.clone());
+    right_click_text(&mut rig, "Asteroid_Rock_Armed  [");
+    rig.click_text("Duplicate");
+    assert!(has_text(&rig, "Asteroid_Rock_Armed_copy2"), "New ship... opened with a free name: {:?}", texts_of(&rig));
+    assert!(has_text(&rig, "Copy of Asteroid_Rock_Armed") && !has_text(&rig, "New ship..."), "the section says what is copied: {:?}", texts_of(&rig));
+    assert!(!has_text(&rig, "Race") && !has_text(&rig, "New ship from your own model (.glb)..."), "no rows of a ship from your own model");
+    assert!(rig.focused(), "the id box has the focus");
+    let bottom = rig.texts().iter().find(|d| d.text == "Create").unwrap().rect.max.y;
+    assert!(bottom <= 900.0, "the opened section stays in the window (#76): Create ends at {bottom}");
+    assert!(rig.state().0.project.as_ref().unwrap().dirty_rels().is_empty(), "nothing is made yet");
+    // a name a table has: refused as it is typed, and Create does nothing
+    rig.key(egui::Key::Backspace);
+    assert!(rig.texts().iter().any(|d| d.text.starts_with("'Asteroid_Rock_Armed_copy' is taken")), "{:?}", texts_of(&rig));
+    let asked = rig.state().1.status.clone();
+    rig.click_text("Create");
+    assert_eq!(made(&rig, "Asteroid_Rock_Armed_copy"), None);
+    assert_eq!(rig.state().1.status, asked, "Create is greyed out: it did not even try");
+    // a character a folder name cannot have (the click on Create took the focus from the box)
+    rig.click_text("Asteroid_Rock_Armed_copy");
+    select_all(&mut rig);
+    rig.type_text("Peb ble");
+    assert!(rig.texts().iter().any(|d| d.text.contains("a ship id is letters, digits")), "{:?}", texts_of(&rig));
+    select_all(&mut rig);
+    rig.type_text("Pebble");
+    assert!(!rig.texts().iter().any(|d| d.text.contains("is taken") || d.text.contains("letters, digits")), "a free name is not refused");
+    rig.click_text("Create");
+    assert_eq!(made(&rig, "Pebble"), Some(Some("Asteroid_Rock_Armed".into())), "the copy extends the original");
+    rig.settle();
+    let st = &rig.state().1;
+    assert_eq!(st.selected.as_deref(), Some("Pebble"));
+    assert_eq!(st.kind(), authoring::ClassRole::Scenery(SceneryKind::Asteroid), "the list stays on the asteroids");
+    assert!(rig.texts().iter().any(|d| d.text.ends_with("Pebble  [added]")), "{:?}", texts_of(&rig));
+    assert!(has_text(&rig, "New ship...") && !has_text(&rig, "Copy of Asteroid_Rock_Armed"), "the copy is over: {:?}", texts_of(&rig));
+    // Duplicate again, then close the section: the next "New ship..." is empty
+    right_click_text(&mut rig, "Asteroid_Rock_Armed  [");
+    rig.click_text("Duplicate");
+    rig.click_text("Copy of Asteroid_Rock_Armed");
+    rig.click_text("New ship...");
+    assert!(has_text(&rig, "(pick a ship)") && !has_text(&rig, "Asteroid_Rock_Armed_copy2"), "nothing of the copy is left: {:?}", texts_of(&rig));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn duplicating_a_gun_asks_for_the_name_without_a_space_and_refuses_a_bad_one_at_once() {
+    use openprocyon_editor::weapons_panel::{self, Table};
+    let (root, assets, m) = world("dup_gun");
+    put(&assets, "data/weapons/guns.json", &json!({"Gun_A": {"MuzzleSpeed": 10}, "Gun_A_copy": {"MuzzleSpeed": 11}}));
+    put(&assets, "data/weapons/bullets.json", &json!({"B1": {"lifetime": 3}}));
+    let import = assets.clone();
+    let mut rig = Rig::new((1200.0, 900.0), (open(&m, &assets), weapons_panel::State::default(), Focus::default()), move |ui, (ps, st, focus)| {
+        weapons_panel::tab(ui, st, ps, focus, Some(&import));
+    });
+    let entry = |rig: &Rig<(project_panel::State, weapons_panel::State, Focus)>, name: &str| {
+        rig.state().0.project.as_ref().unwrap().doc(Table::Guns.rel()).unwrap().edited.get(name).cloned()
+    };
+    right_click_text(&mut rig, "Gun_A  [");
+    rig.click_text("Duplicate");
+    assert!(has_text(&rig, "Gun_A_copy2"), "the name row is filled, with no space: {:?}", texts_of(&rig));
+    assert!(rig.focused(), "the name box has the focus");
+    assert_eq!(entry(&rig, "Gun_A_copy2"), None, "nothing is made yet");
+    rig.key(egui::Key::Backspace);
+    assert!(has_text(&rig, "'Gun_A_copy' exists already."), "{:?}", texts_of(&rig));
+    select_all(&mut rig);
+    rig.type_text("$x");
+    assert!(has_text(&rig, "A name cannot start with '$'."), "{:?}", texts_of(&rig));
+    let asked = rig.state().1.status.clone();
+    rig.click_text("New gun");
+    assert_eq!(entry(&rig, "$x"), None);
+    assert_eq!(rig.state().1.status, asked, "New gun is greyed out: it did not even try");
+    rig.click_text("$x");
+    select_all(&mut rig);
+    rig.type_text("Gun_Long");
+    rig.click_text("New gun");
+    assert_eq!(entry(&rig, "Gun_Long"), Some(json!({"extends": "Gun_A"})), "the copy is based on the original");
+    assert_eq!(rig.state().1.selected.as_deref(), Some("Gun_Long"));
+    let _ = std::fs::remove_dir_all(&root);
+}

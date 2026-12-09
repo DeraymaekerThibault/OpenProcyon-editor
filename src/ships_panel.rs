@@ -314,6 +314,8 @@ pub fn new_ship_refusal(race: &str) -> Option<&'static str> {
 /// save, so the new ship passes the mod check as it is. Refused without a race, for a model identical to one of the import's, and
 /// for a file that is no readable binary glTF.
 pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str) -> Result<(), String> {
+    // not [`class_name_refusal`]: a ship of its own inherits nothing, so a table entry under its name is its own (one left by a
+    // deleted ship of that name, say); a class or folder of that name is refused below
     check_new_id(id)?;
     if let Some(why) = new_ship_refusal(race) {
         return Err(why.into());
@@ -375,9 +377,12 @@ pub(crate) fn with_loader_core_hp(id: &str, model: &[u8], model_rel: &str, mut s
     Ok(ship)
 }
 
-/// Starts a ship that extends `parent` (written at the next save).
+/// Starts a ship that extends `parent` (written at the next save), under an id [`class_name_refusal`] does not refuse. The "New
+/// ship..." section's Create ends here, and so does the list's Duplicate (it opens that section with the original as the parent).
 pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Result<(), String> {
-    check_new_id(id)?;
+    if let Some(why) = class_name_refusal(project, id) {
+        return Err(why);
+    }
     let i = project.open_new_doc(&ship_rel(id), Some(parent), Value::Null)?;
     // Part of the creation, not an undo step.
     for (key, v) in parent_folder_keys(project, parent, &project.docs[i].edited) {
@@ -386,26 +391,48 @@ pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Resu
     Ok(())
 }
 
-/// The Ships & bases list's Duplicate: a new class based on `from` ([`new_ship_extending`], saved with the next save) under the first
-/// free `<from>_copy`, `<from>_copy2`, ... (no class, `ships/` folder or per-class table entry has it). The copy is what the original is in the game under
-/// any name: the engine resolves a class's kind and its per-class table entries through `extends` (`authoring::class_kind`,
-/// `authoring::class_tables`). Returns the new id.
-pub fn duplicate_class(project: &mut Project, from: &str) -> Result<String, String> {
-    if !project.view(&ship_rel(from)).is_object() {
-        return Err(format!("{from}: no ship class to duplicate"));
+/// Every name a new class cannot take: a class's ([`project_ship_ids`]), a `ships/<name>` folder's (with or without a ship.json, in
+/// the mod, the overlay or the import), and a key of a per-class table (`authoring::class_tables`): that entry would outrank the one
+/// a copy inherits through `extends`. Memoised by the project's cache key, as the name box asks every frame.
+pub fn taken_class_names(project: &Project) -> std::rc::Rc<BTreeSet<String>> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<crate::project::CacheKey, std::rc::Rc<BTreeSet<String>>> = Default::default();
     }
-    let mut taken = project_ship_ids(project);
-    // a name a per-class table has an entry for is taken: that entry would outrank the one the copy inherits
-    for t in openprocyon::authoring::class_tables() {
-        taken.extend(project.view(t).as_object().into_iter().flat_map(|o| o.keys().cloned()));
+    MEMO.with(|m| {
+        m.get(project.cache_key(), || {
+            let mut taken: BTreeSet<String> = project_ship_ids(project).into_iter().collect();
+            for t in openprocyon::authoring::class_tables() {
+                taken.extend(project.view(t).as_object().into_iter().flat_map(|o| o.keys().cloned()));
+            }
+            for dir in [Some(&project.dir), Some(&project.root), project.import.as_ref()].into_iter().flatten() {
+                taken.extend(std::fs::read_dir(dir.join("ships")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+            }
+            std::rc::Rc::new(taken)
+        })
+    })
+}
+
+/// Why a new class may not be called `id`, if it may not: no name, characters a folder name cannot have ([`check_new_id`]), or a
+/// name already taken ([`taken_class_names`]). The "New ship..." name box shows it as it is typed.
+pub fn class_name_refusal(project: &Project, id: &str) -> Option<String> {
+    if id.is_empty() {
+        return Some("Type the new class's id first.".into());
     }
-    // a folder `ships/<name>` without a ship.json is taken too
-    for dir in [Some(&project.dir), Some(&project.root), project.import.as_ref()].into_iter().flatten() {
-        taken.extend(std::fs::read_dir(dir.join("ships")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+    if let Err(e) = check_new_id(id) {
+        return Some(e);
     }
-    let id = crate::entity_list::copy_name(from, "_", &taken.iter().map(String::as_str).collect::<Vec<_>>());
-    new_ship_extending(project, &id, from)?;
-    Ok(id)
+    if taken_class_names(project).contains(id) {
+        return Some(format!("'{id}' is taken: a class, a ships/ folder or an entry of a per-class table (collision, docks, ...) has that name"));
+    }
+    None
+}
+
+/// The name the list's Duplicate suggests for a copy of `from`: the first free `<from>_copy`, `<from>_copy2`, ...
+/// ([`taken_class_names`]). The copy is what the original is in the game under any name: the engine resolves a class's kind and its
+/// per-class table entries through `extends` (`authoring::class_kind`, `authoring::class_tables`).
+pub fn copy_suggestion(project: &Project, from: &str) -> String {
+    let taken = taken_class_names(project);
+    crate::entity_list::copy_name(from, "_", &taken.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 // ---------------------------------------------------------------- deleting a ship of the mod
@@ -777,6 +804,11 @@ pub struct State {
     filter: String,
     new_id: String,
     new_parent: String,
+    /// The list's Duplicate filled "New ship..." this frame: the section opens and its id box takes the focus.
+    open_new: bool,
+    /// The section was opened by Duplicate: it is headed "Copy of <new_parent>", with the original fixed and without the rows of a
+    /// ship from your own model, until Create or until it is closed.
+    copying: bool,
     /// The race of a ship made from your own model (one of [`new_ship_races`]); empty until picked.
     new_race: String,
     /// "New base...": the name and race typed.
@@ -822,6 +854,23 @@ impl State {
         self.seen_role = now;
     }
 
+    /// The list's Duplicate of `from`: fills "New ship..." with `from` as the class it is based on and a free name
+    /// ([`copy_suggestion`]), and opens it. Nothing is made until Create ([`new_ship_extending`]).
+    pub fn duplicate(&mut self, project: &Project, from: &str) {
+        self.new_id = copy_suggestion(project, from);
+        self.new_parent = from.to_string();
+        self.open_new = true;
+        self.copying = true;
+        self.status = format!("Name the copy of {from} below, then Create.");
+    }
+
+    /// Ends what Duplicate started (Create, the section closed, another mod): "New ship..." starts empty again.
+    fn end_copy(&mut self) {
+        (self.copying, self.open_new) = (false, false);
+        self.new_id.clear();
+        self.new_parent.clear();
+    }
+
     /// The kind of class the list shows.
     pub fn kind(&self) -> ClassRole {
         self.kind.unwrap_or(ClassRole::Ship)
@@ -835,6 +884,7 @@ impl State {
         self.compare_with.clear();
         self.confirm = None;
         self.name_edit = None;
+        self.end_copy();
     }
 
     /// A click in the problems list: selects the ship and focuses the field. Returns whether the file is a ship's.
@@ -950,7 +1000,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
         rows.iter().map(|r| crate::entity_list::Row { id: &r.id, tag: r.status.label(), unsaved: r.unsaved, deletable: deletable.contains(&r.id) }).collect();
     let menu = crate::entity_list::Menu {
         duplicate: ps.project.is_some().then_some(
-            "A new class based on this one (it extends it: only what you change is saved). It is what this one is in the game (base, asteroid, armed, ...) and shares its entries in the per-type tables (collision, docks, ...) until you give it its own",
+            "A new class based on this one (it extends it: only what you change is saved): opens \"Copy of ...\" below with a free name to change, and Create makes it. It is what this one is in the game (base, asteroid, armed, ...) and shares its entries in the per-type tables (collision, docks, ...) until you give it its own",
         ),
         delete: Some("Delete ship..."),
     };
@@ -963,15 +1013,8 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             st.focus = None;
         }
         Some(crate::entity_list::Act::Duplicate(from)) => {
-            if let Some(p) = &mut ps.project {
-                match duplicate_class(p, &from) {
-                    Ok(id) => {
-                        st.status = format!("{id} is based on {from}; save to add it to the mod.");
-                        st.select(&id);
-                        st.focus = None;
-                    }
-                    Err(e) => st.status = e,
-                }
+            if let Some(p) = &ps.project {
+                st.duplicate(p, &from);
             }
         }
         Some(crate::entity_list::Act::Delete(id)) => {
@@ -1232,33 +1275,57 @@ pub fn reference_ship(project: &Project, doc: &Doc, picked: &str) -> Option<Valu
 }
 
 fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, listing: &[String]) {
-    egui::CollapsingHeader::new("New ship...").default_open(false).show(ui, |ui| {
+    // the list's Duplicate filled the section this frame: open it, with the id box focused
+    let opened = std::mem::take(&mut st.open_new);
+    let heading = if st.copying { format!("Copy of {}", st.new_parent) } else { "New ship...".to_string() };
+    let section = egui::CollapsingHeader::new(heading).id_salt("new-ship").default_open(false).open(opened.then_some(true)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("Id");
-            ui.text_edit_singleline(&mut st.new_id);
+            let r = ui.add(egui::TextEdit::singleline(&mut st.new_id).id_salt("new-ship-id"));
+            if opened {
+                r.request_focus();
+            }
         });
+        // why the id is refused, shown as it is typed (the buttons below are greyed out with it)
+        let id = st.new_id.trim().to_string();
+        let refusal = ps.project.as_ref().and_then(|p| class_name_refusal(p, &id));
+        if let Some(why) = refusal.as_deref().filter(|_| !id.is_empty()) {
+            ui.colored_label(crate::theme::DANGER, why);
+        }
         ui.horizontal(|ui| {
             let (word, hover) = crate::weapons_panel::parent_label(&project_panel::schema_named("ship.schema.json"));
             ui.label(word).on_hover_text(hover);
-            let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
-            egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
-                for id in listing.iter().filter(|i| ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))) {
-                    ui.selectable_value(&mut st.new_parent, id.clone(), id);
-                }
-            });
-            if crate::layout::add_if(ui, !st.new_parent.is_empty(), "Pick the ship to base it on first.", egui::Button::new("Create")).clicked()
+            if st.copying {
+                // the original Duplicate was asked on (a base, an asteroid, ...): fixed
+                ui.label(&st.new_parent);
+            } else {
+                let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
+                egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
+                    for id in listing.iter().filter(|i| ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))) {
+                        ui.selectable_value(&mut st.new_parent, id.clone(), id);
+                    }
+                });
+            }
+            let why_not = refusal.clone().or_else(|| st.new_parent.is_empty().then(|| "Pick the ship to base it on first.".to_string()));
+            if crate::layout::add_unless(ui, why_not.as_deref(), egui::Button::new("Create")).clicked()
                 && let Some(p) = &mut ps.project
             {
-                let id = st.new_id.trim().to_string();
                 match new_ship_extending(p, &id, &st.new_parent) {
                     Ok(()) => {
                         st.select(&id);
-                        st.status = "Started: it uses the model of the ship it is based on; save to add it to the mod.".into();
+                        st.status = format!("{id} is based on {}: only what you change is saved; save to add it to the mod.", st.new_parent);
+                        st.new_id.clear();
+                        if st.copying {
+                            st.end_copy();
+                        }
                     }
                     Err(e) => st.status = e,
                 }
             }
         });
+        if st.copying {
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label("Race").on_hover_text("For a ship from your own model: picks its crew faces and voices, outfits, sails and trails");
             let shown = if st.new_race.is_empty() { "(pick a race)".to_string() } else { st.new_race.clone() };
@@ -1268,9 +1335,10 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 }
             });
         });
-        let why_not = new_ship_refusal(&st.new_race).unwrap_or_default();
+        // a taken name is refused when the file is picked (a table entry under it is no reason here: see new_ship_from_glb)
+        let why_not = refusal.filter(|_| check_new_id(&id).is_err()).or_else(|| new_ship_refusal(&st.new_race).map(str::to_string));
         let button = egui::Button::new("New ship from your own model (.glb)...");
-        if crate::layout::add_if(ui, why_not.is_empty(), why_not, button)
+        if crate::layout::add_unless(ui, why_not.as_deref(), button)
             .on_hover_text("Pick a binary glTF (.glb) you made. Copies your model into the mod; a model identical to one of the game's is refused")
             .clicked()
             && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
@@ -1286,6 +1354,10 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
             }
         }
     });
+    // closing the section backs out of the copy
+    if st.copying && section.header_response.clicked() {
+        st.end_copy();
+    }
 }
 
 /// Prefixes the pointer of `edit`, relative to a ship's part, with `/<escaped key>` (shared with the weapons tab's entries).
@@ -1530,11 +1602,14 @@ mod tests {
         std::fs::write(assets.join("ships/Ship_B/geometry.json"), "{}").unwrap();
         new_ship_extending(&mut p, "Ship_B2", "Ship_B").unwrap();
         assert_eq!(p.doc(&ship_rel("Ship_B2")).unwrap().edited["geometry"], json!("Ship_B"));
-        // Duplicate: a ship based on the original under the first free `_copy` name (a folder of that name is taken)
+        // Duplicate suggests the first free `_copy` name (a folder of that name is taken) and Create makes the copy
         std::fs::create_dir_all(m.join("ships/Ship_A_copy")).unwrap();
-        assert_eq!(duplicate_class(&mut p, "Ship_A").unwrap(), "Ship_A_copy2");
+        assert_eq!(copy_suggestion(&p, "Ship_A"), "Ship_A_copy2");
+        assert!(class_name_refusal(&p, "Ship_A_copy").is_some_and(|w| w.contains("taken")), "the folder takes the name");
+        assert!(class_name_refusal(&p, "Ship A").is_some_and(|w| w.contains("letters, digits")));
+        new_ship_extending(&mut p, "Ship_A_copy2", "Ship_A").unwrap();
         assert_eq!(p.doc(&ship_rel("Ship_A_copy2")).unwrap().parent.as_deref(), Some("Ship_A"));
-        assert!(duplicate_class(&mut p, "Nope").is_err());
+        assert!(new_ship_extending(&mut p, "Ship_X", "Nope").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1546,7 +1621,8 @@ mod tests {
         let (root, assets, m) = setup("kind-keys");
         write(&assets, "ships/Asteroid_Rock_Armed/ship.json", r#"{"points": 0, "scene": "rock"}"#);
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
-        let id = duplicate_class(&mut p, "Asteroid_Rock_Armed").unwrap();
+        let id = copy_suggestion(&p, "Asteroid_Rock_Armed");
+        new_ship_extending(&mut p, &id, "Asteroid_Rock_Armed").unwrap();
         let rel = ship_rel(&id);
         let file = || -> Value { serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap() };
         let edited = p.doc(&rel).unwrap().edited.clone();
@@ -1588,8 +1664,10 @@ mod tests {
         // the mod's own table, with a leftover entry under the name a copy would get first
         write(&m, "data/collision.json", r#"{"Asteroid_Rock_Armed_copy": {"min": [-1, -1, -1], "max": [1, 1, 1]}}"#);
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
-        let id = duplicate_class(&mut p, "Asteroid_Rock_Armed").unwrap();
+        let id = copy_suggestion(&p, "Asteroid_Rock_Armed");
         assert_eq!(id, "Asteroid_Rock_Armed_copy2");
+        assert!(new_ship_extending(&mut p, "Asteroid_Rock_Armed_copy", "Asteroid_Rock_Armed").is_err(), "a table key is taken");
+        new_ship_extending(&mut p, &id, "Asteroid_Rock_Armed").unwrap();
         p.do_edits(&ship_rel(&id), "Edit", vec![Edit::set("/points", json!(3))]).unwrap();
         assert!(p.save().errors.is_empty());
         assert!(p.view("data/collision.json").get(&id).is_some(), "the overlay gives the copy the original's entry");

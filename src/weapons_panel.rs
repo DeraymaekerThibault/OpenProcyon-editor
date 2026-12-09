@@ -144,7 +144,8 @@ pub fn based_on_edits(table: &Value, name: &str, parent: &str) -> Result<Vec<Edi
     Ok(vec![Edit::set(format!("/{}", escape(name)), json!({ "extends": parent }))])
 }
 
-/// `name` trimmed, refused when empty or already an entry of `table`.
+/// `name` trimmed, refused when empty, starting with '$' (the engine's schema keys) or already an entry of `table`. The new-entry
+/// row shows the refusal as the name is typed.
 fn check_new_name<'a>(table: &Value, name: &'a str) -> Result<&'a str, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -399,6 +400,8 @@ pub struct State {
     new_names: [String; 2],
     /// The "Based on" pick of the new-entry row, one per table.
     new_parents: [String; 2],
+    /// The list's Duplicate filled the new-entry row this frame: its name box takes the focus.
+    focus_name: bool,
     /// The entry asked about in the delete window: (table, name, what uses it).
     confirm: Option<(Table, String, Vec<String>)>,
     /// The last action's message; the editor moves it to the window's status line.
@@ -415,6 +418,7 @@ impl State {
         self.status.clear();
         self.confirm = None;
         self.new_parents = Default::default();
+        self.new_names = Default::default();
     }
 
     /// The name box of the table that is shown: guns and bullets each keep their own text.
@@ -499,7 +503,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             let rows = entry_rows(&project.docs[i], "");
             let list: Vec<crate::entity_list::Row> =
                 rows.iter().map(|r| crate::entity_list::Row { id: &r.name, tag: r.tag().trim_matches(['[', ']']), unsaved: false, deletable: r.added }).collect();
-            let hover = "A new entry based on this one: it inherits every value, and only what you change in it is saved";
+            let hover = "A new entry based on this one: fills the new-entry row below with a free name to change, and New makes it. It inherits every value, and only what you change in it is saved";
             let delete = format!("Delete {}...", table.word());
             let menu = crate::entity_list::Menu { duplicate: Some(hover), delete: Some(&delete) };
             match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), menu) {
@@ -508,16 +512,12 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     st.focus = None;
                 }
                 Some(crate::entity_list::Act::Duplicate(from)) => {
+                    // fills the new-entry row below (based on `from`, a free name to change); "New ..." makes it
                     let taken: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
-                    let name = crate::entity_list::copy_name(&from, " ", &taken);
-                    match duplicate_edits(&project.docs[i].edited, &from, &name) {
-                        Ok(e) => {
-                            edits = e;
-                            label = format!("Duplicate {from} as {name}");
-                            st.selected = Some(name);
-                        }
-                        Err(e) => st.status = e,
-                    }
+                    st.new_names[table as usize] = crate::entity_list::copy_name(&from, "_", &taken);
+                    st.new_parents[table as usize] = from.clone();
+                    st.focus_name = true;
+                    st.status = format!("Name the copy of {from} below, then New {}.", table.word());
                 }
                 Some(crate::entity_list::Act::Delete(name)) => ask_delete = Some(name),
                 None => {}
@@ -529,8 +529,17 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             }
             ui.horizontal_wrapped(|ui| {
                 ui.label("Name");
-                ui.text_edit_singleline(st.new_name());
+                let r = ui.add(egui::TextEdit::singleline(&mut st.new_names[table as usize]).id_salt(("new-name", table as usize)));
+                if std::mem::take(&mut st.focus_name) {
+                    r.request_focus();
+                }
             });
+            // why the name is refused, shown as it is typed (the button below is greyed out with it)
+            let typed = st.new_names[table as usize].trim().to_string();
+            let refusal = check_new_name(&project.docs[i].edited, &typed).err();
+            if let Some(why) = refusal.as_deref().filter(|_| !typed.is_empty()) {
+                ui.colored_label(crate::theme::DANGER, why);
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(&parent_word).on_hover_text(&parent_hover);
                 let current = st.new_parents[table as usize].clone();
@@ -543,26 +552,29 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 });
             });
             ui.horizontal_wrapped(|ui| {
-                let ready = !st.new_names[table as usize].trim().is_empty() && !st.new_parents[table as usize].is_empty();
-                if crate::layout::add_if(ui, ready, "Type a name and pick the entry it is based on first.", egui::Button::new(format!("New {}", table.word()))).clicked() {
-                    let name = st.new_names[table as usize].trim().to_string();
+                let why_not = refusal.clone().or_else(|| st.new_parents[table as usize].is_empty().then(|| "Pick the entry it is based on first.".to_string()));
+                if crate::layout::add_unless(ui, why_not.as_deref(), egui::Button::new(format!("New {}", table.word()))).clicked() {
+                    let name = typed.clone();
                     match based_on_edits(&project.docs[i].edited, &name, &st.new_parents[table as usize]) {
                         Ok(e) => {
                             edits = e;
                             label = format!("New {} {name}", table.word());
                             st.selected = Some(name);
+                            st.new_names[table as usize].clear();
                         }
                         Err(e) => st.status = e,
                     }
                 }
-                if crate::layout::add_if(ui, st.selected.is_some(), "Select an entry in the list first.", egui::Button::new("Duplicate selected")).clicked()
+                let why_not = refusal.clone().or_else(|| st.selected.is_none().then(|| "Select an entry in the list first.".to_string()));
+                if crate::layout::add_unless(ui, why_not.as_deref(), egui::Button::new("Duplicate selected")).clicked()
                     && let Some(from) = st.selected.clone()
                 {
-                    match duplicate_edits(&project.docs[i].edited, &from, &st.new_names[table as usize]) {
+                    match duplicate_edits(&project.docs[i].edited, &from, &typed) {
                         Ok(e) => {
                             edits = e;
-                            label = format!("Duplicate {from} as {}", st.new_names[table as usize].trim());
-                            st.selected = Some(st.new_names[table as usize].trim().to_string());
+                            label = format!("Duplicate {from} as {typed}");
+                            st.selected = Some(typed.clone());
+                            st.new_names[table as usize].clear();
                         }
                         Err(e) => st.status = e,
                     }

@@ -191,7 +191,11 @@ may use, stays as it was.
 
 To make a ship from an existing one instead, open "New ship...", type the "Id", choose the ship under "Based on" and click
 "Create". The new ship starts with all the values of the one it is based on, and your mod saves only what you change. You can
-also right-click a ship in the list and click "Duplicate". The new ship is tagged "[added]", before and after you save it (only
+also right-click a class in the list (a ship, a base, an asteroid or other scenery) and click "Duplicate": it opens the section
+under the list as "Copy of Ship_A", with that class fixed under "Based on" and a free name such as `Ship_A_copy` in the "Id" box.
+Change the name if you like, then click "Create"; nothing is made before that. Close the section to give up the copy. Under the box, the editor says at once why a name cannot be used: characters other than
+letters, digits, `_` and `-`, or a name already taken (by a class, a folder under `ships/`, or an entry of a per-type table such as
+the collision or the dock points). The new class is tagged "[added]", before and after you save it (only
 your mod has it); its "Revert to parent" takes your changes back to the ship it is based on. A duplicate of a base, an island or an
 armed asteroid is what the original is in the game, whatever its name, and shares the original's collision, dock points and other
 per-type entries until you give it its own.
@@ -291,8 +295,11 @@ whole).
 4. Change what should differ.
 5. Click "Save".
 
-"Duplicate selected" (or right-click, "Duplicate") does the same with the selected entry: the copy is based on it, so a later change
-of that entry reaches the copy too. At the top of the form of an entry only your mod has, "Extends entry" picks another entry to
+Right-click an entry and click "Duplicate" to fill these boxes for a copy of it: "Based on" is that entry and "Name" a free name
+such as `Bullet_Test_copy`. Change the name if you like, then click "New bullet"; nothing is made before that. Under the box, the
+editor says at once why a name cannot be used (starting with `$`, or the name of an entry the table has). "Duplicate
+selected" makes a copy of the selected entry under the name typed. A copy is based on its original, so a later change of that entry
+reaches the copy too. At the top of the form of an entry only your mod has, "Extends entry" picks another entry to
 base it on; it lists only entries that would not make a circle.
 
 ### The gun
