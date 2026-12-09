@@ -103,7 +103,7 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
             }
             match load(Path::new(view.path.trim())) {
                 Ok(l) => {
-                    view.status = format!("Loaded {} ({})", l.ship_id, super::layers_summary(l.facts.as_ref()));
+                    view.status = format!("Loaded {} ({})", l.ship_id, super::layers_summary(l.facts.as_ref(), &l.backdrop));
                     view.set(l);
                 }
                 Err(e) => view.status = e,

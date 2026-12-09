@@ -969,7 +969,7 @@ fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
     let ship = json!({"guns": {"Mount_1": {"gun": "Gun_M", "arc_deg": 45, "pos": [0, 0, 0], "rot": [0, 0, 0]}}});
     let mut view = ShipView::default();
     // loaded as the editor loads a ship: the arc box starts at its last mount's arc
-    view.set(Loaded { ship_id: "Ship_T".into(), ship, glb: None, facts: None });
+    view.set(Loaded { ship_id: "Ship_T".into(), ship, glb: None, facts: None, backdrop: vec![] });
     view.set_guns(json!({"Gun_M": {"Mount Type": "Medium Mount"}, "Gun_H": {"Mount Type": "Heavy Mount"}}), None);
     let mut rig = Rig::new((420.0, 900.0), view, panel::controls);
     assert!(texts_of(&rig).iter().any(|x| x == "A new mount gets:"), "the gun is picked before Add gun");

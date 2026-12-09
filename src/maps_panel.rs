@@ -368,7 +368,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // The Add group: drawn before the map is read for this frame, because the nebula and mine tools take the project mutably. One
     // placing tool at a time: choosing one switches the others off. The 3D view does not place: the group is greyed out there.
     // "Add ship": its owner and class are asked for before the button is enabled; a map with a mission refuses it.
-    let ship_types = crate::mission::ships::picker_order(&crate::mission::ships::ship_types(project));
+    let ship_types = crate::mission::ships::ship_types(project);
     let (ship_owners, ship_refusal) = match maps::merged_view(project, &id) {
         Some(map) => (
             (0..doc::players(map).len()).map(|i| players::player_label(map, i)).collect::<Vec<_>>(),

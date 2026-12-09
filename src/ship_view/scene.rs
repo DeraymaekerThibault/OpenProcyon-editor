@@ -7,7 +7,7 @@
 
 use super::coords::{facing, to_bevy};
 pub(crate) use super::pick::distance_to_segment;
-use super::pick::{Grip, axis_drag, heading_from_dir, pick_handle, pick_point, ray_hit, ray_on_level, ring_points};
+use super::pick::{Grip, axis_drag, heading_from_dir, pick_handle, pick_point, ray_hit_in_front, ray_on_level, ring_points};
 use super::place::{move_point, set_heading};
 use super::points::{CrewKind, Hardpoint, Kind, Source, is_damage_layer};
 use super::{ShipView, ViewInput};
@@ -34,6 +34,8 @@ struct HullMesh {
     layer: usize,
     /// A damaged variant of a section: faint, never highlighted.
     damage: bool,
+    /// A part of the drawn model that is no hit layer ([`ShipView::backdrop`]): grey, never highlighted.
+    backdrop: bool,
     material: Handle<StandardMaterial>,
 }
 
@@ -194,11 +196,15 @@ pub fn arc_points(centre: Vec3, facing: Vec3, arc_deg: f32, radius: f32, n: usiz
     (0..=n.max(1)).map(|i| centre + Quat::from_rotation_y(-half + 2.0 * half * i as f32 / n.max(1) as f32) * flat * radius).collect()
 }
 
-/// A camera distance that frames the model: from the layers' box (game axes) the centre in Bevy axes and a distance.
-pub fn frame(facts: Option<&Facts>) -> (Vec3, f32) {
-    let Some(f) = facts.filter(|f| f.layers.iter().any(|l| !is_damage_layer(&l.name))) else { return (Vec3::ZERO, 40.0) };
+/// A camera distance that frames the model: from the box (game axes) of the layers and the `backdrop` (all that is drawn) the centre
+/// in Bevy axes and a distance.
+pub fn frame(facts: Option<&Facts>, backdrop: &[Layer]) -> (Vec3, f32) {
+    let drawn: Vec<&Layer> = facts.iter().flat_map(|f| f.layers.iter()).chain(backdrop).filter(|l| !is_damage_layer(&l.name)).collect();
+    if drawn.is_empty() {
+        return (Vec3::ZERO, 40.0);
+    }
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for l in f.layers.iter().filter(|l| !is_damage_layer(&l.name)) {
+    for l in drawn {
         for k in 0..3 {
             lo[k] = lo[k].min(l.aabb[0][k]);
             hi[k] = hi[k].max(l.aabb[1][k]);
@@ -233,7 +239,7 @@ fn rebuild_meshes(
         return;
     }
     if orbit.seen != view.generation {
-        let (target, dist) = frame(view.facts.as_ref());
+        let (target, dist) = frame(view.facts.as_ref(), &view.backdrop);
         (orbit.target, orbit.dist) = (target, dist);
     }
     orbit.seen = view.generation;
@@ -241,7 +247,8 @@ fn rebuild_meshes(
     for e in &old {
         commands.entity(e).despawn();
     }
-    for (i, layer) in view.facts.iter().flat_map(|f| f.layers.iter()).enumerate() {
+    let layers = view.facts.iter().flat_map(|f| f.layers.iter()).enumerate().map(|(i, l)| (i, l, false));
+    for (i, layer, backdrop) in layers.chain(view.backdrop.iter().map(|l| (usize::MAX, l, true))) {
         let damage = is_damage_layer(&layer.name);
         if damage && !view.show_damage {
             continue;
@@ -254,10 +261,16 @@ fn rebuild_meshes(
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
         // One colour per layer, spread around the hue circle.
-        let color = if damage { Color::hsla(0.0, 0.5, 0.5, 0.3) } else { Color::hsl((i as f32 * 47.0) % 360.0, 0.25, 0.62) };
+        let color = if damage {
+            Color::hsla(0.0, 0.5, 0.5, 0.3)
+        } else if backdrop {
+            Color::hsl(0.0, 0.0, 0.45)
+        } else {
+            Color::hsl((i as f32 * 47.0) % 360.0, 0.25, 0.62)
+        };
         let alpha_mode = if damage { AlphaMode::Blend } else { AlphaMode::Opaque };
         let material = materials.add(StandardMaterial { base_color: color, perceptual_roughness: 0.9, cull_mode: None, double_sided: true, alpha_mode, ..default() });
-        commands.spawn((HullMesh { layer: i, damage, material: material.clone() }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+        commands.spawn((HullMesh { layer: i, damage, backdrop, material: material.clone() }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
     }
 }
 
@@ -390,7 +403,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     if let Some(ray) = ray {
         let (origin, dir) = (ray.origin, *ray.direction);
         view.hovered_point = pick_point(origin, dir, &positions, orbit.dist * 0.015);
-        view.hovered_layer = view.facts.as_ref().and_then(|f| ray_hit(origin, dir, &f.layers)).map(|(i, _)| i);
+        view.hovered_layer = view.facts.as_ref().and_then(|f| ray_hit_in_front(origin, dir, &f.layers, &view.backdrop)).map(|(i, _)| i);
         if let Some(c) = cursor {
             match (on_handle, view.hovered_point) {
                 (Some(Grip::Axis(a)), _) => {
@@ -408,7 +421,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     }
     let (Some(ray), Some(c)) = (ray, cursor) else { return };
     if let Some(armed) = view.armed.clone() {
-        let Some((_, hit)) = view.facts.as_ref().and_then(|f| ray_hit(ray.origin, *ray.direction, &f.layers)) else {
+        let Some((_, hit)) = view.facts.as_ref().and_then(|f| ray_hit_in_front(ray.origin, *ray.direction, &f.layers, &view.backdrop)) else {
             view.status = "That click missed the hull: click on the ship itself (Esc stops placing).".into();
             return;
         };
@@ -425,7 +438,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
 
 /// The hovered layer's mesh is lighter.
 fn highlight(view: Res<ShipView>, meshes: Query<&HullMesh>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    for m in meshes.iter().filter(|m| !m.damage) {
+    for m in meshes.iter().filter(|m| !m.damage && !m.backdrop) {
         if let Some(mut mat) = materials.get_mut(&m.material) {
             let hovered = view.hovered_layer == Some(m.layer);
             let color = Color::hsl((m.layer as f32 * 47.0) % 360.0, if hovered { 0.8 } else { 0.25 }, if hovered { 0.7 } else { 0.62 });
@@ -562,25 +575,33 @@ mod tests {
 
     #[test]
     fn framing_ignores_damage_variants_and_defaults_without_a_model() {
-        assert_eq!(frame(None), (Vec3::ZERO, 40.0));
+        assert_eq!(frame(None, &[]), (Vec3::ZERO, 40.0));
         let f = facts();
-        let (c, d) = frame(Some(&f));
+        let (c, d) = frame(Some(&f), &[]);
         assert!((c - to_bevy([0.0, 0.0, 0.5])).length() < 1e-5);
         assert!(d >= 4.0);
         let mut with_damage = facts();
         with_damage.layers.push(Layer { name: "HullDamage_Main".into(), aabb: [[100.0; 3], [200.0; 3]], tris: vec![] });
-        assert_eq!(frame(Some(&with_damage)), frame(Some(&f)), "a damage variant does not move the frame");
+        assert_eq!(frame(Some(&with_damage), &[]), frame(Some(&f), &[]), "a damage variant does not move the frame");
+        // the backdrop is drawn too, so it is framed: a crane far from the hit layers widens the frame, its damage variant does not
+        let far = |name: &str| Layer { name: name.into(), aabb: [[100.0; 3], [101.0; 3]], tris: vec![] };
+        assert_eq!(frame(Some(&f), &[far("HullDamage_Crane")]), frame(Some(&f), &[]));
+        assert!(frame(Some(&f), &[far("Crane")]).1 > d);
+        assert_ne!(frame(None, &[far("Crane")]), (Vec3::ZERO, 40.0), "a model with no hit layer is still framed");
     }
 
     #[test]
     fn the_layer_count_does_not_count_damage_variants() {
         use super::super::layers_summary;
-        assert_eq!(layers_summary(None), "0 layers");
+        assert_eq!(layers_summary(None, &[]), "0 layers");
         let mut f = facts();
-        assert_eq!(layers_summary(Some(&f)), "1 layer");
+        assert_eq!(layers_summary(Some(&f), &[]), "1 layer");
         let layer = |name: &str| Layer { name: name.into(), aabb: [[0.0; 3], [1.0; 3]], tris: vec![] };
         f.layers.extend([layer("Hull_Two"), layer("HullDamage_Main"), layer("HullDamage_Two")]);
-        assert_eq!(layers_summary(Some(&f)), "2 layers (+2 damage variants)");
+        assert_eq!(layers_summary(Some(&f), &[]), "2 layers (+2 damage variants)");
+        // a geometry.json without the model's damage variants: they are in the backdrop, still counted
+        f.layers.truncate(2);
+        assert_eq!(layers_summary(Some(&f), &[layer("HullDamage_Main"), layer("Crane")]), "2 layers (+1 damage variant)");
     }
 
     #[test]

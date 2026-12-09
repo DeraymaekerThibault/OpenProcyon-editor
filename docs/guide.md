@@ -134,7 +134,10 @@ This makes a mod that changes one number on an original ship, then plays it.
 5. Click the "Ships" tab. The list on the left shows the ships of your game, each tagged "[original]". Above it, "Ships",
    "Bases", "Islands", "Asteroids" and "Wrecks" (with how many of each) switch the list between the ships and the classes of your
    game's scenery objects: a base, an island, an asteroid or a wreck has a ship class too (its guns, hit points and points), but a
-   map places it through the scenery browser, not as a ship. PROVISIONAL: the kind is told by the start of the class's name.
+   map places it through the scenery browser, not as a ship. A class of your mod with no hull model of its own, drawn with a scenery
+   model, is listed under "Other scenery" (shown only when there is one); the ship pickers of maps, missions and Play-test do not
+   offer any of these classes. The engine decides which kind a class is (PROVISIONAL: it tells them by the start of the class's name,
+   then by the model it is drawn with).
 6. Click a ship you know well. Its form opens on the right, under "Basics", "Combat", "Movement" and so on.
 7. Change one number whose effect you can see, for example "Core hit points". The field now says "changed", the
    ship has "⏺" before its name and the tag "[changed]" (it goes back to "[original]" if you undo every change), and the top bar
@@ -209,7 +212,7 @@ A ship you started and never saved has no files: the same window says so, and de
 Guns, engines, wakes, flags and the other points sit on the hull. You place them in the 3D view.
 
 1. With your ship selected, click "3D view" at the top of the Ships tab ("Form" goes back). The hull appears, with the controls
-   on the right.
+   on the right. Each hit layer the game builds the ship from has its own colour; a part of the model that is no hit layer is grey.
 2. Turn the view with the right or middle mouse button held down; zoom with the wheel.
 3. For a gun mount, first choose its gun in the box "A new mount gets:" above the add buttons: the "Gun" (the same list
    as in a mount's details) and the "Firing arc (degrees)" (it starts at the arc of the ship's last mount, else 90, a PROVISIONAL
@@ -296,7 +299,7 @@ base it on; it lists only entries that would not make a circle.
 
 A gun or bullet only your mod has (tagged "[added]") has "Delete gun..." (or "Delete bullet...") at the top of its form, and in the
 list's right-click menu. While anything still uses it, the editor does not delete it and lists what does (the game's own list, with
-your unsaved changes): the ships whose mounts fit the gun, the missions that offer it on the Arms screen, the computer captains' gun
+your unsaved changes, new ships and maps not saved yet included): the ships whose mounts fit the gun, the missions that offer it on the Arms screen, the computer captains' gun
 list (`data/ai/weapons.json`), the guns that fire the bullet (also through the gun they are based on), the maps that lay the bullet
 as a mine, the missions and skirmish scripts that lay it with a "Place Mines" action or whose dragons breathe it, and the entries
 based on it. Change those first. A
@@ -389,7 +392,9 @@ points from it.
    scenery model (`scene`), the race and what the game needs to load it (its core hit points as the game works them out from the
    model); it is saved with your next Save. A copy of one of your game's models is refused, as for scenery.
 3. With the base selected (under "Bases" in the list), click "3D view": the base's scenery model is drawn. Your game's bases,
-   islands and asteroids show theirs too; their points are all in their `ship.json`, none come from the model. Choose a gun in "A new mount gets:" and use "Add
+   islands and asteroids show theirs too; their points are all in their `ship.json`, none come from the model. Their hit layers
+   (the coloured parts the mouse picks out, and the "N layers" count) are those of their `geometry.json`, as the game takes them;
+   the parts of the scenery model that are no hit layer (cranes and the like) are drawn grey behind. Choose a gun in "A new mount gets:" and use "Add
    gun" for its guns, and "Add boarding point" for where boarders cross (see "Place its points in 3D"). A base with no gun stays
    plain scenery: it never fires and cannot be boarded.
 4. Dock points: in the Maps tab's 3D view, tick "Scenery points", select a placed base and click "Add dock point" (see "The 3D view

@@ -150,7 +150,7 @@ The accented box is the contract: everything the editor knows about valid data c
 - Forms generated from the schemas, a problems panel fed by the `authoring` checks, a layer view (base, each mod) showing what is overridden, merged or added.
 - Native open and save dialogs (`rfd`) and an export that zips the mod with its `LICENSE`.
 - Pinned to an engine tag (between tags, to a full commit of the engine's `main` with `rev`, as now: the authoring answers of
-  OpenProcyon #915-#919). A CI job builds it against the engine's main branch, so a breaking change shows up before the next release.
+  OpenProcyon #915-#920). A CI job builds it against the engine's main branch, so a breaking change shows up before the next release.
 
 ## Phases
 
