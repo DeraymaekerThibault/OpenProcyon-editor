@@ -172,16 +172,18 @@ Works (headless):
 - New ship: extending an existing one (it names the parent's `model` when the parent names none, and its `geometry` when the parent's folder has a geometry.json, since its own folder has neither; Revert to parent keeps them; written at the next save), or from the author's own GLB, which is copied to
   `ships/<id>/model.glb` with a minimal `ship.json`; a GLB byte-identical to any `ships/*/model.glb` of the import is refused.
 - Weapons tab: `data/weapons/guns.json` and `bullets.json` entries (changed / added marks), each edited with the form on the entry
-  schema; only the changed entries and keys are saved (merged-path files). New gun or bullet from scratch is the default; it needs every field the game
-  requires before the game loads it. The form marks those fields `*`, puts them first and opens the sections that hold them, from the
-  schema's `x-required-new` (engine v0.3.1; the engine strips the `required` keyword because a mod file is merged over a parent); an
-  empty one reads "required, not set". The same list marks a new ship's fields (`race`, `core_hp`, `points`, the five physics
-  numbers: PROVISIONAL in the engine). A new gun, bullet or ship from scratch starts with every one of them that has a `default` in
-  the schema set to it, in the same step as the creation (only the schema's defaults: today the five physics numbers of a ship; no
-  gun or bullet field has one). A ship that extends another, or a change to a retail entry, marks nothing: it inherits them.
-  Duplicating a retail entry shows a warning after the duplicate was made: the copy is a new key, saved whole, so the mod would carry
-  the game's data. A gun's bullet fields get a picker of the bullet ids, drawn once (the form skips those rows). Guns and bullets keep
-  separate name boxes for new entries.
+  schema; only the changed entries and keys are saved (merged-path files). A new gun or bullet is based on an existing entry (a
+  "Based on" picker of the table's entries, the game's and the mod's) and written as `{"extends": "<parent>"}` alone (the engine's
+  entry `extends`, `authoring::extend_entries`); the form shows the entry resolved, laid over its resolved parent (inherited /
+  changed / added badges, Reset), and an edit is written back as the project's diff against the parent, so a value equal to the
+  parent's is left out. "From scratch" is gone: an empty entry is refused by the mod check (no gun or bullet field has a schema
+  default). Duplicate writes `{"extends": "<original>"}` for an original and for the mod's own entry alike, so a later change of the
+  original flows through. An entry only the mod has shows "Extends entry" (the engine schema's title) as a picker of the entries
+  that make no circle, and "Delete gun/bullet...", refused while a ship mounts the gun (merged view, unsaved ship edits included),
+  a gun fires the bullet, a map lays it as a mine, or an entry is based on it. The form marks the fields of the schema's
+  `x-required-new` with `*` only for a whole entry the import does not have (one written by hand). A gun's bullet fields get a
+  picker of the bullet ids, drawn once (the form skips those rows, and `extends` and `set`). Guns and bullets keep separate name
+  boxes for new entries.
 - Compare (with the original): points, max speed, max thrust, mass, core HP, the sum of section HP, mounts and their guns, sight, against the
   import's file of the same ship, the `extends` parent or a chosen ship, with differences; a value a file leaves out shows "derived".
 - "Show in 3D" feeds the P5 view from the project; each drag lands in the undo stack as its own step (`Project::do_step`), and the

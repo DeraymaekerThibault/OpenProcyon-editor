@@ -2,7 +2,7 @@
 
 Not testing a release? Read the user guide, `docs/guide.md`, instead.
 
-This is the script for the Phase 3 gate (`docs/roadmap.md`): a community tester builds a new ship and a new gun from scratch
+This is the script for the Phase 3 gate (`docs/roadmap.md`): a community tester builds a new ship and a new gun
 without opening a JSON file, and the result passes `--check-mod`. Follow the steps in order and fill in the table at the end.
 What each part of the editor does, and what is unverified, is in `docs/phase3.md`.
 
@@ -92,15 +92,14 @@ list of them into the ship's file, with the moved one at its new place.
 ## 3. New bullet, then new gun
 
 1. Open the Weapons tab, choose "Bullets" (the "Guns" and "Bullets" switch is at the top).
-2. Type a name in the "New bullet" box, click "New bullet from scratch". The entry opens in a form.
-3. The new entry is nearly empty. The fields a new entry must set are marked `*`, come first and read "required, not set"
-   until you set them (the "Visual *" section of a gun opens by itself); after a save or "Check" the problems drawer names them
-   too, and each message shows under its field. Fill those fields. Fill them from what you know of the game's data, or look at an original bullet (tagged
-   `[original]`) in the same tab for the sort of values. Do not use "Duplicate selected" on an original entry: it shows a warning
-   because the copy would carry the game's data.
-4. Switch to "Guns", type a name, click "New gun from scratch". Fill the fields marked `*`. The bullet fields have
-   a picker ("Bullet") listing the bullet ids: pick yours. Click your bullet's name.
-5. Save.
+2. Type a name in the "Name" box, pick a bullet in "Based on" (the list has the game's bullets and your mod's) and click
+   "New bullet". The entry opens in a form with the values of the bullet it is based on; each field reads unchanged, changed or
+   added. Change a few values (damage, lifetime). Nothing is marked `*`: a new entry inherits every field it must have.
+3. Switch to "Guns", type a name, pick a gun in "Based on", click "New gun". At the top of its form "Extends entry" shows the
+   gun it is based on, and "Bullet" lists the bullet ids: pick yours. Change a few values.
+4. Save. The mod's `data/weapons/guns.json` holds your gun as `"extends"` plus the values you changed, nothing else.
+5. Optional: right-click your gun in the list, click "Duplicate", then click "Delete gun..." in the copy's form: it is deleted
+   (Undo brings it back at its place in the list).
 
 ## 4. Mount the gun on the ship
 
@@ -120,6 +119,7 @@ list of them into the ship's file, with the moved one at its new place.
 7. The Form view's "Guns" (the key `guns`) shows the same values. It has no "Add" for mounts: in its place a line says to add gun
    mounts in the 3D ship view.
 8. Save.
+9. On the Weapons tab, select your gun and click "Delete gun...": the editor refuses and names your ship and its mount.
 
 ## 5. Check (this is the gate)
 
@@ -182,8 +182,8 @@ editor's panels are fine.
 | 2. Points placed in 3D (gun, engine, wake, flag, tow, homing) | | wrong picks or hover, black view, panels wiped, drag off |
 | 2. Undo and redo | | |
 | 2. Duplicate deleted again (optional) | | anything left behind in the mod folder |
-| 3. New bullet from scratch | | fields the problems panel named |
-| 3. New gun from scratch, bullet picked | | |
+| 3. New bullet based on another | | fields the problems panel named |
+| 3. New gun based on another, bullet picked | | |
 | 4. Gun mounted on the ship | | |
 | 5. Problems panel: 0 errors | | |
 | 5. `openprocyon --check-mod`: no errors | | **the gate**; paste the output |
