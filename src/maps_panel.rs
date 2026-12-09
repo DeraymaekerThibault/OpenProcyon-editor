@@ -187,13 +187,15 @@ impl State {
     fn catalogue(&mut self, project: &Project, rescan: bool) -> &Catalogue {
         let fresh = rescan || self.cat.as_ref().is_none_or(|(root, _, _)| *root != project.root);
         // the disk is scanned again only on a rescan or another root; the collision flags follow every edit, undo and redo, as an
-        // open collision document (an import's entry not saved yet, or one an undo took back) says more than the disk
+        // open collision document (an import's entry not saved yet, or one an undo took back) says more than the disk; so do the kinds
+        // of the open ship classes (a new base under a free name, not saved yet)
         if fresh || self.cat.as_ref().is_some_and(|(_, key, _)| *key != project.cache_key()) {
             let mut cat = match self.cat.take() {
                 Some((_, _, cat)) if !fresh => cat,
                 _ => catalogue::scan(&project.root),
             };
             crate::map::browser::collision_as_edited(&mut cat, project);
+            crate::map::browser::kinds_as_edited(&mut cat, project);
             self.cat = Some((project.root.clone(), project.cache_key(), cat));
         }
         &self.cat.as_ref().expect("scanned just now").2

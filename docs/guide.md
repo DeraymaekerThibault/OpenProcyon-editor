@@ -393,7 +393,8 @@ A base (a tower or camp that fires for its owner and can be boarded) is a scener
 points from it.
 
 1. On the Ships & bases tab, open "New base...". Type the name (any name of your own; your game's bases are named `Base_...`) and
-   choose the race. A name that does not start with `Base_` gets the keys that make it a base (`kind`, `takes_owner`, `armed`).
+   choose the race. A name that does not start with `Base_` gets the keys that make it a base (`kind`, `takes_owner`, `armed`) its name does not
+   already give.
 2. Pick the model: "New base from your own model (.glb)..." copies a `.glb` you made into the mod as the base's scenery model
    (`models/scenery/<name>.glb`, with its collision, as "Import scenery model" does), or, when you imported a model of that name
    already in the Scenery window, "Use the mod's model <name>" uses it. The editor writes `ships/<name>/ship.json` with the

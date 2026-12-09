@@ -31,6 +31,8 @@ pub struct SceneryType {
     /// names.
     pub uses: usize,
     pub has_collision: bool,
+    /// `has_collision` as the scan found it: an entry inherited through `extends` (the overlay writes it) counts.
+    pub scanned_collision: bool,
     pub has_docks: bool,
     /// What the engine says the type is (`ClassKind::in_root`: its class's kind keys, else the class it extends, else its name);
     /// `None` for a type the engine does not list (a model of the mod's own), which is what its name says ([`SceneryType::kind`]).
@@ -102,6 +104,7 @@ pub fn scan(root: &Path) -> Catalogue {
             name: t.name,
             uses: t.uses,
             has_collision: t.has_collision,
+            scanned_collision: t.has_collision,
             has_docks: t.has_docks,
         })
         .collect();

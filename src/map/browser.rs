@@ -310,10 +310,22 @@ pub fn import_model_as(project: &mut crate::project::Project, file: &Path, name:
 }
 
 /// Sets each type's `has_collision` from the open collision document, when there is one: its entries not saved yet (an import's,
-/// or one an undo took back) say more than the disk the catalogue was scanned from.
+/// or one an undo took back) say more than the disk the catalogue was scanned from. A type with no entry in the document, your
+/// game's table or the mod's file keeps what the scan found: an entry its class inherits through `extends`.
 pub fn collision_as_edited(cat: &mut Catalogue, project: &crate::project::Project) {
     if let Some(d) = project.doc(super::docks::COLLISION) {
-        cat.scenery.iter_mut().for_each(|t| t.has_collision = d.edited.get(&t.name).is_some());
+        let named = |n: &str| d.own.get(n).is_some() || d.base.get(n).is_some();
+        cat.scenery.iter_mut().for_each(|t| t.has_collision = d.edited.get(&t.name).is_some() || (t.scanned_collision && !named(&t.name)));
+    }
+}
+
+/// Sets each type's `class_kind` from its open ship class document, when there is one: a class not saved yet (a new base under a
+/// free name) or kind keys changed since the scan are what the engine will read (`authoring::class_kind`), not the disk's.
+pub fn kinds_as_edited(cat: &mut Catalogue, project: &crate::project::Project) {
+    for t in &mut cat.scenery {
+        if let Some(d) = project.doc(&crate::ships_panel::ship_rel(&t.name)).filter(|d| d.edited.is_object()) {
+            t.class_kind = Some(openprocyon::authoring::class_kind(&project.root, &t.name, &d.edited));
+        }
     }
 }
 
@@ -754,7 +766,15 @@ mod tests {
 
     #[test]
     fn an_object_drawn_with_another_scene_than_its_types_first_gets_a_footprint_of_its_own() {
-        let t = SceneryType { name: "Base_Fort".into(), scenes: vec!["Fort".into(), "Fort_Big".into()], uses: 2, has_collision: false, has_docks: false, class_kind: None };
+        let t = SceneryType {
+            name: "Base_Fort".into(),
+            scenes: vec!["Fort".into(), "Fort_Big".into()],
+            uses: 2,
+            has_collision: false,
+            scanned_collision: false,
+            has_docks: false,
+            class_kind: None,
+        };
         assert_eq!((slot_key(&t, None), slot_key(&t, Some("Fort"))), ("Base_Fort".to_string(), "Base_Fort".to_string()));
         assert_eq!(slot_key(&t, Some("Fort_Big")), "Base_Fort/Fort_Big");
     }

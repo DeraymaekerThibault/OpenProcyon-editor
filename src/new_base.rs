@@ -316,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn new_base_is_refused_for_a_non_base_name_no_race_or_no_model_and_writes_nothing() {
+    fn new_base_is_refused_for_no_name_no_race_or_no_model_and_writes_nothing() {
         let (root, assets, m) = setup("refused");
         let mut p = Project::open(&m, Some(assets.clone())).unwrap();
         let file = model_file(&root, "fort.glb");
@@ -350,6 +350,38 @@ mod tests {
             std::fs::write(dir, &copy).unwrap();
         }
         assert!(new_base(&mut p, "Base_Copy", "Navy", None).unwrap_err().contains("identical"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A base under a name the engine's name rule does not read as a base's: its kind keys make it one everywhere the editor and the
+    /// engine look (the Bases group, the scenery browser's owner, placing, the mod check).
+    #[test]
+    fn a_base_under_a_free_name_is_a_base_everywhere() {
+        let (root, assets, m) = setup("free-name");
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        new_base(&mut p, "Fort", "Navy", Some(&model_file(&root, "fort.glb"))).unwrap();
+        let rel = ship_rel("Fort");
+        p.do_edits(&rel, "Add a gun", vec![crate::edit::Edit::set("/guns", json!({"M1": {"gun": "Gun_T", "arc_deg": 90, "pos": [0, 1, 0.5], "rot": [0, 0, 0]}}))]).unwrap();
+        // unsaved, the scenery browser already offers it as a base that takes an owner (the Maps tab's catalogue, as edited)
+        let mut cat = crate::map::catalogue::scan(&p.root);
+        assert!(!cat.kind("Fort").takes_owner, "the overlay has no class yet");
+        browser::kinds_as_edited(&mut cat, &p);
+        assert_eq!((cat.kind("Fort").kind, cat.kind("Fort").takes_owner), (SceneryKind::Base, true));
+        crate::map::project::new_map(&mut p, "fortmap").unwrap();
+        crate::map::players::add_player(&mut p, "fortmap", None, Some([0.0, 0.0])).unwrap();
+        assert!(p.save().errors.is_empty());
+        let roles = crate::ships_panel::project_class_roles(&p);
+        assert_eq!(crate::ships_panel::role_of(&roles, "Fort"), openprocyon::authoring::ClassRole::Scenery(SceneryKind::Base), "listed under Bases");
+        let cat = crate::map::catalogue::scan(&p.root);
+        let t = cat.find("Fort").cloned().expect("the browser lists the base");
+        assert_eq!((t.kind().kind, t.kind().takes_owner), (SceneryKind::Base, true), "grouped as a base, with \"Belongs to\"");
+        assert!(crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], None).unwrap_err().contains("Pick whom"));
+        let at = crate::map::owner::place_scenery(&mut p, "fortmap", &t, [100.0, 50.0], Some(0)).unwrap();
+        assert_eq!(crate::map::project::merged_view(&p, "fortmap").unwrap()["objects"][at]["player"], json!(0));
+        assert!(p.save().errors.is_empty());
+        let found = openprocyon::authoring::check_mod(&m, Some(&assets));
+        let lines: Vec<String> = found.iter().map(|f| format!("{:?} {}: {}: {}", f.level, f.file, f.path, f.message)).collect();
+        assert!(lines.is_empty(), "no finding, no warning about the kind keys: {lines:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

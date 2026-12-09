@@ -387,7 +387,7 @@ pub fn new_ship_extending(project: &mut Project, id: &str, parent: &str) -> Resu
 }
 
 /// The Ships & bases list's Duplicate: a new class based on `from` ([`new_ship_extending`], saved with the next save) under the first
-/// free `<from>_copy`, `<from>_copy2`, ... (no class or `ships/` folder has it). The copy is what the original is in the game under
+/// free `<from>_copy`, `<from>_copy2`, ... (no class, `ships/` folder or per-class table entry has it). The copy is what the original is in the game under
 /// any name: the engine resolves a class's kind and its per-class table entries through `extends` (`authoring::class_kind`,
 /// `authoring::class_tables`). Returns the new id.
 pub fn duplicate_class(project: &mut Project, from: &str) -> Result<String, String> {
@@ -395,6 +395,10 @@ pub fn duplicate_class(project: &mut Project, from: &str) -> Result<String, Stri
         return Err(format!("{from}: no ship class to duplicate"));
     }
     let mut taken = project_ship_ids(project);
+    // a name a per-class table has an entry for is taken: that entry would outrank the one the copy inherits
+    for t in openprocyon::authoring::class_tables() {
+        taken.extend(project.view(t).as_object().into_iter().flat_map(|o| o.keys().cloned()));
+    }
     // a folder `ships/<name>` without a ship.json is taken too
     for dir in [Some(&project.dir), Some(&project.root), project.import.as_ref()].into_iter().flatten() {
         taken.extend(std::fs::read_dir(dir.join("ships")).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
@@ -1531,6 +1535,73 @@ mod tests {
         assert_eq!(duplicate_class(&mut p, "Ship_A").unwrap(), "Ship_A_copy2");
         assert_eq!(p.doc(&ship_rel("Ship_A_copy2")).unwrap().parent.as_deref(), Some("Ship_A"));
         assert!(duplicate_class(&mut p, "Nope").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A copy of an armed asteroid under a name the engine reads otherwise inherits `takes_owner` and `armed` (the engine's
+    /// `authoring::extend`): they are below its document, so the file never repeats them, a key set to another value is written, and
+    /// one set back to the inherited value leaves the file. Reopened, nothing is unsaved.
+    #[test]
+    fn a_copy_saves_only_the_kind_keys_it_sets_itself() {
+        let (root, assets, m) = setup("kind-keys");
+        write(&assets, "ships/Asteroid_Rock_Armed/ship.json", r#"{"points": 0, "scene": "rock"}"#);
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        let id = duplicate_class(&mut p, "Asteroid_Rock_Armed").unwrap();
+        let rel = ship_rel(&id);
+        let file = || -> Value { serde_json::from_str(&std::fs::read_to_string(m.join(&rel)).unwrap()).unwrap() };
+        let edited = p.doc(&rel).unwrap().edited.clone();
+        assert_eq!((&edited["takes_owner"], &edited["armed"]), (&json!(true), &json!(true)), "inherited: {edited}");
+        p.do_edits(&rel, "Edit", vec![Edit::set("/points", json!(3))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3}));
+        // reopened: nothing to save, and the inherited keys are still shown
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        p.open_doc(&rel).unwrap();
+        assert!(p.dirty_rels().is_empty() && !p.doc(&rel).unwrap().dirty);
+        assert_eq!(p.doc(&rel).unwrap().edited["takes_owner"], json!(true));
+        let report = p.save();
+        assert!(report.written.is_empty() && report.errors.is_empty(), "{report:?}");
+        // a kind key of its own is written; undo takes it out of the file, redo puts it back
+        p.do_edits(&rel, "Edit", vec![Edit::set("/kind", json!("base")), Edit::set("/takes_owner", json!(false))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3, "kind": "base", "takes_owner": false}));
+        p.undo();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3}));
+        p.redo();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file()["kind"], json!("base"));
+        // set back to what it inherits: the key leaves the file
+        p.do_edits(&rel, "Edit", vec![Edit::set("/takes_owner", json!(true))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        assert_eq!(file(), json!({"extends": "Asteroid_Rock_Armed", "points": 3, "kind": "base"}));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The collision entry a copy inherits (the overlay writes it) is not the mod's: opening and saving the mod's collision table
+    /// leaves it out, and the scenery browser still says the copy has collision. A name with a table entry is not offered to a copy.
+    #[test]
+    fn a_copys_inherited_table_entry_stays_out_of_the_mods_table() {
+        let (root, assets, m) = setup("inherited-entry");
+        write(&assets, "ships/Asteroid_Rock_Armed/ship.json", r#"{"points": 0, "scene": "rock"}"#);
+        write(&assets, "data/collision.json", r#"{"Asteroid_Rock_Armed": {"min": [-3, -3, -3], "max": [3, 3, 3]}}"#);
+        // the mod's own table, with a leftover entry under the name a copy would get first
+        write(&m, "data/collision.json", r#"{"Asteroid_Rock_Armed_copy": {"min": [-1, -1, -1], "max": [1, 1, 1]}}"#);
+        let mut p = Project::open(&m, Some(assets.clone())).unwrap();
+        let id = duplicate_class(&mut p, "Asteroid_Rock_Armed").unwrap();
+        assert_eq!(id, "Asteroid_Rock_Armed_copy2");
+        p.do_edits(&ship_rel(&id), "Edit", vec![Edit::set("/points", json!(3))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        assert!(p.view("data/collision.json").get(&id).is_some(), "the overlay gives the copy the original's entry");
+        let mut cat = crate::map::catalogue::scan(&p.root);
+        let i = p.open_doc("data/collision.json").unwrap();
+        assert!(p.docs[i].edited.get(&id).is_none(), "not the mod's own entry");
+        crate::map::browser::collision_as_edited(&mut cat, &p);
+        assert!(cat.find(&id).is_some_and(|t| t.has_collision), "inherited");
+        p.do_edits("data/collision.json", "Edit", vec![Edit::set("/Rock_New", json!({"min": [0, 0, 0], "max": [1, 1, 1]}))]).unwrap();
+        assert!(p.save().errors.is_empty());
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(m.join("data/collision.json")).unwrap()).unwrap();
+        assert_eq!(saved.as_object().unwrap().keys().collect::<Vec<_>>(), ["Asteroid_Rock_Armed_copy", "Rock_New"], "{saved}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
