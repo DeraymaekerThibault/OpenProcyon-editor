@@ -221,7 +221,7 @@ Works (headless):
   says to switch them off in the game; a first version passed the engine's `bundled_mods_dir()`, which looks at the editor's own
   binary, so it showed 3 mods where the game loaded 8. Now the bundled folder is looked up as the game does it, from the game binary
   the editor starts: `mods/` next to it, else the source checkout's (found from this process's working directory, which the game
-  inherits, then from the binary). PROVISIONAL: that lookup restates the pinned engine's (`launch::bundled_mods_for`); the UI names
+  inherits, then from the binary), now the engine's own `authoring::bundled_mods_dir_for` (#106); the UI names
   the folder it used and says the list can differ if the game runs from elsewhere. The real fix is the engine's `--only-mod` flag
   (engine requirement 12, in the pin `f91542f`): the play-test passes it by default, and the list shows only when the box is unticked.
 - Export: a `LICENSE` that is only the notice the editor wrote is not warned about (the check was removed by the maintainer's

@@ -1185,7 +1185,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
             format!("Not this mod alone: the game also loads {} other enabled mods ({}) after its own files, so they can change what you see. Tick \"Leave out your other mods\" above to test this mod alone.", others.len(), others.join(", ")),
         )
         .on_hover_text(format!(
-            "Read from your mods folder and the game's bundled mods ({}). PROVISIONAL: the bundled folder is looked up as the game does it (next to {}, else the source checkout found from this editor's working directory); if the game runs from elsewhere the list can differ.",
+            "Read from your mods folder and the game's bundled mods ({}). The bundled folder is looked up with the game's own rule (next to {}, else the source checkout found from this editor's working directory); if the game runs from elsewhere the list can differ.",
             bundled.as_ref().map_or("none found".to_string(), |b| b.display().to_string()),
             launch::game_bin().display()
         ));

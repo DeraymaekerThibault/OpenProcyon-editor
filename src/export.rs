@@ -48,11 +48,6 @@ impl ExportPlan {
     }
 }
 
-/// Folders at the top of a mod. A mod's paths mirror the imported game's (the engine lays every file of the mod over the import at
-/// the same path, `docs/modding.md` "Your first mod"); the engine publishes no list, so this is what its modding guide names and
-/// the editor writes, PROVISIONAL until the engine exposes one. The top folders of the player's import count too.
-const MOD_FOLDERS: &[&str] = &["data", "fx", "hud", "maps", "menu", "models", "shaders", "ships", "sound", "textures"];
-
 /// Files at the top of a mod besides the game's own: the mod's details and the usual notes that go with a shared folder (PROVISIONAL).
 fn mod_file(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
@@ -106,7 +101,7 @@ pub fn plan(mod_dir: &Path) -> Result<ExportPlan, String> {
 
 /// Lists the files of the mod folder and the warnings. An error when `mod.json` is missing. By maintainer decision the export does
 /// not check the content: users are responsible for what they share. It does look at the folder's shape: top folders and files that
-/// are not part of a mod's layout (see [`MOD_FOLDERS`]; the top entries of `import`, the player's import, count as part of it) are
+/// are not part of a mod's layout (the engine's `authoring::MOD_FOLDERS`; the top entries of `import`, the player's import, count as part of it) are
 /// warned about, since they mean the wrong folder may be a mod (Documents, say).
 pub fn plan_over(mod_dir: &Path, import: Option<&Path>) -> Result<ExportPlan, String> {
     if !mod_dir.join("mod.json").is_file() {
@@ -125,7 +120,7 @@ pub fn plan_over(mod_dir: &Path, import: Option<&Path>) -> Result<ExportPlan, St
     }
     let imported: Vec<String> =
         import.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned())).collect();
-    let known = |name: &str| MOD_FOLDERS.contains(&name) || imported.iter().any(|i| i == name);
+    let known = |name: &str| openprocyon::authoring::MOD_FOLDERS.contains(&name) || imported.iter().any(|i| i == name);
     let mut plan = ExportPlan { id: mod_id(mod_dir), mod_dir: mod_dir.to_path_buf(), files, bytes, left_out, warnings };
     let top = plan.top();
     let odd_folders: Vec<String> = top

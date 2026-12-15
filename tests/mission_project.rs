@@ -6,8 +6,7 @@ use openprocyon::authoring::{ENGINE_VERSION, read_merged};
 use openprocyon_editor::map::doc::name as map_name;
 use openprocyon_editor::mission::doc::{self, MissionList};
 use openprocyon_editor::mission::project::{
-    Origin, add_entry, check_add_delete, check_remove_key, delete_entry, is_retail_id, list_missions, media_rel, merged_map, merged_media, merged_mission, mission_rel,
-    new_mission, open_mission,
+    Origin, add_entry, check_add_delete, check_remove_key, delete_entry, list_missions, media_rel, merged_map, merged_media, merged_mission, mission_rel, new_mission, open_mission,
 };
 use openprocyon_editor::project::{Project, keyed};
 use serde_json::{Value, json};
@@ -80,12 +79,6 @@ fn ids_and_paths() {
     assert_eq!(media_rel("a").unwrap(), "maps/a/media.json");
     for bad in ["", "../x", "a/b", ".hidden", "a b"] {
         assert!(mission_rel(bad).is_err() && media_rel(bad).is_err(), "{bad}");
-    }
-    for retail in ["mission01", "mission13", "tutorial", "basic_tutorial"] {
-        assert!(is_retail_id(retail), "{retail}");
-    }
-    for own in ["mission1", "mission001", "mission1a", "gates", "tutorial2"] {
-        assert!(!is_retail_id(own), "{own}");
     }
 }
 

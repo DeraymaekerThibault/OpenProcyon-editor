@@ -34,13 +34,14 @@ fn synthetic(root: &Path) {
     put(root, "maps/delta/notes.txt", "no map here");
     put(root, "data/collision.json", &json!({"Isle_A": {}, "Other": {}}).to_string());
     put(root, "data/docks.json", &json!({"Base_C": {"points": []}, "Isle_A": {"points": []}}).to_string());
-    for f in ["models/scenery/Isle_A_Model.glb", "models/deep/scenery/Rock_B_Model.GLB", "models/scenery/readme.txt", "models/ships/Ship_X.glb"] {
+    for f in ["models/scenery/Isle_A_Model.glb", "models/deep/scenery/Rock_B_Model.glb", "models/scenery/readme.txt", "models/ships/Ship_X.glb"] {
         put(root, f, "");
     }
-    for f in ["models/sky/skybox_05_Layer1.glb", "models/sky/skybox_05_Layer2.glb", "models/sky/skybox_07.glb", "models/sky/own_cube.png", "models/sky/other.png"] {
+    for f in ["models/sky/skybox_05.glb", "models/sky/skybox_05_cube.png", "models/sky/skybox_07.glb", "models/sky/own_cube.png", "models/sky/other.png"] {
         put(root, f, "");
     }
-    put(root, "data/render/skies.json", &json!({"mine_Layer3": {}, "skybox_07": {}}).to_string());
+    // look blocks, not skies a battle can draw
+    put(root, "data/render/skies.json", &json!({"mine": {}, "skybox_07": {}}).to_string());
 }
 
 #[test]
@@ -72,8 +73,8 @@ fn scene_files_skies_and_problems() {
     let root = folder("files");
     synthetic(&root);
     let c = scan(&root);
-    assert_eq!(c.scene_files, ["Isle_A_Model", "Rock_B_Model"], "only .glb under a scenery folder, extension case ignored");
-    assert_eq!(c.skies, ["mine", "own", "skybox_05", "skybox_07"], "layers merged, cube PNGs and skies.json keys included, other PNGs not");
+    assert_eq!(c.scene_files, ["Isle_A_Model", "Rock_B_Model", "Ship_X", "skybox_05", "skybox_07"], "every model under models/ (the engine's scene_models)");
+    assert_eq!(c.skies, ["own", "skybox_05", "skybox_07"], "the engine's skies: models and cube PNGs, not other PNGs or skies.json keys");
     assert_eq!(c.problems.len(), 1);
     assert!(c.problems[0].replace('\\', "/").starts_with("maps/gamma/map.json"), "{:?}", c.problems); // native separators
     let _ = std::fs::remove_dir_all(&root);
@@ -89,7 +90,11 @@ fn a_model_no_map_uses_is_a_type_of_its_own_name() {
     let own = c.find("Own_Isle").unwrap();
     assert_eq!((own.scenes.as_slice(), own.uses, own.has_collision), (["Own_Isle".to_string()].as_slice(), 0, true));
     let names: Vec<&str> = c.scenery.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["Base_C", "Isle_A", "Own_Isle", "Rock_B"], "sorted in; a scene a map already pairs with a type is not listed again");
+    assert_eq!(
+        names,
+        ["Base_C", "Isle_A", "Own_Isle", "Rock_B"],
+        "sorted in; a scene a map already pairs with a type is not listed again, a model outside a scenery folder is no type"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

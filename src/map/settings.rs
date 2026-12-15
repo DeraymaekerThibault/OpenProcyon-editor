@@ -76,13 +76,18 @@ pub fn set_world_half(project: &mut Project, id: &str, half: f64, typing: bool) 
     apply(project, id, "Set world half-size", vec![Edit::set(pointer(&[doc::KEY_WORLD_HALF]), short(half as f32))], typing)
 }
 
+/// The sky a battle draws for a map whose `sky` is `sky` (the engine's `authoring::map_sky`: a retail `_LayerN` ending dropped).
+fn drawn_sky(sky: &str) -> String {
+    openprocyon::authoring::map_sky(&serde_json::json!({ "sky": sky }))
+}
+
 /// Picks the sky (`None`: no key, the engine's default sky). Picking the sky the map has already (same name, with or without a
 /// `_LayerN` suffix) changes nothing, so a retail suffix is kept.
 pub fn set_sky(project: &mut Project, id: &str, sky: Option<&str>) -> Result<(), String> {
     let now = doc::sky(&current(project, id)?).map(str::to_string);
     let same = match (now.as_deref(), sky) {
         (None, None) => true,
-        (Some(a), Some(b)) => super::catalogue::sky_name(a) == super::catalogue::sky_name(b),
+        (Some(a), Some(b)) => drawn_sky(a) == drawn_sky(b),
         _ => false,
     };
     if same {
@@ -92,7 +97,7 @@ pub fn set_sky(project: &mut Project, id: &str, sky: Option<&str>) -> Result<(),
     let edit = match sky {
         Some(s) => Edit::set(ptr, Value::from(s)),
         // A mod file cannot remove a key the retail map has (the diff keeps it), so there the default is written out.
-        None if inherited(project, id, doc::KEY_SKY) => Edit::set(ptr, Value::from(doc::DEFAULT_SKY)),
+        None if inherited(project, id, doc::KEY_SKY) => Edit::set(ptr, Value::from(doc::default_sky())),
         None => Edit::remove(ptr),
     };
     apply(project, id, "Set sky", vec![edit], false)
@@ -246,7 +251,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, project: &mut Project, id: &str, 
 
     ui.separator();
     let now = doc::sky(&map).map(str::to_string);
-    let shown = now.as_deref().map(|s| super::catalogue::sky_name(s).to_string());
+    let shown = now.as_deref().map(drawn_sky);
     let mut pick: Option<Option<String>> = None;
     ui.horizontal(|ui| {
         ui.label("Sky").on_hover_text(hint("/sky"));

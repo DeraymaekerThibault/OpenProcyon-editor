@@ -274,7 +274,7 @@ pub fn delete_entry(project: &mut Project, id: &str, which: Array, index: usize)
 /// whose id is an original mission's.
 pub fn can_delete_map(project: &Project, id: &str) -> bool {
     let Ok(rel) = map_rel(id) else { return false };
-    let original = project.import.as_ref().is_some_and(|i| i.join("maps").join(id).exists()) || crate::mission::project::is_retail_id(id);
+    let original = project.import.as_ref().is_some_and(|i| i.join("maps").join(id).exists()) || openprocyon::authoring::is_retail_mission(id);
     !original && (project.dir.join("maps").join(id).is_dir() || project.doc(&rel).is_some_and(|d| !d.edited.is_null()))
 }
 

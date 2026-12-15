@@ -1039,7 +1039,7 @@ fn own_scenes(project: &Project) -> std::collections::BTreeSet<String> {
     OWN.with(|m| {
         m.get(project.cache_key(), || {
             let game = project.import.as_deref().map(catalogue::scene_files_in).unwrap_or_default();
-            catalogue::scene_files_in(&project.dir).into_iter().filter(|s| !game.contains(s)).collect()
+            catalogue::scenery_models_in(&project.dir).into_iter().filter(|s| !game.contains(s)).collect()
         })
     })
 }

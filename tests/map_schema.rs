@@ -50,7 +50,7 @@ fn every_key_the_editor_writes_into_a_map_is_in_the_engines_schema() {
     let mut map = doc::new_map("Synthetic");
     map["description"] = json!("d");
     map["skirmish"] = json!(true);
-    map["sky"] = json!(doc::DEFAULT_SKY);
+    map["sky"] = json!(doc::default_sky());
     map["backdrop"] = json!("m");
     map["lighting"] = doc::default_lighting();
     map["players"] = json!([doc::new_player("P", 0, [1.0, 2.0, 3.0])]);

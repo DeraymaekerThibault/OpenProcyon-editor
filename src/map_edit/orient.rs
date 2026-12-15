@@ -1,9 +1,8 @@
 //! Orientation of a map object: the 3x3 `rot` of `map.json` (nine numbers) as yaw, pitch and roll, a yaw-only rotation that keeps
 //! the tilt, and checks and repair for hand-edited matrices. Pure, f64 (the document's own precision).
 //!
-//! Layout (PROVISIONAL: a mirror of the engine's `game_rotation` in `game/src/scenario/spawn.rs`, which reads the nine numbers as
-//! three triples that are the matrix's columns, with `docs/data-format.md` saying the second triple is forward): `rot[0..3]` is the
-//! object's right (starboard) axis, `rot[3..6]` its forward axis, `rot[6..9]` its up axis, each in game axes (x starboard, y
+//! Layout (the engine's: `authoring::game_rotation` reads the nine numbers and `authoring::game_rot` writes them; the tests hold this
+//! module to both): `rot[0..3]` is the object's right (starboard) axis, `rot[3..6]` its forward axis, `rot[6..9]` its up axis, each in game axes (x starboard, y
 //! forward, z up). The identity is `[1,0,0, 0,1,0, 0,0,1]`; a missing or non-numeric entry reads as the identity's, as the engine does.
 //!
 //! Angles (radians; the editor's own convention, not the engine's, so PROVISIONAL too): yaw is the heading seen from above,
@@ -60,7 +59,7 @@ fn pack(r: V, f: V, u: V) -> Rot {
 }
 
 /// The nine numbers of a JSON `rot`; a missing or non-numeric entry is the identity's (as the engine's `game_rotation`), `None`
-/// when `v` is not an array at all. PROVISIONAL: see the module doc.
+/// when `v` is not an array at all.
 pub fn read_rot(v: &Value) -> Option<Rot> {
     let a = v.as_array()?;
     let mut r = IDENTITY;
@@ -274,6 +273,25 @@ mod tests {
         let r = orthonormalize(&[0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         assert!(is_orthonormal(&r, 1e-12));
         assert_eq!(&r[3..6], &[0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn the_layout_is_the_engines() {
+        use openprocyon::authoring::{game_rot, game_rotation, game_to_bevy};
+        let deg = f64::to_radians;
+        for e in [Euler::default(), Euler { yaw: deg(90.0), ..Euler::default() }, Euler { yaw: deg(-30.0), pitch: deg(20.0), roll: deg(45.0) }] {
+            let rot = rot_from_euler(e);
+            let q = game_rotation(&json!(rot));
+            close(&game_rot(q), &rot, 1e-5);
+            let (r, f, u) = axes(&rot);
+            // Bevy's forward is -z; each triple is that axis of the object in game axes
+            for (bevy, game) in [(bevy::math::Vec3::X, r), (bevy::math::Vec3::NEG_Z, f), (bevy::math::Vec3::Y, u)] {
+                assert!((q * bevy - game_to_bevy(game)).length() < 1e-5, "{e:?}: {bevy} -> {:?}", game);
+            }
+        }
+        // a missing entry is the identity's, as the engine reads it
+        let partial = json!([0, -1, 0, 1, 0]);
+        close(&read_rot(&partial).unwrap(), &game_rot(game_rotation(&partial)), 1e-6);
     }
 
     #[test]

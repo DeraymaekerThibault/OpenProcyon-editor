@@ -113,8 +113,8 @@ Before freeze: catalogue by scanning, snap math, heading to matrix, id allocatio
 ### P4. Map settings: name, world_half, sky, lighting, backdrop (S)
 
 Reuses: `form/` on the map schema (the form engine takes any schema), `which_mod`.
-New: a settings tab. `sky` picker from `models/sky/*.glb` of the overlay and `data/render/skies.json` keys (the `_LayerN` suffix is
-dropped by the engine); `world_half` number with the map square drawn in P2; `lighting` as `ambient`, `roof`, `floor` colour pickers
+New: a settings tab. `sky` picker from the engine's `authoring::skies` of the overlay (#106; the `_LayerN` suffix is
+dropped by the engine, `authoring::map_sky`); `world_half` number with the map square drawn in P2; `lighting` as `ambient`, `roof`, `floor` colour pickers
 and `roof_direction` (a dial in 2D); `backdrop` as a PNG chosen from the author's files and copied to `maps/<id>/backdrop.png`
 (any string in `backdrop` turns it on). Retail names stay as picked, never copied.
 The sun of a baked sky and `lighting` share one setting (roadmap): the engine reads `roof` as the sun and `floor` as ambient
@@ -278,8 +278,8 @@ Checked against engine main `42083e4` (see Status). "Missing" means not found in
    editor's "Generate collision", `tests/map_docks.rs`). The request was: no function builds a `data/collision.json` entry from a GLB; `tools/export_collision.py`
    is the importer for retail files. Docks the same (`tools/export_docks.py`). Needed as a library call plus a CLI.
 7. **Schemas for `data/collision.json` and `data/docks.json`.** Missing (only `crew_nodes.schema.json` exists).
-8. **Sky and sun:** the list of skies (retail and `data/render/skies.json`), and where a baked sky's sun direction is read. Missing in
-   `authoring`; `scenario/lighting.rs` reads `lighting` only and marks the roof-as-sun choice PROVISIONAL.
+8. **Sky and sun:** the list of skies (now `authoring::skies` / `map_sky`, #106), and where a baked sky's sun direction is read. The
+   latter is missing in `authoring`; `scenario/lighting.rs` reads `lighting` only and marks the roof-as-sun choice PROVISIONAL.
 9. **Rotation helpers:** heading to the 3x3 matrix and back, as `game_rotation` does. `scenario::spawn::game_rotation` exists, public,
    not in `authoring`, and has no inverse. Needed for rotation handles that read back.
 10. **Unique ids: DONE at `e2f096c`** (OpenProcyon#647: a warning for an id used twice across `objects`, `ships`, animals and `mines`, in the mod's own files; `tests/mod_check.rs`). The request: a check (and a helper) that `id`s are unique across `objects`, `ships`, animals and mines. Missing (the doc

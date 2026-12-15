@@ -108,8 +108,8 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
    "Gun" with the gun chosen when it was placed, "Firing arc (degrees)", "Weapon bank" ("not set, the engine fills it in (nearest free slot)"), "Starboard", "Forward", "Up",
    "Heading" and "Delete point".
 3. Open the "Gun" list, type part of your gun's name in its box, click your gun (it reads "(added)"). Under it: "Mount type: ..."
-   and "Can be swapped for another ... gun on the Arms screen." (hover it for the game's rule), or "Fixed: cannot be swapped on the
-   Arms screen." for a Non-Selectable mount type. Type another arc in "Firing arc (degrees)".
+   and "The Arms screen offers in its place: ..." (the guns the engine offers on this ship's race), or "Fixed: cannot be swapped on
+   the Arms screen." for a Non-Selectable mount type. Type another arc in "Firing arc (degrees)".
 4. Rename the mount: type a new name in the "Name" box, click "Rename". Type the name of another mount instead: the panel says it
    is taken and "Rename" stays greyed out. A mount the original ship has, or one named after a point of the model, shows its
    name with the reason it cannot change. One Undo takes a rename back.

@@ -5,19 +5,15 @@
 //!   with the `scene`s the maps pair it with, every key of the per-class tables and every scenery class, with what each is (its
 //!   kind, whether it takes an owner); a type no map pairs with a scene is offered with its class's (`class_scene`);
 //!
-//! What the editor scans itself, PROVISIONAL (the engine lists none of these):
+//! - scene names and skies: the engine's `authoring::scene_models` and `authoring::skies` (the sky a map draws: `authoring::map_sky`).
 //!
-//! - scene names: `*.glb` under any `scenery` folder below `models/` (the layout of the import is not verified); a scene no map
-//!   pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named
-//!   after its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that
-//!   type's collision, docks and other per-type entries, which a model of the mod's own name does not);
-//! - skies: `models/sky/*.glb` and `models/sky/<sky>_cube.png` names and the keys of `data/render/skies.json`, with a `_LayerN`
-//!   suffix dropped (the engine drops it too);
-//! - `data/render/skies.json` when it does not parse, for the problems list (the engine's scenery list returns the maps, tables and
-//!   classes that do not read, also listed there).
+//! PROVISIONAL (the editor's choice, not the engine's): a model under a `scenery` folder (the path `scene_models` gives) that no map
+//! pairs with a type yet (a model of the mod's own, say) is offered as a type of the same name, with no uses: a new type named after
+//! its model (format 1, OpenProcyon#852: the model is found by `scene` only; a type named like a retail type would get that type's
+//! collision, docks and other per-type entries, which a model of the mod's own name does not). The other models (ships, bases, sky,
+//! debris, weapons) are not offered as new types.
 
 use openprocyon::authoring::ClassKind;
-use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -55,9 +51,9 @@ impl SceneryType {
 pub struct Catalogue {
     /// Sorted by type name.
     pub scenery: Vec<SceneryType>,
-    /// Scene names of `*.glb` files under a `scenery` folder, sorted, without extension; includes ones no map uses yet.
+    /// Every model a map object's `scene` can name (`authoring::scene_models`), sorted, without extension; includes ones no map uses yet.
     pub scene_files: Vec<String>,
-    /// Sky names, sorted and without a `_LayerN` suffix.
+    /// The skies a map's `sky` can name (`authoring::skies`), sorted.
     pub skies: Vec<String>,
     /// Files that could not be read or parsed (relative, with the reason); the scan goes on.
     pub problems: Vec<String>,
@@ -74,23 +70,12 @@ impl Catalogue {
     }
 }
 
-/// `skybox_05_Layer2` -> `skybox_05`.
-pub fn sky_name(s: &str) -> &str {
-    match s.rsplit_once("_Layer") {
-        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
-        _ => s,
-    }
-}
-
 /// Scans `root` (an overlay folder: `maps/`, `models/`, `data/` below it). A missing folder or file is not an error: the catalogue is
 /// just smaller.
 pub fn scan(root: &Path) -> Catalogue {
     // the engine reads every map.json, class table and ship class for the types; what does not read is a problem
     let (types, findings) = openprocyon::authoring::scenery_types(root);
-    let mut problems: Vec<String> = findings.into_iter().map(|f| problem(root, f)).collect();
-    let keys = |rel: &str, problems: &mut Vec<String>| -> BTreeSet<String> {
-        read_json(root, &root.join(rel), problems).and_then(|v| v.as_object().map(|o| o.keys().cloned().collect())).unwrap_or_default()
-    };
+    let problems: Vec<String> = findings.into_iter().map(|f| problem(root, f)).collect();
     let mut scenery: Vec<SceneryType> = types
         .into_iter()
         .map(|t| SceneryType {
@@ -104,12 +89,10 @@ pub fn scan(root: &Path) -> Catalogue {
             has_docks: t.has_docks,
         })
         .collect();
-    let mut scene_files = BTreeSet::new();
-    glb_under_scenery(&root.join("models"), false, &mut scene_files);
-
-    // A scene file no map pairs with a type is the model of the type of its own name: a new type, or one only a data table names
-    // (which has no scene of its own). A scene a map already pairs with a type is left alone.
-    for s in &scene_files {
+    let models = openprocyon::authoring::scene_models(root);
+    // A scenery model no map pairs with a type is the model of the type of its own name: a new type, or one only a data table names
+    // (which has no scene of its own). A scene a map already pairs with a type is left alone. PROVISIONAL: see the module notes.
+    for s in models.iter().filter(|(_, path)| is_scenery_path(path)).map(|(name, _)| name) {
         if scenery.iter().any(|t| t.scenes.contains(s)) {
             continue;
         }
@@ -121,46 +104,23 @@ pub fn scan(root: &Path) -> Catalogue {
     }
     scenery.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let mut skies = BTreeSet::new();
-    for p in sorted_entries(&root.join("models/sky")) {
-        let (Some(stem), Some(ext)) = (p.file_stem().and_then(|s| s.to_str()), p.extension().and_then(|e| e.to_str())) else { continue };
-        match ext.to_ascii_lowercase().as_str() {
-            "glb" => skies.insert(sky_name(stem).to_string()),
-            "png" => stem.strip_suffix("_cube").is_some_and(|s| skies.insert(sky_name(s).to_string())),
-            _ => false,
-        };
-    }
-    skies.extend(keys("data/render/skies.json", &mut problems).iter().map(|k| sky_name(k).to_string()));
-
-    Catalogue { scenery, scene_files: scene_files.into_iter().collect(), skies: skies.into_iter().collect(), problems }
+    let scene_files = models.into_iter().map(|(name, _)| name).collect();
+    Catalogue { scenery, scene_files, skies: openprocyon::authoring::skies(root), problems }
 }
 
-fn sorted_entries(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut v: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    v.sort();
-    v
-}
-
-/// The scene names (`*.glb` stems under a `scenery` folder below `models/`) of one folder: the mod's own, or the import's.
+/// The names of the models of one folder (`authoring::scene_models`): the mod's own, or the import's.
 pub fn scene_files_in(root: &Path) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    glb_under_scenery(&root.join("models"), false, &mut out);
-    out
+    openprocyon::authoring::scene_models(root).into_iter().map(|(name, _)| name).collect()
 }
 
-/// Collects `*.glb` stems in every folder named `scenery` (any depth) below `dir`.
-fn glb_under_scenery(dir: &Path, inside: bool, out: &mut BTreeSet<String>) {
-    for p in sorted_entries(dir) {
-        if p.is_dir() {
-            let here = inside || p.file_name().is_some_and(|n| n == "scenery");
-            glb_under_scenery(&p, here, out);
-        } else if inside
-            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"))
-            && let Some(s) = p.file_stem().and_then(|s| s.to_str())
-        {
-            out.insert(s.to_string());
-        }
-    }
+/// The names of the models of one folder under a `scenery` folder (the module notes): what a new scenery type or base can be made of.
+pub fn scenery_models_in(root: &Path) -> BTreeSet<String> {
+    openprocyon::authoring::scene_models(root).into_iter().filter(|(_, path)| is_scenery_path(path)).map(|(name, _)| name).collect()
+}
+
+/// Whether a model's path (below the root, `/`-separated) lies in a `scenery` folder. PROVISIONAL: see the module notes.
+fn is_scenery_path(path: &str) -> bool {
+    path.split('/').any(|dir| dir == "scenery")
 }
 
 /// A finding of the engine's scan as a line of [`Catalogue::problems`]: the loader's text, which names the file, with the overlay
@@ -169,29 +129,4 @@ fn problem(root: &Path, f: openprocyon::authoring::Finding) -> String {
     let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
     let message = f.message.strip_prefix(&prefix).map_or_else(|| f.message.clone(), str::to_string);
     if f.file.is_empty() || message.replace('\\', "/").starts_with(&f.file) { message } else { format!("{}: {message}", f.file) }
-}
-
-/// A missing file is `None` without a problem; a file that does not parse is `None` with one.
-fn read_json(root: &Path, file: &Path, problems: &mut Vec<String>) -> Option<Value> {
-    let text = std::fs::read_to_string(file).ok()?;
-    match serde_json::from_str(&text) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            problems.push(format!("{}: {e}", file.strip_prefix(root).unwrap_or(file).display()));
-            None
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sky_name;
-
-    #[test]
-    fn layer_suffix_is_dropped_only_when_it_is_one() {
-        assert_eq!(sky_name("skybox_05_Layer2"), "skybox_05");
-        assert_eq!(sky_name("skybox_05"), "skybox_05");
-        assert_eq!(sky_name("my_Layer"), "my_Layer");
-        assert_eq!(sky_name("my_Layerx"), "my_Layerx");
-    }
 }
