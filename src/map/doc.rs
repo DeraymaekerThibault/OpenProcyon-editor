@@ -669,6 +669,12 @@ pub fn assemble(map: &Value) -> bool {
     map.get(KEY_ASSEMBLE).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// `true` when the map says `"skirmish": false`, which once kept it out of the skirmish lobby: the game no longer reads the key (engine
+/// #967), so such a map is listed unless it is a campaign map.
+pub fn old_skirmish_off(map: &Value) -> bool {
+    map.get("skirmish").and_then(Value::as_bool) == Some(false)
+}
+
 /// The map's old end rules (`victory`, a list; empty when missing or not a list). The game no longer reads them.
 pub fn victory_rules(map: &Value) -> &[Value] {
     array(map, KEY_VICTORY)

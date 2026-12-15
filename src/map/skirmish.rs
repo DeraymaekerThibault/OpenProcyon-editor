@@ -148,6 +148,8 @@ fn check(ok: bool, blocking: bool, text: impl Into<String>, hint: &str) -> Check
 /// `mission.json` is never listed, as in `menu::skirmish_maps`); the lines marked "the editor's help" below are no rule of the
 /// engine's and never block.
 pub fn checklist(map: &Value, mission: bool) -> Vec<Check> {
+    // PROVISIONAL (a copy of the engine's `menu::skirmish_entry`, until `lobby_check` takes the folder's mission flag): a folder with
+    // a mission.json is never listed
     let listed = !mission && openprocyon::authoring::lobby_check(map).listed;
     // what would stop it once listed is said up front too: the engine answers that only for a listed map, so ask it about one
     let mut as_listed = map.clone();
@@ -161,6 +163,14 @@ pub fn checklist(map: &Value, mission: bool) -> Vec<Check> {
         "turn off \"Campaign map\" above: the lobby lists every map that is not one"
     };
     let mut out = vec![check(listed, true, "not a campaign map (the lobby lists it)", hint)];
+    if mission {
+        // a mission's map: nothing of the lobby applies
+        return out;
+    }
+    // the editor's help: an old `"skirmish": false` no longer keeps the map out
+    if listed && doc::old_skirmish_off(map) {
+        out.push(check(false, false, "\"skirmish\": false is no longer read: the lobby lists this map", "tick \"Campaign map\" above to keep it out of the lobby"));
+    }
     if listed && lobby.problems.is_empty() {
         out.push(check(true, true, format!("the lobby can start it ({} playable, an opponent)", lobby.rows.len()), ""));
     }
@@ -384,6 +394,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) 
 
 fn lobby_listing(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value, mission: bool) {
     ui.strong("Lobby listing");
+    // PROVISIONAL (a copy of the engine's `MapDoc::is_campaign`, which the editor cannot call on a map value): without the key, a
+    // map with a mission.json is a campaign map
     let mut on = doc::campaign(map).unwrap_or(mission);
     let hover =
         "\"campaign\": a campaign map, which the skirmish lobby does not list (the original missions and tutorials are). Without the key, a map with a mission.json is one.";
@@ -418,7 +430,7 @@ fn end_section(ui: &mut egui::Ui, map: &Value) {
     ui.label(
         "The script's rules end the game: a rule with an end condition (such as Skirmish Game Complete or No Human Controlled Ships \
          Remain) whose actions name the winners (Team X Wins, Remaining Team Wins) and end it (End Game, with its messages). Add them \
-         with \"Edit in the Missions tab\" below. A map without a script ends when no enemy ship is left.",
+         with the Missions tab button under \"Script rules\" below. A map without a script ends when no enemy ship is left.",
     );
     let old = doc::victory_rules(map).len();
     if old > 0 {

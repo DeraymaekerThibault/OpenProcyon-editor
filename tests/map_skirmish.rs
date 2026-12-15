@@ -112,8 +112,13 @@ fn the_checklist_says_why_a_map_does_not_list() {
     map["teams"] = json!([doc::new_team("T1"), doc::new_team("T2")]);
     assert!(sk::lists_and_starts(&map, false), "{:?}", failing(&map));
     assert!(authoring::lobby_check(&map).problems.is_empty());
-    // a campaign map, or a folder with a mission.json, is not listed
+    // a campaign map, or a folder with a mission.json, is not listed; on a mission's map nothing of the lobby is said
     assert!(!sk::lists_and_starts(&map, true) && failing(&map).is_empty());
+    assert_eq!(sk::checklist(&map, true).len(), 1, "{:?}", sk::checklist(&map, true));
+    // an old `"skirmish": false` no longer unlists it: said, without blocking
+    map["skirmish"] = json!(false);
+    assert!(sk::checklist(&map, false).iter().any(|c| !c.ok && !c.blocking && c.text.contains("no longer read")) && sk::lists_and_starts(&map, false));
+    map.as_object_mut().unwrap().remove("skirmish");
     map["campaign"] = json!(true);
     assert!(failing(&map).iter().any(|t| t.contains("not a campaign map")) && !sk::lists_and_starts(&map, false));
     map["campaign"] = json!(false);

@@ -105,6 +105,8 @@ fn victory_and_end_messages() {
     assert!(!tasks::victory_on(mission(&p, "own")));
     tasks::set_victory(&mut p, "own", true).unwrap();
     assert!(tasks::victory_on(mission(&p, "own")));
+    // the old "Script decides" value means the same to the engine (#939)
+    assert!(tasks::victory_on(&json!({"victory": "script"})) && !tasks::victory_on(&json!({"victory": "other"})));
     tasks::set_end_message(&mut p, "own", mdoc::KEY_VICTORY_MESSAGE, Some("WIN")).unwrap();
     tasks::set_end_message(&mut p, "own", mdoc::KEY_DEFEAT_MESSAGE, Some("LOSE")).unwrap();
     assert_eq!(mdoc::victory_message(mission(&p, "own")), Some("WIN"));

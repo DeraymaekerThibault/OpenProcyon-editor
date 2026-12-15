@@ -35,6 +35,8 @@ pub const KEY_VICTORY_MESSAGE: &str = "victory_message";
 pub const KEY_DEFEAT_MESSAGE: &str = "defeat_message";
 /// `victory`'s value that hands the ending to the tasks.
 pub const VICTORY_OBJECTIVES: &str = "objectives";
+/// The old value a skirmish script's "Script decides" wrote: the engine reads it as [`VICTORY_OBJECTIVES`] (#939); never written now.
+pub const VICTORY_SCRIPT: &str = "script";
 
 /// Keys inside `environment`.
 pub const ENV_POINT_SETS: &str = "point_sets";
@@ -514,8 +516,8 @@ pub fn mission_mentions(mission: &Value, name: &str, skip: Option<usize>) -> boo
 /// A map's optional script (engine extension, `docs/modding.md` "Skirmish map scripts") and its words.
 pub const SCRIPT_FILE: &str = "script.json";
 pub const MEDIA_FILE: &str = "media.json";
-/// `script.json`'s top-level `victory`: as a mission's (`"objectives"`, the required tasks end the game). The script's rules end the
-/// game on every map (engine #939); the old value `"script"` means the same as `"objectives"`. The editor writes neither.
+/// `script.json`'s top-level `victory`: as a mission's (`"objectives"`, the required tasks end the game; the Tasks page writes it in a
+/// script too). The script's rules end the game on every map (engine #939); the old value `"script"` means the same as `"objectives"`.
 pub const SCRIPT_KEY_VICTORY: &str = "victory";
 
 /// The rules of a `script.json` (empty when missing).

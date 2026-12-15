@@ -170,6 +170,8 @@ impl MapKind {
 pub fn map_kind(map: &serde_json::Value, mission: bool) -> MapKind {
     match () {
         _ if mission => MapKind::Mission,
+        // a map.json that cannot be read: the lobby's list skips it
+        _ if !map.is_object() => MapKind::Other,
         _ if !openprocyon::authoring::lobby_check(map).listed => MapKind::Other,
         _ if crate::map::doc::assemble(map) => MapKind::Open,
         _ => MapKind::Fleets,
@@ -1373,6 +1375,7 @@ mod tests {
         assert_eq!(map_kind(&json!({"assemble": false, "campaign": false}), false), MapKind::Fleets);
         assert_eq!(map_kind(&json!({"assemble": true, "campaign": true}), false), MapKind::Other);
         assert_eq!(map_kind(&json!({"skirmish": true, "campaign": true}), false), MapKind::Other, "`skirmish` is no longer read");
+        assert_eq!(map_kind(&serde_json::Value::Null, false), MapKind::Other, "an unreadable map.json is not listed");
     }
 
     /// The arguments of the tab's own Play-test for the map of `kind` (and the lobby ticked when `lobby`), with Ship_X chosen.
