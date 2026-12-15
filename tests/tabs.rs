@@ -662,7 +662,7 @@ fn the_ship_view_add_buttons_work_without_a_name_and_say_what_a_click_does() {
     view.set_guns(json!({"G": {"Mount Type": "Medium Mount"}}), None);
     let mut rig = Rig::new((360.0, 700.0), view, panel::controls);
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "ship id or file to load"), "{t:?}");
+    assert!(t.iter().any(|x| x == "Ship_T"), "the load picker names the ship shown: {t:?}");
     assert!(!t.iter().any(|x| x.contains("name for the Add buttons")), "no name box to fill first: {t:?}");
     rig.click_text("Add gun");
     assert_eq!(rig.state().armed.as_ref().map(|a| a.kind), Some(Kind::Gun), "the button works at once");

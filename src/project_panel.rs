@@ -1194,7 +1194,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
                     findings: &notes,
                     focus: focus.as_deref(),
                     hidden: &[],
-                    choices: &[],
+                    refs: None,
                     add_elsewhere: &[],
                     read_only: false,
                     removes_inherited: false,

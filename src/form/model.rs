@@ -75,6 +75,9 @@ pub struct Node {
     pub examples: Vec<String>,
     /// The key is the engine's, not the original game's (the schema's `x-origin: engine`): an original entry never has it.
     pub engine_key: bool,
+    /// The kind of thing a text names (the engine schema's `x-ref`, one of `authoring::REF_KINDS`): the form draws a picker of the
+    /// names of that kind ([`crate::refs`]). `None`: plain text.
+    pub reference: Option<String>,
 }
 
 impl Node {
@@ -140,6 +143,7 @@ fn any(description: String) -> Node {
         default_from: None,
         examples: Vec::new(),
         engine_key: false,
+        reference: None,
     }
 }
 
@@ -184,6 +188,9 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
     if let Some(o) = schema["x-origin"].as_str() {
         node.engine_key = o == "engine";
     }
+    if let Some(r) = schema["x-ref"].as_str() {
+        node.reference = Some(r.to_string());
+    }
     node
 }
 
@@ -217,6 +224,7 @@ fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
         default_from: None,
         examples: Vec::new(),
         engine_key: false,
+        reference: None,
     };
 
     // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; other shapes are a choice of them.
@@ -692,6 +700,17 @@ mod tests {
         assert_eq!([new_value(&variants[1]), new_value(&variants[2])], [json!({"time": 0.0}), json!({"distance": 0.0})]);
         assert_eq!(new_value(bullet.at("/cluster/0").unwrap()), json!({"bullet": ""}), "a new separation has the key it needs");
         assert_eq!(new_value(bullet.at("/gravity").unwrap()), json!({"radius": 0.0, "duration": 0.0}));
+        // the engine's reference markers (`x-ref`): what each field names
+        let refs = |n: &Node, p: &str| n.at(p).unwrap_or_else(|| panic!("{p}")).reference.clone();
+        assert_eq!(refs(&gun, "/BulletTypeName_Primary").as_deref(), Some("bullet"));
+        assert_eq!(refs(&gun, "/icon").as_deref(), Some("sprite"));
+        assert_eq!(refs(&gun, "/lob_marker/0").as_deref(), Some("model"));
+        assert_eq!(refs(&bullet, "/travel_snd/0").as_deref(), Some("sound"));
+        assert_eq!(refs(&bullet, "/travel_snd/1"), None);
+        assert_eq!(refs(&bullet, "/cluster/0/bullet").as_deref(), Some("bullet"));
+        assert_eq!(refs(&bullet, "/impact_snd/Wood/0").as_deref(), Some("sound"), "a table of lists of names: on the names");
+        let ship = node("ship.schema.json");
+        assert_eq!(refs(&ship, "/guns/G1/gun").as_deref(), Some("gun"));
     }
 
     fn walk_all(n: &Node, seen: &mut usize) {

@@ -6,4 +6,4 @@ pub mod examples;
 pub mod model;
 pub mod widgets;
 
-pub use widgets::{Choice, FieldNote, FormCtx, show, show_typed};
+pub use widgets::{FieldNote, FormCtx, show, show_typed};

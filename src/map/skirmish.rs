@@ -498,14 +498,18 @@ fn media_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
                     ui.label(key);
                     match t {
                         MediaTable::Speech => {
-                            for (field, label) in [("text", "text"), ("file", "sound file")] {
-                                let mut s = v.get(field).and_then(Value::as_str).unwrap_or_default().to_string();
-                                ui.label(label);
-                                if ui.add(egui::TextEdit::singleline(&mut s).desired_width(160.0)).changed() {
-                                    let value = (!s.is_empty() || field == "text").then(|| json!(s));
-                                    let r = set_media(project, id, t, key, Some(field), value);
-                                    st.run(r);
-                                }
+                            let mut s = v.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
+                            ui.label("text");
+                            if ui.add(egui::TextEdit::singleline(&mut s).desired_width(160.0)).changed() {
+                                let r = set_media(project, id, t, key, Some("text"), Some(json!(s)));
+                                st.run(r);
+                            }
+                            ui.label("sound file");
+                            let file = v.get("file").and_then(Value::as_str).unwrap_or_default();
+                            let sounds = crate::refs::of_project(project, "sound").unwrap_or_default();
+                            if let Some(f) = crate::form::widgets::reference(ui, egui::Id::new(("t10-speech-file", id, key)), file, &sounds, true) {
+                                let r = set_media(project, id, t, key, Some("file"), (!f.is_empty()).then(|| json!(f)));
+                                st.run(r);
                             }
                             let mut d = v.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
                             ui.label("seconds");

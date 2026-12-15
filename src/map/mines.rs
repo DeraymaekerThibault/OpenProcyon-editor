@@ -6,41 +6,25 @@
 //! integer `id` becomes a mine of that bullet resting at `pos` until a script hands it to a player; an entry missing either is
 //! skipped without a message, so a mine this tool writes always has both. The `type` is a bullet of `data/weapons/bullets.json`.
 
-use serde_json::Value;
-
 use super::doc::{self, Array};
 use super::project as maps;
 use crate::project::Project;
 
-/// The bullets of mines start with this (docs/phase4.md P6: `Bullet_StarMine_*`).
-pub const MINE_PREFIX: &str = "Bullet_StarMine";
-
-/// The bullet the engine's `Place Mines` action uses when it names none (`rules/eval/schema.rs`).
-pub const DEFAULT_TYPE: &str = "Bullet_StarMine_Med";
-
-/// The merged weapon table, where the bullets are.
-const BULLETS: &str = "data/weapons/bullets.json";
-
-/// The mine types to offer for the map `id`: the `Bullet_StarMine_*` bullets of the game's `bullets.json` as the project has it
-/// ([`Project::view`]: import, mod and unsaved edits), plus the types the map's own mines already use, sorted. With no bullet table (no import) the engine's default is
-/// offered alone (PROVISIONAL: the list is then a guess).
+/// The mine types to offer for the map `id`: the bullets of the project (the engine's `authoring::ref_ids` of kind `bullet`, the
+/// kind `map.json` `mines[].type` names, over the mod as saved and the import: [`crate::refs`]), plus the types the map's own mines
+/// already use, sorted. Every bullet, not only mines: the engine has no list of the bullets that are mines (PROVISIONAL, a proposed
+/// engine call), and a mod's own mine bullet must be offered.
 pub fn types(project: &Project, id: &str) -> Vec<String> {
-    let mut out: Vec<String> = match project.view(BULLETS) {
-        Value::Object(o) => o.keys().filter(|k| k.starts_with(MINE_PREFIX)).cloned().collect(),
-        _ => vec![],
-    };
+    let mut out: Vec<String> = crate::refs::of_project(project, "bullet").map(|ids| ids.to_vec()).unwrap_or_default();
     if let Some(map) = maps::merged_view(project, id) {
         out.extend(doc::mines(map).iter().filter_map(|m| doc::kind(m).map(str::to_string)));
-    }
-    if out.is_empty() {
-        out.push(DEFAULT_TYPE.to_string());
     }
     out.sort();
     out.dedup();
     out
 }
 
-/// Whether `ty` is a mine bullet the bullet table knows (or, with no table, the default).
+/// Whether `ty` is one of [`types`].
 pub fn is_known(project: &Project, id: &str, ty: &str) -> bool {
     types(project, id).iter().any(|t| t == ty)
 }
@@ -69,6 +53,8 @@ pub fn place(project: &mut Project, id: &str, ty: &str, at: [f32; 2]) -> Result<
 mod tests {
     use super::*;
 
+    const BULLETS: &str = "data/weapons/bullets.json";
+
     #[test]
     fn typed_types_are_checked_for_shape_only() {
         assert!(check_type("Bullet_StarMine_Big").is_ok());
@@ -77,18 +63,16 @@ mod tests {
     }
 
     #[test]
-    fn a_mine_bullet_not_saved_yet_is_offered() {
-        use crate::edit::Edit;
+    fn every_bullet_is_offered_a_mods_own_too() {
         let root = std::env::temp_dir().join(format!("procyon-editor-mines-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (assets, m) = (root.join("assets"), root.join("mod"));
         std::fs::create_dir_all(assets.join("data/weapons")).unwrap();
         std::fs::write(assets.join(BULLETS), r#"{"Bullet_StarMine_Med": {}, "Bullet_Ball": {}}"#).unwrap();
-        std::fs::create_dir_all(&m).unwrap();
-        let mut p = Project::open(&m, Some(assets)).unwrap();
-        assert_eq!(types(&p, "nomap"), ["Bullet_StarMine_Med"]);
-        p.do_edits(BULLETS, "Add", vec![Edit::set("/Bullet_StarMine_Mine", serde_json::json!({}))]).unwrap();
-        assert_eq!(types(&p, "nomap"), ["Bullet_StarMine_Med", "Bullet_StarMine_Mine"], "the unsaved bullet counts");
+        std::fs::create_dir_all(m.join("data/weapons")).unwrap();
+        std::fs::write(m.join(BULLETS), r#"{"My_Mine": {"extends": "Bullet_StarMine_Med"}}"#).unwrap();
+        let p = Project::open(&m, Some(assets)).unwrap();
+        assert_eq!(types(&p, "nomap"), ["Bullet_Ball", "Bullet_StarMine_Med", "My_Mine"]);
         drop(p);
         let _ = std::fs::remove_dir_all(root);
     }

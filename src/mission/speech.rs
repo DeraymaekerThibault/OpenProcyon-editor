@@ -363,10 +363,12 @@ fn speech_row(ui: &mut egui::Ui, id: egui::Id, mission: &str, name: &str, entry:
             field(actions, mdoc::SPEECH_TEXT, Some(json!(edited)));
         }
         let file = mdoc::speech_file(entry).unwrap_or("");
-        let mut f = file.to_string();
         ui.horizontal(|ui| {
-            ui.label("File");
-            ui.add(egui::TextEdit::singleline(&mut f).hint_text(format!("{name} (the event's name)")).desired_width(220.0));
+            ui.label("File").on_hover_text(format!("A sound of the game or the mod (`x-ref: sound`); none: {name}, the event's name"));
+            let sounds = crate::refs::of_project(project, "sound").unwrap_or_default();
+            if let Some(f) = crate::form::widgets::reference(ui, id.with("file"), file, &sounds, true) {
+                field(actions, mdoc::SPEECH_FILE, (!f.is_empty()).then(|| json!(f)));
+            }
             ui.label(".ogg");
             let there = sound_path(project, mission, name).is_file();
             ui.label(if there { "in the mod" } else { "not in the mod" });
@@ -377,9 +379,6 @@ fn speech_row(ui: &mut egui::Ui, id: egui::Id, mission: &str, name: &str, entry:
                 };
             }
         });
-        if f != file {
-            field(actions, mdoc::SPEECH_FILE, (!f.is_empty()).then(|| json!(f)));
-        }
         ui.horizontal(|ui| {
             ui.label("Duration");
             let mut seconds = mdoc::speech_duration(entry);

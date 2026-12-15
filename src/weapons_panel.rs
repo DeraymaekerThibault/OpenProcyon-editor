@@ -242,6 +242,12 @@ pub fn based_on_form_edits(raw: &Value, shown: &Value, parent: &str, parent_valu
     Ok((out, diff.warnings))
 }
 
+/// The label the gun form gives field `key`: the engine schema's title ("Bullet" for `BulletTypeName_Primary`), else the key.
+fn gun_field_title(key: &str) -> String {
+    let node = crate::form::model::Node::from_schema(&form_schema(Table::Guns));
+    node.at(&format!("/{}", escape(key))).map(|n| n.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| key.to_string())
+}
+
 /// What else uses the entry `name` of `table`, in the game the mod makes (the import under the mod, with the mod's unsaved edits,
 /// unsaved new ship classes and maps included), one sentence each: the engine's list (`authoring::weapon_users_among`: mounts, guns
 /// firing it, missions' Arms screens, mines laid by maps and rules, dragons, entries based on it, the computer captains' gun list) in
@@ -275,7 +281,7 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
             }
             K::Fires => {
                 let key = last(&u.pointer);
-                let how = if openprocyon::authoring::BULLET_KEYS.contains(&key.as_str()) { bullet_word(&key) } else { "inherited from the gun it is based on".into() };
+                let how = if openprocyon::authoring::BULLET_KEYS.contains(&key.as_str()) { gun_field_title(&key) } else { "inherited from the gun it is based on".into() };
                 match fires.iter_mut().find(|(o, _)| *o == u.owner) {
                     Some((_, l)) => l.push(how),
                     None => fires.push((u.owner.clone(), vec![how])),
@@ -430,21 +436,9 @@ pub fn delete_edits(project: &Project, table: Table, name: &str) -> Result<Vec<E
     Ok(crate::form::model::map_remove("", &doc.edited, name))
 }
 
-/// The keys of an entry that name a bullet that the tab draws as pickers: the engine's `authoring::BULLET_KEYS`, the first (the bullet
-/// it fires) always, the others when the entry has them.
-pub fn bullet_fields(gun: &Value) -> Vec<String> {
-    let keys = openprocyon::authoring::BULLET_KEYS;
-    keys.iter().enumerate().filter(|(i, k)| *i == 0 || gun.get(**k).is_some()).map(|(_, k)| k.to_string()).collect()
-}
-
-/// The pointers (inside the entry) of the fields the tab draws itself as pickers, so the form leaves them out: a gun's bullet fields
-/// and the entry's parent (`extends`, picked from the table's entries); and `set` and `unset`, which the tab's save of an entry based
-/// on another writes itself.
-pub fn hidden_fields(table: Table, entry: &Value) -> Vec<String> {
-    let mut out: Vec<String> = if table == Table::Guns { bullet_fields(entry).iter().map(|k| format!("/{}", escape(k))).collect() } else { vec![] };
-    out.extend(["/extends", "/set", "/unset"].map(String::from));
-    out
-}
+/// The pointers (inside an entry) of the fields the tab draws itself, so the form leaves them out: the entry's parent (`extends`,
+/// picked from the table's entries), and `set` and `unset`, which the tab's save of an entry based on another writes itself.
+pub const HIDDEN_FIELDS: [&str; 3] = ["/extends", "/set", "/unset"];
 
 /// The label and hover text of the parent picker: the engine schema's title ("Based on") and description of `extends`.
 pub fn parent_label(schema: &Value) -> (String, String) {
@@ -453,45 +447,6 @@ pub fn parent_label(schema: &Value) -> (String, String) {
         Some(n) if !n.title.is_empty() => (n.title.clone(), n.description.clone()),
         Some(n) => ("extends".into(), n.description.clone()),
         None => ("extends".into(), String::new()),
-    }
-}
-
-/// The label of the bullet picker `key`: the key, with the required mark (tinted while no bullet is picked) when `required` (the
-/// pointers a new entry must set) lists it.
-pub fn bullet_label(key: &str, current: &str, required: &[String]) -> egui::RichText {
-    let text = bullet_word(key);
-    if !required.iter().any(|r| *r == format!("/{}", escape(key))) {
-        return egui::RichText::new(text);
-    }
-    let rich = egui::RichText::new(format!("{text} {}", crate::form::widgets::REQUIRED_MARK));
-    if current.is_empty() { rich.color(crate::theme::WARNING) } else { rich }
-}
-
-/// The visible name of bullet field `key`: "Bullet" for the primary one, "Bullet (<rest of the key>)" for another (the key itself is the
-/// label's hover text).
-pub fn bullet_word(key: &str) -> String {
-    match key.strip_prefix("BulletTypeName").map(|r| r.trim_start_matches('_')) {
-        Some("Primary") => "Bullet".into(),
-        Some(rest) if !rest.is_empty() => format!("Bullet ({rest})"),
-        _ => key.to_string(),
-    }
-}
-
-/// The edit that sets bullet field `key` of gun `gun` to `bullet`.
-pub fn bullet_pick_edit(gun: &str, key: &str, bullet: &str) -> Edit {
-    Edit::set(format!("/{}/{}", escape(gun), escape(key)), json!(bullet))
-}
-
-/// The edits of a bullet pick in the form of gun `gun` shown as `view` (written as `raw`): for a gun based on another, through the
-/// diff against its parent, as every other field ([`based_on_form_edits`]), so a pick equal to the parent's is left out and the gun
-/// inherits the parent's bullet again; otherwise [`bullet_pick_edit`]. With the edits, the warnings [`based_on_form_edits`] gives.
-pub fn bullet_pick_edits(view: &EntryView, raw: &Value, gun: &str, key: &str, bullet: &str) -> Result<(Vec<Edit>, Vec<String>), String> {
-    match (&view.parent, &view.base) {
-        (Some(p), Some(pv)) => {
-            let (e, warnings) = based_on_form_edits(raw, &view.shown, p, pv, &[Edit::set(format!("/{}", escape(key)), json!(bullet))])?;
-            Ok((prefix_edits(gun, e), warnings))
-        }
-        _ => Ok((vec![bullet_pick_edit(gun, key, bullet)], vec![])),
     }
 }
 
@@ -575,10 +530,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             return;
         }
     };
-    let bullets: Vec<String> = match project.open_doc(Table::Bullets.rel()) {
-        Ok(b) => project.docs[b].edited.as_object().map(|m| m.keys().filter(|k| !k.starts_with('$')).cloned().collect()).unwrap_or_default(),
-        Err(_) => vec![],
-    };
+    // open, so the gun form's fill-ins (taken from the gun's bullet) read the bullets as edited
+    let _ = project.open_doc(Table::Bullets.rel());
     let notes = project_panel::notes_for(&ps.findings, rel);
     let mut revert: Option<Option<String>> = None;
     ui.weak(format!("All {}s are saved in one file{}", table.word(), if project.docs[i].dirty { " (unsaved)" } else { "" })).on_hover_text(rel);
@@ -724,31 +677,9 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                             }
                         });
                     }
-                    // a whole entry the import does not have must set the engine's required fields (`x-required-new`); one based on
-                    // another inherits them
-                    let required = if doc.base.get(&name).is_none() && view.parent.is_none() { crate::form::model::required_new(&schemas[table as usize]) } else { vec![] };
-                    if table == Table::Guns {
-                        for key in bullet_fields(entry) {
-                            let current = entry.get(&key).and_then(Value::as_str).unwrap_or("");
-                            ui.horizontal(|ui| {
-                                ui.label(bullet_label(&key, current, &required)).on_hover_text(&key);
-                                if let Some(b) = crate::picker::pick(ui, egui::Id::new(("bullet-pick", &name, &key)), current, &bullets) {
-                                    match bullet_pick_edits(&view, raw, &name, &key, &b) {
-                                        Ok((e, warnings)) => {
-                                            edits = e;
-                                            label = format!("Edit {name}");
-                                            if !warnings.is_empty() {
-                                                st.status = warnings.join(" ");
-                                            }
-                                        }
-                                        Err(e) => st.status = e,
-                                    }
-                                }
-                            });
-                        }
-                    }
                     let pointer = st.focus.take();
-                    let hidden = hidden_fields(table, entry);
+                    let hidden = HIDDEN_FIELDS.map(String::from);
+                    let refs = |kind: &str| crate::refs::of_project(project, kind);
                     let derived = match (table, project.doc(Table::Bullets.rel())) {
                         (Table::Guns, Some(b)) => gun_fills_memo((Some(project.cache_key()), None, None, name.clone()), &doc.edited, &b.edited),
                         _ => vec![],
@@ -758,7 +689,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         findings: &entry_notes(&notes, &name),
                         focus: pointer.as_deref(),
                         hidden: &hidden,
-                        choices: &[],
+                        refs: Some(&refs),
                         add_elsewhere: &[],
                         read_only: false,
                         removes_inherited: view.parent.is_some(),
@@ -907,12 +838,13 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
                     _ => vec![],
                 };
                 // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"
+                let refs = |kind: &str| crate::refs::of_import(import, kind);
                 let ctx = crate::form::FormCtx {
                     base: Some(&doc[&name]),
                     findings: &[],
                     focus: pointer.as_deref(),
                     hidden: &[],
-                    choices: &[],
+                    refs: Some(&refs),
                     add_elsewhere: &[],
                     read_only: true,
                     removes_inherited: false,
@@ -1049,16 +981,6 @@ mod tests {
     }
 
     #[test]
-    fn the_bullet_picker_sets_the_gun_field() {
-        let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Secondary": "B2", "BulletTypeName_Alt": "B3", "range": 3});
-        assert_eq!(bullet_fields(&gun), ["BulletTypeName_Primary", "BulletTypeName_Secondary"], "the engine's keys only");
-        assert_eq!(bullet_fields(&json!({})), ["BulletTypeName_Primary"]);
-        let mut doc = json!({"G/1": {}});
-        crate::edit::apply(&mut doc, &bullet_pick_edit("G/1", "BulletTypeName_Primary", "B2")).unwrap();
-        assert_eq!(doc["G/1"]["BulletTypeName_Primary"], "B2");
-    }
-
-    #[test]
     fn focus_selects_the_table_entry_and_field() {
         let mut st = State::default();
         assert!(!st.take_focus(&Focus { rel: "ships/A/ship.json".into(), pointer: String::new() }));
@@ -1067,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn guns_and_bullets_keep_their_own_new_name_and_the_bullet_field_is_drawn_once() {
+    fn guns_and_bullets_keep_their_own_new_name() {
         let mut st = State::default();
         *st.new_name() = "Gun_N".into();
         st.table = Table::Bullets;
@@ -1075,21 +997,20 @@ mod tests {
         *st.new_name() = "B_N".into();
         st.table = Table::Guns;
         assert_eq!(st.new_name(), "Gun_N");
-        let gun = json!({"BulletTypeName_Primary": "B1", "BulletTypeName_Secondary": "B2", "MuzzleSpeed": 1});
-        assert_eq!(
-            hidden_fields(Table::Guns, &gun),
-            ["/BulletTypeName_Primary", "/BulletTypeName_Secondary", "/extends", "/set", "/unset"],
-            "the combo boxes draw these, the form skips them"
-        );
-        assert_eq!(hidden_fields(Table::Bullets, &gun), ["/extends", "/set", "/unset"]);
-        assert_eq!(hidden_fields(Table::Guns, &json!({})), ["/BulletTypeName_Primary", "/extends", "/set", "/unset"], "the primary picker is always there");
     }
 
     #[test]
-    fn a_bullet_field_reads_bullet() {
-        assert_eq!(bullet_word("BulletTypeName_Primary"), "Bullet");
-        assert_eq!(bullet_word("BulletTypeName_Secondary"), "Bullet (Secondary)");
-        assert_eq!(bullet_word("Other"), "Other");
+    fn a_bullet_pick_equal_to_the_parents_is_left_out_of_a_gun_based_on_another() {
+        // the form's bullet picker (`x-ref: bullet`) gives an ordinary field edit, which goes through the diff against the parent
+        let doc = json!({"Gun_A": {"MuzzleSpeed": 10, "BulletTypeName_Primary": "B1"}, "Gun_N": {"extends": "Gun_A", "BulletTypeName_Primary": "B2"}});
+        let table = resolved(&doc);
+        let (edits, warnings) = based_on_form_edits(&doc["Gun_N"], &table["Gun_N"], "Gun_A", &table["Gun_A"], &[Edit::set("/BulletTypeName_Primary", json!("B1"))]).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut after = doc.clone();
+        for e in prefix_edits("Gun_N", edits) {
+            crate::edit::apply(&mut after, &e).unwrap();
+        }
+        assert_eq!(after["Gun_N"], json!({"extends": "Gun_A"}), "the gun inherits its parent's bullet again");
     }
 
     #[test]
@@ -1103,25 +1024,6 @@ mod tests {
         }
         assert_eq!((&doc["Gun_A copy"], &doc["Gun_N copy"]), (&json!({"extends": "Gun_A"}), &json!({"extends": "Gun_N"})));
         assert_eq!(resolved(&doc)["Gun_N copy"], json!({"MuzzleSpeed": 3}), "a later change of the original flows through");
-    }
-
-    #[test]
-    fn a_bullet_pick_equal_to_the_parents_is_left_out_of_a_gun_based_on_another() {
-        let doc = json!({"Gun_A": {"MuzzleSpeed": 10, "BulletTypeName_Primary": "B1"}, "Gun_N": {"extends": "Gun_A", "BulletTypeName_Primary": "B2"}});
-        let table = resolved(&doc);
-        let view = EntryView { shown: table["Gun_N"].clone(), base: Some(table["Gun_A"].clone()), parent: Some("Gun_A".into()) };
-        let mut after = doc.clone();
-        let (edits, warnings) = bullet_pick_edits(&view, &doc["Gun_N"], "Gun_N", "BulletTypeName_Primary", "B1").unwrap();
-        assert!(warnings.is_empty(), "{warnings:?}");
-        for e in edits {
-            crate::edit::apply(&mut after, &e).unwrap();
-        }
-        assert_eq!(after["Gun_N"], json!({"extends": "Gun_A"}), "the gun inherits its parent's bullet again");
-        let whole = EntryView { shown: doc["Gun_A"].clone(), base: None, parent: None };
-        assert_eq!(
-            bullet_pick_edits(&whole, &doc["Gun_A"], "Gun_A", "BulletTypeName_Primary", "B2").unwrap(),
-            (vec![bullet_pick_edit("Gun_A", "BulletTypeName_Primary", "B2")], vec![])
-        );
     }
 
     #[test]
@@ -1195,8 +1097,6 @@ mod tests {
         for t in [Table::Guns, Table::Bullets] {
             let (word, hover) = parent_label(&form_schema(t));
             assert!(word == "Based on" && !hover.is_empty(), "{t:?}: the engine's title and description: {word:?}");
-            let hidden = hidden_fields(t, &json!({}));
-            assert!(["/extends", "/set", "/unset"].iter().all(|k| hidden.contains(&k.to_string())));
         }
     }
 }

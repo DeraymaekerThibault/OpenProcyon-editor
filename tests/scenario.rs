@@ -94,12 +94,8 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
     form_edit(&mut p, Table::Bullets, "Bullet_Mortar_Big", "damage", json!({"Wood": [30.0, 40.0, 0.0, 0.0, 0.0]}));
     new_weapon(&mut p, Table::Guns, "Gun_Mortar_Long", "Gun_Mortar");
     form_edit(&mut p, Table::Guns, "Gun_Mortar_Long", "MaximumRange_Range", json!(900));
-    let i = p.open_doc(Table::Guns.rel()).unwrap();
-    let view = w::entry_view(&p, &p.docs[i], "Gun_Mortar_Long");
-    let raw = p.docs[i].edited["Gun_Mortar_Long"].clone();
-    let (pick, warnings) = w::bullet_pick_edits(&view, &raw, "Gun_Mortar_Long", "BulletTypeName_Primary", "Bullet_Mortar_Big").unwrap();
-    assert!(warnings.is_empty(), "{warnings:?}");
-    p.apply_form(Table::Guns.rel(), "Edit Gun_Mortar_Long", pick, false).unwrap();
+    // its bullet picked in the form (the field's `x-ref: bullet` picker)
+    form_edit(&mut p, Table::Guns, "Gun_Mortar_Long", "BulletTypeName_Primary", json!("Bullet_Mortar_Big"));
 
     // 2. Ships & bases: a copy of the armed asteroid under a free name (no Asteroid_ prefix, no _Armed suffix). Duplicate fills
     //    "New ship..." with the original and a name to change (#83); its Create makes the copy with `new_ship_extending`, as here.
@@ -355,12 +351,7 @@ fn make_canister(p: &mut Project) {
     );
     // the gun: based on the heavy cannon, its bullet picked, its cost on the Arms screen
     new_weapon(p, Table::Guns, "Gun_Canister_Heavy", "Gun_CannonBall_Heavy");
-    let i = p.open_doc(Table::Guns.rel()).unwrap();
-    let view = w::entry_view(p, &p.docs[i], "Gun_Canister_Heavy");
-    let raw = p.docs[i].edited["Gun_Canister_Heavy"].clone();
-    let (pick, warnings) = w::bullet_pick_edits(&view, &raw, "Gun_Canister_Heavy", "BulletTypeName_Primary", "Bullet_Canister").unwrap();
-    assert!(warnings.is_empty(), "{warnings:?}");
-    p.apply_form(Table::Guns.rel(), "Edit Gun_Canister_Heavy", pick, false).unwrap();
+    form_edits(p, Table::Guns, "Gun_Canister_Heavy", &[Edit::set(pointer(&["BulletTypeName_Primary"]), json!("Bullet_Canister"))]);
     form_edits(p, Table::Guns, "Gun_Canister_Heavy", &[Edit::set(pointer(&["Victory Point Cost"]), json!(12))]);
 }
 

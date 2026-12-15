@@ -406,6 +406,13 @@ fn panel(
         });
     }
     if *tab == Tab::Ship3d {
+        // the ships the load picker offers: the open mod's (over the import), else the import's
+        ship.ship_ids = match (project.project.as_ref(), import) {
+            (Some(p), _) => openprocyon_editor::refs::of_project(p, "ship_class"),
+            (None, Some(dir)) => openprocyon_editor::refs::of_import(dir, "ship_class"),
+            (None, None) => None,
+        }
+        .unwrap_or_default();
         egui::Panel::right("ship3d_controls").resizable(true).default_size(330.0).show(&mut root, |ui| ship_view::panel::controls(ui, &mut ship));
         if let Some(id) = ship.load_id.take()
             && let Err(e) = ships_panel::load_by_id(project.project.as_mut(), assets.dir.as_deref(), &id, &mut ship, &mut link)

@@ -198,7 +198,7 @@ Engine requirements:
 - The resolved values of a ship as the loader sees them (points, speed, mass, hit points, mounts after derivation from the model), so
   the compare table can show what the game uses instead of "derived".
 - A schema marker for references (a gun's bullet, a mount's gun, an effect, a sound), so the form offers pickers without the editor
-  knowing field names; the bullet picker finds its fields by the `BulletTypeName` prefix (PROVISIONAL).
+  knowing field names. Done: the engine's `x-ref` (OpenProcyon#932), read by `form/model.rs` (#84).
 
 ## P6. Play-test and export
 

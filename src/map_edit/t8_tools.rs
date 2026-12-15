@@ -44,7 +44,6 @@ pub struct Tools {
     /// The sound distance being edited, and what the document had when it was last read (a change there, such as an undo, resets it).
     sound: f64,
     sound_doc: (Option<usize>, f64),
-    mine_type: String,
     /// The mine type armed for the next click.
     mine_armed: Option<String>,
     pub error: Option<String>,
@@ -213,51 +212,18 @@ pub fn section(ui: &mut egui::Ui, t: &mut Tools, project: &mut Project, id: &str
     }
 }
 
-/// "Mine...": the mine types the game lists and, at the bottom of the list, a box for a type it does not list. Returns whether a
-/// type was armed.
+/// "Mine...": a picker of the mine types ([`mines::types`]: the bullets) that takes a typed name too. Returns whether a type was
+/// armed.
 fn mine_picker(ui: &mut egui::Ui, t: &mut Tools, project: &Project, id: &str) -> bool {
-    let types = mines::types(project, id);
     let shown = t.mine_armed.as_ref().map_or("Mine...".to_string(), |m| format!("Placing {m}"));
-    let mut arm = None;
-    crate::layout::fixed_width(ui, 140.0, |ui| {
-        egui::ComboBox::from_id_salt("t8-mine-picker")
-            .selected_text(shown)
-            .width(140.0)
-            .truncate()
-            .close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside)
-            .show_ui(ui, |ui| {
-                for ty in &types {
-                    if ui.selectable_label(false, ty).clicked() {
-                        arm = Some(ty.clone());
-                    }
-                }
-                if !types.is_empty() {
-                    ui.separator();
-                }
-                ui.horizontal(|ui| {
-                    let r = ui
-                        .add(egui::TextEdit::singleline(&mut t.mine_type).hint_text("other mine type").desired_width(140.0))
-                        .on_hover_text("A mine type is a bullet of the bullets table (data/weapons/bullets.json): type one the list does not offer");
-                    let typed = !t.mine_type.trim().is_empty();
-                    if crate::layout::add_if(ui, typed, "Type a mine type in the box first.", egui::Button::new("Place"))
-                        .on_hover_text("Then click on the plan to place a mine of the typed type. PROVISIONAL: a typed type is not checked against the game")
-                        .clicked()
-                        || (typed && crate::layout::entered(ui, &r))
-                    {
-                        arm = Some(t.mine_type.trim().to_string());
-                    }
-                });
-                if arm.is_some() {
-                    ui.close();
-                }
-            })
-            .response
-            .on_hover_text("Place a mine: pick its type, then click the plan")
-    });
+    let current = t.mine_armed.clone().unwrap_or_default();
+    let picker = crate::picker::Picker::new(egui::Id::new("t8-mine-picker")).width(140.0).hint("type to filter bullets").typed("not in the list");
+    let (r, arm) = picker.show(ui, &shown, &current, || mines::types(project, id).into_iter().map(crate::picker::Item::new).collect());
+    r.on_hover_text("Place a mine: pick its type (a bullet of data/weapons/bullets.json), then click the plan");
     let Some(ty) = arm else { return false };
     t.stop();
     // what a click does now is on the mode line; a type the game does not list is said once
-    t.info = if mines::is_known(project, id, &ty) { String::new() } else { format!("{ty} is not a mine type your game lists (PROVISIONAL): placed as typed.") };
+    t.info = if mines::is_known(project, id, &ty) { String::new() } else { format!("{ty} is not a bullet your game or mod lists: placed as typed.") };
     t.error = None;
     t.mine_armed = Some(ty);
     true
