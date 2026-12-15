@@ -22,11 +22,7 @@ use crate::project::{DocKind, Project, keyed};
 
 const MOD_FILE: &str = "mod.json";
 use super::doc::MOD_MISSIONS;
-
-/// Whether `id` is a retail mission: `missionNN` (two digits), `tutorial` or `basic_tutorial`. PROVISIONAL (docs/missions.md section 1).
-pub fn is_retail_id(id: &str) -> bool {
-    id.strip_prefix("mission").is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit())) || matches!(id, "tutorial" | "basic_tutorial")
-}
+use openprocyon::authoring::is_retail_mission;
 
 /// Checks `id` is a plain folder name (letters, digits, `_`, `-`, `.`; the map folder rule).
 pub fn check_id(id: &str) -> Result<(), String> {
@@ -157,7 +153,7 @@ fn list_missions_now(project: &Project) -> Vec<MissionEntry> {
     found
         .into_iter()
         .map(|(id, (in_mod, in_import))| {
-            let origin = match (in_import || is_retail_id(&id), in_mod) {
+            let origin = match (in_import || is_retail_mission(&id), in_mod) {
                 (true, true) => Origin::RetailChanged,
                 (true, false) => Origin::Retail,
                 (false, _) => Origin::Mod,
@@ -350,7 +346,7 @@ pub fn on_map_refusal(project: &Project, id: &str, other: &str) -> Option<String
 
 fn new_mission_from(project: &mut Project, id: &str, map: Option<&str>, mission_json: Value) -> Result<MissionDocs, String> {
     let (m, md, mp) = (mission_rel(id)?, media_rel(id)?, map_rel(id)?);
-    if is_retail_id(id) {
+    if is_retail_mission(id) {
         return Err(format!("'{id}' is an original mission's id: open it (only your changes are saved in the mod) or pick another id"));
     }
     if exists(project, &m) || exists(project, &md) {
@@ -440,7 +436,7 @@ fn new_mission_from(project: &mut Project, id: &str, map: Option<&str>, mission_
 /// mission's.
 pub fn can_delete_mission(project: &Project, id: &str) -> bool {
     let Ok(rel) = mission_rel(id) else { return false };
-    let original = is_retail_id(id) || project.import.as_ref().is_some_and(|i| i.join(&rel).is_file());
+    let original = is_retail_mission(id) || project.import.as_ref().is_some_and(|i| i.join(&rel).is_file());
     !original && (project.dir.join(&rel).is_file() || project.doc(&rel).is_some_and(|d| !d.edited.is_null()))
 }
 

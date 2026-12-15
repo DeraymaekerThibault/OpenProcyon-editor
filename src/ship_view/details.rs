@@ -4,7 +4,7 @@
 //! [`super::guns`].
 
 use super::ShipView;
-use super::guns::{SWAP_RULE, gun_choices, mount_gun, swap_lines};
+use super::guns::{SWAP_HOVER, gun_choices, mount_gun, swap_lines};
 use super::place::{delete_hover, delete_point, move_point, name_lock, rename_point, set_gun, set_heading};
 use super::points::{Hardpoint, Kind};
 use super::scene::{AXIS_NAMES, axis_color, source_text};
@@ -143,16 +143,16 @@ fn gun_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     if current.is_empty() {
         ui.colored_label(crate::theme::WARNING, "Required: pick the gun this mount carries.");
     } else {
-        gun_lines(ui, &view.guns, &current);
+        gun_lines(ui, &view.guns, &current, view.race());
     }
 }
 
-/// The mount type and the swap line of `gun` (the rule in the hover text), or that the guns table has no such gun.
-pub fn gun_lines(ui: &mut egui::Ui, guns: &Value, gun: &str) {
-    match swap_lines(guns, gun) {
+/// The mount type and the swap line of `gun` on a ship of race `race`, or that the guns table has no such gun.
+pub fn gun_lines(ui: &mut egui::Ui, guns: &Value, gun: &str, race: &str) {
+    match swap_lines(guns, gun, race) {
         Some((kind, swap)) => {
             ui.label(kind).on_hover_text("The gun's own Mount Type, from the guns table. Light, medium, heavy and the rest are the gun's, not the mount's: the mount takes the size of the gun fitted on it.");
-            ui.label(swap).on_hover_text(SWAP_RULE);
+            ui.label(swap).on_hover_text(SWAP_HOVER);
         }
         None if guns.is_null() => {}
         None => {

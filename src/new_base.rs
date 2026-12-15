@@ -38,7 +38,7 @@ pub fn base_refusal(name: &str, race: &str) -> Option<String> {
 /// The mod's own scenery models a new base can be made of: those your game does not have and that no ship class has yet.
 pub fn own_base_models(project: &Project) -> Vec<String> {
     let game = project.import.as_deref().map(crate::map::catalogue::scene_files_in).unwrap_or_default();
-    crate::map::catalogue::scene_files_in(&project.dir).into_iter().filter(|s| !game.contains(s) && !class_exists(project, s)).collect()
+    crate::map::catalogue::scenery_models_in(&project.dir).into_iter().filter(|s| !game.contains(s) && !class_exists(project, s)).collect()
 }
 
 fn class_exists(project: &Project, id: &str) -> bool {

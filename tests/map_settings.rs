@@ -83,7 +83,7 @@ fn a_sky_with_the_same_name_keeps_the_retail_layer_suffix_and_default_removes_th
     assert_eq!(doc::sky(merged_view(&p, "red").unwrap()), Some("skybox_05_Layer1"));
     assert_eq!(p.undo_label(), None, "no step for the same sky");
     settings::set_sky(&mut p, "red", None).unwrap();
-    assert_eq!(doc::sky(merged_view(&p, "red").unwrap()), Some(doc::DEFAULT_SKY), "a mod cannot remove the retail key: the default is written out");
+    assert_eq!(doc::sky(merged_view(&p, "red").unwrap()), Some(doc::default_sky().as_str()), "a mod cannot remove the retail key: the default is written out");
     assert!(p.save().errors.is_empty());
     let merged = read_merged(&p.root, "maps/red/map.json").unwrap();
     assert_eq!(&merged, merged_view(&p, "red").unwrap());

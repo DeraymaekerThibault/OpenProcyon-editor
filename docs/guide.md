@@ -262,9 +262,9 @@ too.
   mount the original ship already has (a mod cannot take a mount away, so it cannot rename it).
 - For a gun mount: "Gun" (a list of every gun, your game's and your mod's, grouped by mount type; type in its box to filter; your
   mod's guns read "(added)" or "(changed)"), "Firing arc (degrees)" and "Weapon bank" (not set: the game uses the nearest free
-  slot). Under the gun, its mount type ("Mount type: Medium Mount") and whether a player can swap it on the Arms screen: "Can be
-  swapped for another Medium Mount gun on the Arms screen.", or "Fixed: cannot be swapped on the Arms screen." Hover that line for
-  the game's rule. A mount has no size of its own: light, medium or heavy is the fitted gun's mount type.
+  slot). Under the gun, its mount type ("Mount type: Medium Mount") and what the Arms screen offers in its place on
+  a ship of this race ("The Arms screen offers in its place: Gun_A, Gun_B."), or "Fixed: cannot be swapped on the Arms screen."
+  The list is the skirmish Arms screen's; hover it to read what the campaign's adds. A mount has no size of its own: light, medium or heavy is the fitted gun's mount type.
 - "Starboard", "Forward" and "Up": the position, in the colours of the arrows in the view. Drag a box or click it and type.
   "Heading" (gun mounts): degrees from facing forward, the same as dragging the ring.
 - "Delete point". It is greyed out, with the reason on hover, for a point the ship's file cannot take away (one of the model's

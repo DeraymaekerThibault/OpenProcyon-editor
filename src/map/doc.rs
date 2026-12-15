@@ -341,8 +341,10 @@ pub const KEY_BACKDROP: &str = "backdrop";
 pub const KEY_LIGHTING: &str = "lighting";
 /// The sun's travel direction inside `lighting`.
 pub const KEY_LIGHT_DIRECTION: &str = "roof_direction";
-/// The sky the engine draws when a map names none (docs/missions.md section 2).
-pub const DEFAULT_SKY: &str = "skybox_07";
+/// The sky the engine draws when a map names none (`authoring::map_sky` of a map without `sky`).
+pub fn default_sky() -> String {
+    openprocyon::authoring::map_sky(&serde_json::json!({}))
+}
 
 /// The map's `description`.
 pub fn description(map: &Value) -> Option<&str> {

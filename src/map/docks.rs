@@ -98,21 +98,6 @@ pub fn points(docks: &Value, crew: &Value, ty: &str) -> Vec<Point> {
     out
 }
 
-/// `DockPoint<n>` with the next free number (the number picks the base's crane clip, so a new point continues the count).
-pub fn next_dock_label(docks: &Value, ty: &str) -> String {
-    let max = docks
-        .get(ty)
-        .and_then(|d| d.get("points"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|p| p.get("label").and_then(Value::as_str))
-        .filter_map(|l| l.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok())
-        .max()
-        .unwrap_or(0);
-    format!("DockPoint{}", max + 1)
-}
-
 /// The suffix the box shows greyed and Add takes when it is left empty.
 const CREW_HINT: &str = "P_0";
 
@@ -283,7 +268,7 @@ pub fn write(project: &mut Project, ty: &str, action: &Action) -> Result<(String
         Action::Yaw { index, yaw } => (DOCKS, format!("Turn dock point {index} of {ty}"), yaw_edits(ty, *index, *yaw)?, Some((Kind::Dock, *index))),
         Action::AddDock { pos } => {
             let docks = edited(project, DOCKS)?;
-            let label = next_dock_label(&docks, ty);
+            let label = openprocyon::authoring::next_dock_label(&docks, ty);
             let (e, i) = add_dock_edits(&docks, ty, &label, *pos, 0.0)?;
             (DOCKS, format!("Add dock point {label} to {ty}"), e, Some((Kind::Dock, i)))
         }
@@ -678,12 +663,6 @@ mod tests {
         assert_eq!((p[1].kind, p[1].label.as_str(), p[1].yaw), (Kind::Crew, "Crew_Walk_P_0", None));
         assert!(points(&docks, &crew, "Nothing").is_empty());
         assert!(points(&Value::Null, &Value::Null, "Fort").is_empty());
-    }
-
-    #[test]
-    fn dock_labels_continue_the_numbering() {
-        assert_eq!(next_dock_label(&Value::Null, "T"), "DockPoint1");
-        assert_eq!(next_dock_label(&json!({"T": {"points": [{"label": "DockPoint1"}, {"label": "Berth7"}]}}), "T"), "DockPoint8");
     }
 
     #[test]

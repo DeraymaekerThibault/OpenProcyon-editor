@@ -12,9 +12,10 @@ use bevy_egui::egui;
 use serde_json::Value;
 
 use super::doc as mdoc;
-use super::project::{Origin, is_retail_id, list_missions};
+use super::project::{Origin, list_missions};
 use crate::edit::Edit;
 use crate::project::Project;
+use openprocyon::authoring::is_retail_mission;
 
 const MOD_FILE: &str = "mod.json";
 
@@ -65,7 +66,7 @@ pub fn rows(project: &Project) -> Vec<Row> {
         .into_iter()
         .map(|id| {
             let entry = known.iter().find(|m| m.id == id);
-            let status = if is_retail_id(&id) {
+            let status = if is_retail_mission(&id) {
                 Status::Retail
             } else if entry.is_none() {
                 Status::Missing
@@ -121,7 +122,7 @@ pub fn add(project: &mut Project, id: &str) -> Result<(), String> {
     if list.iter().any(|l| l == id) {
         return Err(format!("'{id}' is in the campaign already"));
     }
-    if is_retail_id(id) {
+    if is_retail_mission(id) {
         return Err(format!("'{id}' is an original mission's id: a campaign of your own leaves those ids out"));
     }
     if !list_missions(project).iter().any(|m| m.id == id) {

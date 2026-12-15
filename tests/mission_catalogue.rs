@@ -1,7 +1,6 @@
 //! The add-menu catalogue held to the engine's rule schema.
 
-use openprocyon_editor::mission::catalogue::{AREAS, Catalogue, OriginFilter, Query, Role, UNSORTED};
-use std::collections::BTreeSet;
+use openprocyon_editor::mission::catalogue::{Catalogue, OriginFilter, Query, Role, UNSORTED};
 
 fn schema_names() -> Vec<(String, bool)> {
     openprocyon::authoring::rule_schema()["types"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap().to_string(), t["role"] == "condition")).collect()
@@ -18,23 +17,18 @@ fn every_schema_type_appears_exactly_once() {
         assert_eq!(n, 1, "{name} appears {n} times");
     }
     let unsorted: Vec<_> = cat.entries.iter().filter(|e| e.area == UNSORTED).map(|e| &e.name).collect();
-    assert!(unsorted.is_empty(), "Types with no area in AREAS (engine newer than the table): {unsorted:?}");
+    assert!(unsorted.is_empty(), "Types the schema gives no area: {unsorted:?}");
 }
 
 #[test]
-fn every_catalogue_entry_exists_in_the_schema_and_in_one_area() {
-    let schema: BTreeSet<String> = schema_names().into_iter().map(|(n, _)| n).collect();
-    let mut seen = BTreeSet::new();
-    for (area, names) in AREAS {
-        for n in *names {
-            assert!(schema.contains(*n), "{n} ({area}) is not a schema Type");
-            assert!(seen.insert(*n), "{n} is in more than one area");
-        }
-    }
-    assert_eq!(seen.len(), schema.len(), "areas cover every schema Type");
-    for e in &Catalogue::engine().entries {
-        assert!(schema.contains(&e.name));
-    }
+fn the_areas_are_the_schemas_in_its_order() {
+    let schema = openprocyon::authoring::rule_schema();
+    let cat = Catalogue::engine();
+    let titles: Vec<&str> = schema["areas"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    assert_eq!(cat.area_order[..titles.len()], titles[..]);
+    assert_eq!(cat.area_order.last().map(String::as_str), Some(UNSORTED));
+    let listed: Vec<&str> = cat.areas(Role::Action).into_iter().map(|(a, _)| a).collect();
+    assert!(listed.windows(2).all(|w| titles.iter().position(|t| *t == w[0]) < titles.iter().position(|t| *t == w[1])), "{listed:?}");
 }
 
 #[test]
@@ -56,7 +50,7 @@ fn search_matches_substring_and_word_start() {
     assert!(cat.search(&q).iter().any(|e| e.name == "OP Wait"));
     // word start on the area: "nis" finds Camera and NIS entries
     q.text = "nis".into();
-    assert!(cat.search(&q).iter().any(|e| e.area == "Camera and NIS"));
+    assert!(cat.search(&q).iter().any(|e| e.area.contains("NIS")));
     // a substring inside a word of the name
     q.text = "ctory".into();
     assert!(cat.search(&q).iter().any(|e| e.name.contains("Victory")));

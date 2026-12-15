@@ -113,8 +113,8 @@ Before freeze: catalogue by scanning, snap math, heading to matrix, id allocatio
 ### P4. Map settings: name, world_half, sky, lighting, backdrop (S)
 
 Reuses: `form/` on the map schema (the form engine takes any schema), `which_mod`.
-New: a settings tab. `sky` picker from `models/sky/*.glb` of the overlay and `data/render/skies.json` keys (the `_LayerN` suffix is
-dropped by the engine); `world_half` number with the map square drawn in P2; `lighting` as `ambient`, `roof`, `floor` colour pickers
+New: a settings tab. `sky` picker from the engine's `authoring::skies` of the overlay (#106; the `_LayerN` suffix is
+dropped by the engine, `authoring::map_sky`); `world_half` number with the map square drawn in P2; `lighting` as `ambient`, `roof`, `floor` colour pickers
 and `roof_direction` (a dial in 2D); `backdrop` as a PNG chosen from the author's files and copied to `maps/<id>/backdrop.png`
 (any string in `backdrop` turns it on). Retail names stay as picked, never copied.
 The sun of a baked sky and `lighting` share one setting (roadmap): the engine reads `roof` as the sun and `floor` as ambient

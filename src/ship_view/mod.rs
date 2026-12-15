@@ -238,6 +238,11 @@ impl ShipView {
         !self.show_fixed && h.kind == Kind::Gun && guns::is_fixed_mount(&self.ship, &self.guns, &h.label)
     }
 
+    /// The ship's `race` (`ship.json`), empty when it names none: which guns the Arms screen offers depends on it.
+    pub fn race(&self) -> &str {
+        self.ship.get("race").and_then(Value::as_str).unwrap_or("")
+    }
+
     /// The guns table the mounts name, and the root whose `models/` holds the gun models (the overlay, or the import).
     pub fn set_guns(&mut self, guns: Value, root: Option<&Path>) {
         self.guns = guns;
