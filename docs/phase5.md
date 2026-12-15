@@ -256,10 +256,9 @@ Checked against the pin `f91542f`; the notes "DONE at `e2f096c`" were added when
 7. **Ship class list in `authoring`** (the roadmap's "listing ids"): the classes a `ships[].type` may name, from the overlay.
    Missing; `check_mod` checks a type (`check_mod.rs:966` test) but lists none. Why: P2's type picker (the editor scans
    `ships/*/ship.json` meanwhile).
-8. **In-process mission check with lookups, and task findings by index.** The lookups are DONE (OpenProcyon#937: `authoring::check_mission_in` with `MissionLookups`, the path `--check-mission` takes; `checks::run_in` calls it, #105). The request: `check_mission` does not look up ship types, sounds or
-   pictures (`authoring.rs:192-194`); `rules::cli::check_map_in(dir, lookups)` does (`rules/cli.rs:117`) but is not in `authoring`
-   and needs files. Task findings carry `rule: "task 'X'"` and no task index (`check.rs:35`). Why: a wrong ship `type` and a missing
-   `.ogg` shown on the field while typing (P2, P7), task findings on the task row (P4).
+8. **In-process mission check with lookups: DONE** (OpenProcyon#937: `authoring::check_mission_in` with `MissionLookups`, the path
+   `--check-mission` takes; `checks::run_in` calls it, #105). Still open: task findings by index. Task findings carry
+   `rule: "task 'X'"` and no task index (`check.rs:35`). Why: task findings on the task row (P4).
 9. **Sound duration: DONE** (OpenProcyon#638, pin `e344068`): `authoring::sound_duration(path)` decodes to the end with the game's own
    decoder; the editor's Ogg reader (`mission/ogg.rs`) is removed and `mission::speech::sound_seconds` calls the engine, caching the
    answer by path, modification time and size (the speech rows ask every frame). The original request (optional): `authoring::sound_duration(path)`; the engine decodes Vorbis through Bevy's `vorbis` feature

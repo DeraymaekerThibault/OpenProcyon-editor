@@ -480,7 +480,8 @@ pub fn show_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
         return;
     };
     let Ok(rel) = mproject::rules_rel(project, &id) else { return };
-    if project.open_doc(&rel).is_err() || mproject::merged_mission(project, &id).is_none() {
+    // all three documents: the check reads a map or media that is not open as a missing file
+    if mproject::open_mission(project, &id).is_err() || mproject::merged_mission(project, &id).is_none() {
         ui.colored_label(RED, "This mission's file cannot be read.").on_hover_text(rel);
         return;
     }

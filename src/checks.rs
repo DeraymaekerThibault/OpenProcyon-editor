@@ -32,13 +32,14 @@ pub fn lookup_key(project: &Project) -> LookupKey {
     (project.overlay_key(), crate::ships_panel::project_ship_ids(project))
 }
 
-/// The engine's lookups in the project's overlay, memoised by its overlay build ([`Project::overlay_key`]): making them scans the
-/// sounds (over a thousand in a retail import), and an edit does not change them.
+/// The engine's lookups in the project's overlay, memoised by its overlay build ([`Project::overlay_key`]) and whether it has an
+/// import: making them scans the sounds (over a thousand in a retail import), and an edit does not change them.
 fn lookups(project: &Project) -> Rc<MissionLookups> {
     thread_local! {
-        static MEMO: crate::memo::Memo<(String, u64), Rc<MissionLookups>> = Default::default();
+        static MEMO: crate::memo::Memo<((String, u64), bool), Rc<MissionLookups>> = Default::default();
     }
-    MEMO.with(|m| m.get(project.overlay_key(), || Rc::new(MissionLookups::new(&project.root, project.import.is_some()))))
+    let imported = project.import.is_some();
+    MEMO.with(|m| m.get((project.overlay_key(), imported), || Rc::new(MissionLookups::new(&project.root, imported))))
 }
 
 /// `found` without the warnings the base game's own files have too (`Finding::inherited`; `check_mission` sets none, `check_mod` does):
