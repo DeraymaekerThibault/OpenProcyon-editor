@@ -530,6 +530,8 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             return;
         }
     };
+    // open, so the gun form's fill-ins (taken from the gun's bullet) read the bullets as edited
+    let _ = project.open_doc(Table::Bullets.rel());
     let notes = project_panel::notes_for(&ps.findings, rel);
     let mut revert: Option<Option<String>> = None;
     ui.weak(format!("All {}s are saved in one file{}", table.word(), if project.docs[i].dirty { " (unsaved)" } else { "" })).on_hover_text(rel);

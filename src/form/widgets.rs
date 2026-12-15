@@ -49,13 +49,16 @@ pub struct FormCtx<'a> {
 }
 
 /// A field that names another thing: a picker of `ids` that takes a name it does not list too (the engine reads any name: one a
-/// later mod adds stays valid), with "(not in the list)" after a current name it does not list. A value that ends in `.glb` (a
-/// model field that writes the extension) keeps the extension. `none`: a first row "(none)" that empties the field (a pick of it is
-/// an empty string). Returns the name picked when it is not `current`.
+/// later mod adds stays valid), with "(not in the list)" after a current name it does not list. A listed name is matched with case
+/// ignored (sounds are listed in lower case), and picking the current name again keeps its spelling. A value that ends in `.glb` (a
+/// model field that writes the extension) keeps the extension; an empty one gets the bare name (PROVISIONAL: the schema does not say
+/// which model fields write it). `none`: a first row "(none)" that empties the field (a pick of it is an empty string). Returns the
+/// name picked when it is not `current`.
 pub fn reference(ui: &mut egui::Ui, id: egui::Id, current: &str, ids: &[String], none: bool) -> Option<String> {
     let glb = current.to_lowercase().ends_with(".glb");
     let bare = if glb { &current[..current.len() - 4] } else { current };
-    let text = match (current.is_empty(), crate::refs::listed(ids, bare)) {
+    let listed = ids.iter().find(|i| i.eq_ignore_ascii_case(bare));
+    let text = match (current.is_empty(), listed.is_some()) {
         (true, _) => "(none)".to_string(),
         (false, true) => current.to_string(),
         (false, false) => format!("{current} (not in the list)"),
@@ -65,8 +68,9 @@ pub fn reference(ui: &mut egui::Ui, id: egui::Id, current: &str, ids: &[String],
     if none && !current.is_empty() {
         picker = picker.none("(none)");
     }
-    let (_, picked) = picker.show(ui, &text, bare, items);
-    picked.map(|p| if glb && !p.is_empty() && !p.to_lowercase().ends_with(".glb") { format!("{p}.glb") } else { p }).filter(|p| p != current)
+    let (_, picked) = picker.show(ui, &text, listed.map_or(bare, String::as_str), items);
+    let picked = picked.filter(|p| !p.eq_ignore_ascii_case(bare) || current.is_empty())?;
+    Some(if glb && !picked.is_empty() && !picked.to_lowercase().ends_with(".glb") { format!("{picked}.glb") } else { picked })
 }
 
 const ERROR: Color32 = crate::theme::DANGER;

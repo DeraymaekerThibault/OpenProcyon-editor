@@ -407,7 +407,7 @@ fn panel(
     }
     if *tab == Tab::Ship3d {
         // the ships the load picker offers: the open mod's (over the import), else the import's
-        ship.ship_ids = match (project.project.as_ref(), assets.dir.as_deref()) {
+        ship.ship_ids = match (project.project.as_ref(), import) {
             (Some(p), _) => openprocyon_editor::refs::of_project(p, "ship_class"),
             (None, Some(dir)) => openprocyon_editor::refs::of_import(dir, "ship_class"),
             (None, None) => None,

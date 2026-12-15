@@ -40,18 +40,31 @@ pub fn ids(root: &Path, stamp: u64, kind: &str) -> Option<Ids> {
         "race" => Some(openprocyon::authoring::Race::PLAYABLE.iter().filter_map(|r| r.class_name()).map(String::from).collect()),
         _ => openprocyon::authoring::ref_ids(root, kind).map(|(ids, _)| ids.into()),
     };
-    MEMO.with(|m| m.borrow_mut().insert(key, (stamp, v.clone())));
+    MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        // a closed project's lists are never asked again (each project has an overlay folder of its own): keep the memo small
+        if m.len() >= MAX_LISTS {
+            m.clear();
+        }
+        m.insert(key, (stamp, v.clone()))
+    });
     v
 }
+
+/// How many lists the memo keeps before it starts again (every kind of the import and of one project fit).
+const MAX_LISTS: usize = 64;
 
 /// The names of `kind` in the open project (its overlay: the mod as saved, over the import).
 pub fn of_project(project: &Project, kind: &str) -> Option<Ids> {
     ids(&project.root, project.overlay_key().1, kind)
 }
 
-/// The names of `kind` in the player's import (no mod open). The editor never writes the import, so it is read once.
+/// The names of `kind` in the player's import (no mod open), read again when the import folder changes (a first import, or one
+/// made again): the editor never writes it.
 pub fn of_import(import: &Path, kind: &str) -> Option<Ids> {
-    ids(import, 0, kind)
+    let changed = std::fs::metadata(import).and_then(|m| m.modified()).ok();
+    let stamp = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+    ids(import, stamp, kind)
 }
 
 /// Whether `name` is one of `ids`, case ignored (sounds are listed in lower case, as the game looks them up).

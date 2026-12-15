@@ -98,7 +98,8 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     let (r, picked) = picker.show(ui, &text, &view.ship_id.clone(), || ids.iter().map(crate::picker::Item::new).collect());
     r.on_hover_text("Load a ship: one of the open mod or the import, or type the path of a ship folder (ship.json and model.glb), a ship.json or a .glb");
     if let Some(p) = picked {
-        if super::looks_like_id(&p) {
+        // a listed ship is an id whatever its spelling (a dot in it is no file extension); typed text is an id or a path
+        if view.ship_ids.contains(&p) || super::looks_like_id(&p) {
             // looked up in the open mod and the import by the caller, which has the project
             view.load_id = Some(p.trim().to_string());
         } else {

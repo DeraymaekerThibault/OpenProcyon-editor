@@ -376,10 +376,11 @@ fn new_mission_form(ui: &mut egui::Ui, st: &mut State, project: &Project) -> boo
     });
     // the players a new mission has are the names given here: "Your player" and the `group` parameters; each picker offers them and
     // the playable races' names, and takes a new name typed
-    let template = st.new_ask.template();
     let mut players: Vec<String> = crate::refs::of_project(project, "race").map(|r| r.to_vec()).unwrap_or_default();
     players.push(st.new_ask.human.trim().to_string());
-    players.extend(template.iter().flat_map(|t| &t.parameters).filter(|p| p.kind == "group").filter_map(|p| st.new_ask.params.get(&p.name)).map(|v| v.trim().to_string()));
+    players.extend(
+        st.new_ask.template().iter().flat_map(|t| &t.parameters).filter(|p| p.kind == "group").filter_map(|p| st.new_ask.params.get(&p.name)).map(|v| v.trim().to_string()),
+    );
     players.retain(|p| !p.is_empty());
     players.sort();
     players.dedup();
@@ -404,7 +405,8 @@ fn new_mission_form(ui: &mut egui::Ui, st: &mut State, project: &Project) -> boo
             }
         }
     });
-    if let Some(t) = template {
+    // read after the Ending buttons: a click there shows the new ending's parameters in the same frame
+    if let Some(t) = st.new_ask.template() {
         for p in &t.parameters {
             ui.horizontal(|ui| {
                 ui.label(if p.default.is_some() { p.label.clone() } else { format!("{} *", p.label) });
