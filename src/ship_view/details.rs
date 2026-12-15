@@ -167,7 +167,7 @@ fn notes_at(ui: &mut egui::Ui, view: &ShipView, pointer: &str) {
 fn gun_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     let current = mount_gun(&view.ship, &h.label).unwrap_or("").to_string();
     bank_line(ui, view, h);
-    let mates = view.bank_mates(&h.label);
+    let mates = view.bank_fit(&h.label);
     let whole = view.whole_bank && mates.len() > 1;
     ui.horizontal(|ui| {
         let label = if current.is_empty() { egui::RichText::new("Gun *").color(crate::theme::WARNING) } else { egui::RichText::new("Gun") };
@@ -193,6 +193,8 @@ fn gun_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     } else {
         gun_lines(ui, view, &current);
     }
+    // the findings about the mount as a whole (a key it lacks) and about its gun (a bank of mixed guns)
+    notes_at(ui, view, &format!("/guns/{}", escape(&h.label)));
     notes_at(ui, view, &format!("/guns/{}/gun", escape(&h.label)));
 }
 

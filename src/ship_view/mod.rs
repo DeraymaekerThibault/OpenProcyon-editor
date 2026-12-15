@@ -136,7 +136,7 @@ impl ShipView {
 }
 
 /// What the banks were asked for: the guns table's number, the ship's id and its text.
-pub type BanksKey = (u64, String, String);
+pub type BanksKey = (u64, String, Option<PathBuf>, Value);
 
 /// The ship being edited and what the view shows of it.
 #[derive(Resource)]
@@ -289,10 +289,11 @@ impl ShipView {
     /// (`authoring::effective_banks` on the ship as the view holds it, saved or not: it reads the class's model). The panel calls it
     /// each frame; the scene reads what it left ([`ShipView::banks`]).
     pub fn refresh_banks(&mut self) {
-        let key = (self.guns_gen, self.ship_id.clone(), self.ship.to_string());
-        if self.bank_cache.0.as_ref() == Some(&key) {
+        // compared in place, cloned only when it changed
+        if self.bank_cache.0.as_ref().is_some_and(|(g, id, root, ship)| (*g, id, root, ship) == (self.guns_gen, &self.ship_id, &self.root, &self.ship)) {
             return;
         }
+        let key = (self.guns_gen, self.ship_id.clone(), self.root.clone(), self.ship.clone());
         let got = match &self.root {
             Some(root) if !self.ship_id.is_empty() => openprocyon::authoring::effective_banks(root, &self.ship_id, &self.ship).map_err(|f| f.message),
             _ => Err("no ship of a mod or of your game is loaded".into()),
@@ -310,10 +311,19 @@ impl ShipView {
         self.banks().ok()?.iter().find(|b| b.name == label).map(|b| b.bank)
     }
 
-    /// The mounts in mount `label`'s bank, in file order (`label` among them), when known: what "whole bank" fits a gun on.
+    /// The mounts in mount `label`'s bank, in file order (`label` among them), when known.
     pub fn bank_mates(&self, label: &str) -> Vec<String> {
         let Some(bank) = self.bank_of(label) else { return vec![] };
         self.banks().unwrap_or_default().iter().filter(|b| b.bank == bank).map(|b| b.name.clone()).collect()
+    }
+
+    /// What "whole bank" fits a gun on: [`ShipView::bank_mates`] that have an entry in the ship's `guns` (a mount only the model has
+    /// would need a whole entry, placed as a move places it) and are not locked fixed guns ([`ShipView::is_locked`]).
+    pub fn bank_fit(&self, label: &str) -> Vec<String> {
+        let points = self.points();
+        let locked = |m: &str| points.iter().find(|h| h.kind == Kind::Gun && h.label == m).is_some_and(|h| self.is_locked(h));
+        let in_file = |m: &str| self.ship.get("guns").and_then(|g| g.get(m)).is_some_and(Value::is_object);
+        self.bank_mates(label).into_iter().filter(|m| m == label || (in_file(m) && !locked(m))).collect()
     }
 
     /// Whether `h` is a fixed gun's mount that is not to be moved: those are part of the ship, so they are picked and shown but not
@@ -536,6 +546,21 @@ mod tests {
         assert!(!v.hidden.contains(&Kind::Homing), "the kind just placed is shown");
         v.clear();
         assert!(!v.hidden.is_empty(), "the checklist outlives the ship");
+    }
+
+    #[test]
+    fn a_whole_bank_fit_leaves_out_mounts_only_the_model_has_and_locked_fixed_guns() {
+        let facts = Facts { layers: vec![], points: vec![points::fixtures::point("GunPlacement", "Node_Mount", [0.0; 3], 0.0)] };
+        let ship = json!({"guns": {"A": {"gun": "G", "pos": [0, 0, 0]}, "Ram": {"gun": "R", "pos": [0, 1, 0]}, "Other": {"gun": "G", "pos": [0, 2, 0]}}});
+        let mut v = ShipView { ship, facts: Some(facts), ..ShipView::default() };
+        v.set_guns(json!({"G": {"Mount Type": "Medium Mount"}, "R": {"Mount Type": "Non-Selectable Special Mount"}}), None);
+        let bank = |name: &str, bank: usize| GunBank { name: name.into(), bank };
+        v.bank_cache = (None, Ok(vec![bank("A", 2), bank("Ram", 2), bank("Node_Mount", 2), bank("Other", 3)]));
+        assert_eq!(v.bank_mates("A"), ["A", "Ram", "Node_Mount"]);
+        assert_eq!(v.bank_fit("A"), ["A"], "no bare entry for a model's mount, no change to a locked fixed gun");
+        v.show_fixed = true;
+        assert_eq!(v.bank_fit("A"), ["A", "Ram"]);
+        assert_eq!(v.bank_of("Other"), Some(3));
     }
 
     #[test]

@@ -131,8 +131,8 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     let used = ui.cursor().top() - ui.max_rect().top();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let items = point_items(view, &points);
-    let groups = crate::picker::groups(&items, &crate::picker::filter(&items, &view.list_filter)).len();
-    let need = (items.len() + groups + 1) as f32 * row;
+    let rows = crate::picker::filter(&items, &view.list_filter);
+    let need = (rows.len() + crate::picker::groups(&items, &rows).len() + 1) as f32 * row;
     let list_h = (full - used - details_h - 4.0 * row).clamp(3.0 * row, 260.0).min(need.max(3.0 * row));
     // a point selected elsewhere (a click in the view, a point just placed or renamed) is scrolled into the list's sight, again when
     // the list's height changes under it (its details just appeared below)
@@ -140,21 +140,15 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     let shown_sel = (view.selected.as_ref().map(|(k, l)| format!("{}: {l}", k.title())), list_h.round() as i32);
     let fresh = ui.data(|d| d.get_temp::<(Option<String>, i32)>(seen_key)) != Some(shown_sel.clone());
     ui.data_mut(|d| d.insert_temp(seen_key, shown_sel));
-    let current = view.selected.clone();
-    let mut clicked = None;
+    let current = view.selected.as_ref().map(|(k, l)| point_id(*k, l));
     let list = crate::picker::Picker::new(egui::Id::new("ship3d_points")).empty("No points: add one above, or show the kinds hidden.");
-    list.list(ui, &items, &view.list_filter, current.as_ref().map(|(_, l)| l.as_str()), crate::picker::Height::Fill(list_h), |item, r| {
-        let kind = kind_of_group(&item.group);
-        let this = current.as_ref().is_some_and(|(k, l)| Some(*k) == kind && *l == item.id);
-        if this && fresh {
+    let clicked = list.list(ui, &items, &view.list_filter, current.as_deref(), crate::picker::Height::Fill(list_h), |item, r| {
+        if fresh && current.as_deref() == Some(item.id.as_str()) {
             r.scroll_to_me(None);
         }
-        if r.clicked() {
-            clicked = kind.map(|k| (k, item.id.clone()));
-        }
     });
-    if clicked.is_some() {
-        view.selected = clicked;
+    if let Some(h) = clicked.and_then(|id| points.iter().find(|h| point_id(h.kind, &h.label) == id)) {
+        view.selected = Some((h.kind, h.label.clone()));
     }
     if let Some(h) = selected {
         ui.separator();
@@ -238,8 +232,10 @@ fn add_control(ui: &mut egui::Ui, view: &mut ShipView) {
                 ui.selectable_value(&mut view.add_kind, k, k.title()).on_hover_text(capital(&k.noun()));
             }
         });
+        // another kind picked while placing: that kind is placed instead, unless it cannot be added now
         if view.add_kind != kind && view.armed.is_some() {
-            view.arm(Some(view.add_kind));
+            let next = view.add_kind;
+            view.arm(view.add_refusal(next).is_none().then_some(next));
         }
     });
 }
@@ -274,22 +270,23 @@ fn visibility(ui: &mut egui::Ui, view: &mut ShipView, all: &[Hardpoint]) {
     });
 }
 
-/// The point list's rows: each point under its kind's heading (the kind's title, [`kind_of_group`]), a gun mount with its bank.
+/// The id of a point's row in the list: its kind and its name, as points of two kinds may share a name.
+fn point_id(kind: Kind, label: &str) -> String {
+    format!("{}: {label}", kind.title())
+}
+
+/// The point list's rows: each point (its name) under its kind's heading, a gun mount with its bank; the filter matches the kind and
+/// the name ([`point_id`]).
 fn point_items(view: &ShipView, points: &[Hardpoint]) -> Vec<crate::picker::Item> {
     points
         .iter()
         .map(|h| {
             let bank = (h.kind == Kind::Gun).then(|| view.bank_of(&h.label)).flatten();
-            let item = crate::picker::Item::new(&h.label).group(h.kind.title()).keywords(h.kind.title());
+            let item = crate::picker::Item::new(point_id(h.kind, &h.label)).label(&h.label).group(h.kind.title()).keywords(&h.label);
             match bank {
                 Some(b) => item.badge(format!("bank {b}")),
                 None => item,
             }
         })
         .collect()
-}
-
-/// The kind whose title is the heading `group` ([`point_items`]).
-fn kind_of_group(group: &str) -> Option<Kind> {
-    Kind::on_ships().into_iter().find(|k| k.title() == group)
 }
