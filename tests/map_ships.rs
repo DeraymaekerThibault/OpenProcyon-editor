@@ -43,14 +43,13 @@ fn a_set_fleet_map_built_in_the_editor_passes_the_mod_check_and_every_playable_p
     let (root, assets, m) = setup("fleet");
     let mut p = Project::open(&m, Some(assets.clone())).unwrap();
     new_map(&mut p, "fleet").unwrap();
-    sk::set_skirmish(&mut p, "fleet", true).unwrap();
     sk::set_assemble(&mut p, "fleet", false).unwrap();
     // a new map starts with two playable players on two teams (#57)
     assert_eq!(doc::players(merged_view(&p, "fleet").unwrap()).iter().filter(|pl| doc::player_playable(pl)).count(), 2);
     // before any ship the lobby checklist says the set fleets are missing
     let map = merged_view(&p, "fleet").unwrap().clone();
     assert_eq!(authoring::lobby_check(&map).without_ships, [0, 1]);
-    assert!(sk::checklist(&map).iter().any(|c| !c.ok && c.blocking && c.text.contains("no entry of `ships` names it")), "{:?}", sk::checklist(&map));
+    assert!(sk::checklist(&map, false).iter().any(|c| !c.ok && c.blocking && c.text.contains("no entry of `ships` names it")), "{:?}", sk::checklist(&map, false));
     for (i, x) in [(0, -180.0), (1, 180.0)] {
         let at = add_ship(&mut p, "fleet", Some(i), Some("Ship_A"), [x, 10.0]).unwrap();
         assert_eq!(at, i);
@@ -64,7 +63,7 @@ fn a_set_fleet_map_built_in_the_editor_passes_the_mod_check_and_every_playable_p
     // every playable player owns a ship: the engine's lobby check finds nothing
     let lobby = authoring::lobby_check(&map);
     assert!(lobby.listed && lobby.without_ships.is_empty() && lobby.problems.is_empty(), "{lobby:?}");
-    assert!(sk::checklist(&map).iter().all(|c| c.ok || !c.blocking), "{:?}", sk::checklist(&map));
+    assert!(sk::checklist(&map, false).iter().all(|c| c.ok || !c.blocking), "{:?}", sk::checklist(&map, false));
     let r = p.save();
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     let found = authoring::check_mod(&m, Some(&assets));

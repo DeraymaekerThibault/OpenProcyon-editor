@@ -58,6 +58,12 @@ pub fn rules_rel(project: &Project, id: &str) -> Result<String, String> {
     Ok(if !exists(project, &m) && exists(project, &s) { s } else { m })
 }
 
+/// Whether the map folder `id` has a `mission.json` (the mod's, the import's, or a new one not saved yet): the game then plays the
+/// map as a mission, and the skirmish lobby never lists it.
+pub fn has_mission(project: &Project, id: &str) -> bool {
+    mission_rel(id).is_ok_and(|rel| exists(project, &rel))
+}
+
 /// Whether the Missions tab edits `id`'s skirmish `script.json` (not a `mission.json`): see [`rules_rel`].
 pub fn is_script(project: &Project, id: &str) -> bool {
     rules_rel(project, id).is_ok_and(|r| r.ends_with(doc::SCRIPT_FILE))
@@ -215,6 +221,9 @@ pub fn new_mission_json() -> Value {
 /// - `None`: a minimal map ([`crate::map::doc::new_map`]) when the mod has no `maps/<id>/map.json` yet, else that map is kept.
 /// - `Some(other)`: the new map `extends` the map `other` (of the mod or the import), saved as `extends` plus its own `id` and `name`
 ///   (the mission id; a file with nothing of its own is not written).
+///
+/// The map is marked `"campaign": true` (a kept map only when it has no `campaign` key), so it is a campaign map to everything that
+/// reads only the map (the engine's `authoring::lobby_check`) as it is to the game; a mission deleted later leaves it unlisted.
 ///
 /// Refused (nothing changes) for a retail id, an id the mod or the import has a mission or media under, an id the import has a map
 /// under, a map to start from that does not exist, a mod with no `mod.json` (make the mod first) or a `missions` that is not a list.
@@ -394,16 +403,26 @@ fn new_mission_from(project: &mut Project, id: &str, map: Option<&str>, mission_
                 if let Some(o) = base.as_object_mut() {
                     o.insert("id".into(), json!(id));
                     o.insert("name".into(), json!(id));
+                    o.insert(crate::map::doc::KEY_CAMPAIGN.into(), json!(true));
                 }
                 steps.push((mp.clone(), vec![Edit::set("", base)]));
                 Some(i)
             }
             None if !exists(project, &mp) => {
                 let i = project.open_new_doc(&mp, None, Value::Null)?;
-                steps.push((mp.clone(), vec![Edit::set("", crate::map::doc::new_map(id))]));
+                let mut map = crate::map::doc::new_map(id);
+                map[crate::map::doc::KEY_CAMPAIGN] = json!(true);
+                steps.push((mp.clone(), vec![Edit::set("", map)]));
                 Some(i)
             }
-            None => project.open_doc(&mp).ok(),
+            None => {
+                let i = project.open_doc(&mp).ok();
+                // the mod's map becomes a mission's: marked a campaign map unless it says otherwise already
+                if i.map(|i| &project.docs[i].edited).is_some_and(|m| m.is_object() && crate::map::doc::campaign(m).is_none()) {
+                    steps.push((mp.clone(), vec![Edit::set(pointer(&[crate::map::doc::KEY_CAMPAIGN]), json!(true))]));
+                }
+                i
+            }
         };
         steps.push((MOD_FILE.to_string(), missions_edit.into_iter().collect()));
         project.do_group(&format!("New mission {id}"), steps)?;

@@ -9,8 +9,7 @@
 //!   `name`, `primary`; not `rot`: a placed fleet faces its player's `forward`),
 //!   `mines[]` (`type`, `id`, `pos`), `players[]` (`name`, `team`, `start`, `forward`, `formation`, `playable`, `race`), `teams[]`
 //!   (`name_id`), `nebulae[]` (`name`, `polygon`, `cloud`, `storm`, `sound_distance`), `world_half`, `sky`, `lighting`, `backdrop`.
-//! - PROVISIONAL (not seen read by the engine here, or only documented): `name` and `skirmish` as top-level keys
-//!   (docs/missions.md, docs/phase4.md P8); `nebulae[].groups` and `meteors`; the smallest id the editor hands out (1); that a
+//! - PROVISIONAL (not seen read by the engine here, or only documented): `name` as a top-level key (docs/missions.md); `nebulae[].groups` and `meteors`; the smallest id the editor hands out (1); that a
 //!   missing `pos` z means 0.
 
 use serde_json::Value;
@@ -18,8 +17,8 @@ use std::collections::BTreeSet;
 
 // The mission keys Phase 4 kept here live in `mission::doc` now (docs/phase5.md T0); re-exported so older callers and tests compile.
 pub use crate::mission::doc::{
-    MEDIA_FILE, MISSION_FILE, RecordField, SCRIPT_DECIDES, SCRIPT_FILE, SCRIPT_KEY_VICTORY, flag_text, has_volume, mission_mentions, mission_nebulae, mission_nebulae_pointer,
-    mission_volume, new_record, record_name, record_occlusion, record_pointer, record_polygon_name, script_decides, script_rules, volume_pointer, volumes_pointer,
+    MEDIA_FILE, MISSION_FILE, RecordField, SCRIPT_FILE, SCRIPT_KEY_VICTORY, flag_text, has_volume, mission_mentions, mission_nebulae, mission_nebulae_pointer, mission_volume,
+    new_record, record_name, record_occlusion, record_pointer, record_polygon_name, script_rules, volume_pointer, volumes_pointer,
 };
 
 /// The file name of a map inside `maps/<id>/`.
@@ -173,9 +172,10 @@ pub fn name(map: &Value) -> Option<&str> {
     map.get("name")?.as_str()
 }
 
-/// Whether the map is listed in the skirmish lobby (`skirmish`, PROVISIONAL).
-pub fn skirmish(map: &Value) -> bool {
-    map.get("skirmish").and_then(Value::as_bool).unwrap_or(false)
+/// The map's campaign flag (`campaign`) as written; `None` without it (then a map with a `mission.json` counts as a campaign map,
+/// the engine's `MapDoc::is_campaign`). The skirmish lobby lists only maps that are not.
+pub fn campaign(map: &Value) -> Option<bool> {
+    map.get(KEY_CAMPAIGN)?.as_bool()
 }
 
 /// The sky as written, with any `_LayerN` suffix (the engine drops it when it picks the sky).
@@ -655,11 +655,12 @@ pub fn new_mine(ty: &str, at: [f64; 2]) -> Value {
     serde_json::json!({"type": ty, "pos": [at[0], at[1], 0.0]})
 }
 
-// T10: the skirmish keys (docs/phase4.md P8, T10). `skirmish`, `assemble` and `victory` are in the engine's `map.schema.json` (held by
+// T10: the skirmish keys (docs/phase4.md P8, T10). `campaign`, `assemble` and `victory` are in the engine's `map.schema.json` (held by
 // `tests/map_skirmish.rs`); the map's script and media files are named in `mission::doc`.
 
-/// The top-level keys the skirmish section writes.
-pub const KEY_SKIRMISH: &str = "skirmish";
+/// The top-level keys the skirmish section writes (`campaign`, `assemble`) or reads (`victory`: no longer read by the game, engine
+/// #939; the importer still writes it, the editor never does).
+pub const KEY_CAMPAIGN: &str = "campaign";
 pub const KEY_ASSEMBLE: &str = "assemble";
 pub const KEY_VICTORY: &str = "victory";
 
@@ -668,34 +669,9 @@ pub fn assemble(map: &Value) -> bool {
     map.get(KEY_ASSEMBLE).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// The map's own end rules (`victory`, a list; empty when missing or not a list).
+/// The map's old end rules (`victory`, a list; empty when missing or not a list). The game no longer reads them.
 pub fn victory_rules(map: &Value) -> &[Value] {
     array(map, KEY_VICTORY)
-}
-
-/// A victory rule's `name`.
-pub fn victory_name(rule: &Value) -> Option<&str> {
-    rule.get("name")?.as_str()
-}
-
-/// A victory rule's conditions (`if`; empty when missing).
-pub fn victory_conditions(rule: &Value) -> &[Value] {
-    array(rule, "if")
-}
-
-/// A victory rule's `winner` (a team `name_id`); `None`: the survivors when they are one team.
-pub fn victory_winner(rule: &Value) -> Option<&str> {
-    rule.get("winner")?.as_str()
-}
-
-/// A victory rule's end message id for the winners (`end.winner`) or the losers (`end.loser`).
-pub fn victory_end(rule: &Value, winners: bool) -> Option<&str> {
-    rule.get("end")?.get(if winners { "winner" } else { "loser" })?.as_str()
-}
-
-/// A condition's `Type`.
-pub fn condition_kind(cond: &Value) -> Option<&str> {
-    cond.get("Type")?.as_str()
 }
 
 #[cfg(test)]
@@ -705,7 +681,7 @@ mod tests {
 
     fn sample() -> Value {
         json!({
-            "name": "Small", "world_half": 1500.0, "sky": "skybox_05_Layer1", "skirmish": true, "backdrop": "x",
+            "name": "Small", "world_half": 1500.0, "sky": "skybox_05_Layer1", "campaign": true, "backdrop": "x",
             "objects": [
                 {"type": "Island04", "id": 1, "pos": [-300.0, 300.0, 5.0], "rot": [1, 0, 0, 0, 1, 0, 0, 0, 1], "scene": "Island04"},
                 {"type": "Rock", "id": 3, "pos": [10, 20]},
@@ -725,14 +701,14 @@ mod tests {
         assert_eq!((objects(&m).len(), ships(&m).len(), mines(&m).len()), (3, 1, 1));
         assert_eq!((players(&m).len(), teams(&m).len(), nebulae(&m).len()), (1, 1, 1));
         assert_eq!(world_half(&m), Some(1500.0));
-        assert_eq!((name(&m), sky(&m), skirmish(&m), has_backdrop(&m)), (Some("Small"), Some("skybox_05_Layer1"), true, true));
+        assert_eq!((name(&m), sky(&m), campaign(&m), has_backdrop(&m)), (Some("Small"), Some("skybox_05_Layer1"), Some(true), true));
     }
 
     #[test]
     fn missing_keys_read_as_empty() {
         let m = json!({});
         assert!(objects(&m).is_empty() && players(&m).is_empty() && nebulae(&m).is_empty());
-        assert_eq!((world_half(&m), name(&m), skirmish(&m), has_backdrop(&m)), (None, None, false, false));
+        assert_eq!((world_half(&m), name(&m), campaign(&m), has_backdrop(&m)), (None, None, None, false));
         assert!(objects(&json!({"objects": 5})).is_empty());
     }
 

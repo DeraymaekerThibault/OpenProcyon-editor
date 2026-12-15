@@ -135,7 +135,6 @@ pub fn new_open_map(id: &str) -> Value {
         p[doc::PLAYER_FORWARD_KEY] = json!([-side, 0.0, 0.0]);
         players.push(p);
     }
-    map[doc::KEY_SKIRMISH] = json!(true);
     map[doc::KEY_ASSEMBLE] = json!(true);
     map[Array::Teams.key()] = Value::Array(teams);
     map[Array::Players.key()] = Value::Array(players);

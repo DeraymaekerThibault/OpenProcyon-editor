@@ -30,7 +30,7 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     put(
         &assets,
         "maps/red/map.json",
-        &json!({"name": "Red", "skirmish": true, "assemble": false, "world_half": 400.0,
+        &json!({"name": "Red", "assemble": false, "world_half": 400.0,
             "teams": [{"name_id": "T1", "race": 0}, {"name_id": "T2", "race": 2}],
             "players": [
                 {"name": "A", "team": 0, "start": [0.0, 0.0, 0.0], "forward": [0.0, 1.0, 0.0], "playable": true, "race": 0},

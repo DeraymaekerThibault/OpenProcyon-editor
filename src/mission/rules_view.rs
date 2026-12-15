@@ -59,7 +59,7 @@ struct Cache {
     media: Value,
     findings: Vec<Finding>,
     names: Names,
-    /// The document is a skirmish `script.json` (checked as one; campaign-only Types left out of the Add menus).
+    /// The document is a skirmish `script.json` (checked as one).
     script: bool,
     /// [`Project::cache_key`] when it was made: while it is the same nothing changed, and the documents need not be compared.
     key: crate::project::CacheKey,
@@ -682,9 +682,7 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
         }
         let open = st.menu.as_ref().is_some_and(|(c, _)| *c == is_condition);
         if crate::layout::id_button(ui, wid(("add-menu", is_condition)), &format!("Add {noun}"), open, None).clicked() {
-            // a skirmish script cannot use campaign-only Types: the menu starts without them (its checkbox brings them back)
-            let script = st.cache.as_ref().is_some_and(|c| c.script);
-            st.menu = if open { None } else { Some((is_condition, MenuState::new(if is_condition { Role::Condition } else { Role::Action }).without_campaign_only(script))) };
+            st.menu = if open { None } else { Some((is_condition, MenuState::new(if is_condition { Role::Condition } else { Role::Action }))) };
         }
     });
     if let Some((c, menu)) = st.menu.as_mut()
@@ -697,7 +695,6 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
         });
     }
     let names = st.cache.as_ref().map_or_else(Names::default, |c| c.names.clone());
-    let script = st.cache.as_ref().is_some_and(|c| c.script);
     for (i, item) in all.iter().enumerate() {
         let item_id = wid(("item", is_condition, i));
         let hits = checks::for_item(found, index, list_key, i);
@@ -711,16 +708,8 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
             .show_header(ui, |ui| {
                 let title = egui::RichText::new(format!("{}. {ty}", i + 1));
                 ui.label(if hits.is_empty() { title } else { title.color(worst(hits.iter().copied())).strong() });
-                if let Some(e) = entry {
-                    if e.engine {
-                        ui.weak("OP").on_hover_text("An OpenProcyon addition: the original game does not have this type.");
-                    }
-                    if e.campaign_only {
-                        ui.weak("campaign").on_hover_text("Works in campaign missions only, not in a skirmish map's script.");
-                    }
-                }
-                if let Some(note) = stored_only_note(script, ty) {
-                    ui.colored_label(crate::theme::WARNING, "skirmish AI ignores it").on_hover_text(note);
+                if entry.is_some_and(|e| e.engine) {
+                    ui.weak("OP").on_hover_text("An OpenProcyon addition: the original game does not have this type.");
                 }
                 if !hits.is_empty() {
                     ui.colored_label(worst(hits.iter().copied()), format!("! {}", hits.len()));
@@ -745,14 +734,6 @@ fn items(ui: &mut egui::Ui, st: &mut State, rule: &Value, index: usize, is_condi
                 }
             });
     }
-}
-
-/// What an item of a skirmish script says when its Type is one the skirmish AI stores but does not carry out yet
-/// ([`crate::map::skirmish::STORED_ONLY`], PROVISIONAL); `None` for anything else, and for every Type of a mission.
-pub fn stored_only_note(script: bool, ty: &str) -> Option<&'static str> {
-    (script && crate::map::skirmish::STORED_ONLY.contains(&ty)).then_some(
-        "PROVISIONAL: in a skirmish the computer captains store this order but do not act on it yet (the engine's docs, \"Skirmish map scripts\"). It works in a mission.",
-    )
 }
 
 // ---- applying ----

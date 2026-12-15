@@ -1,4 +1,4 @@
-//! The skirmish section (T10) on synthetic data made here: what the lobby checklist says, the end rules, a script and media created
+//! The skirmish section (T10) on synthetic data made here: what the lobby checklist says, the campaign flag, a script and media created
 //! on first use and saved as the project saves them, and the engine's own answer to "does a map built only in the editor list in the
 //! lobby": the engine's skirmish list (`menu::skirmish_maps`, read in a child process that has the mod's overlay as its assets), plus
 //! `--check-mod` as a library call.
@@ -11,8 +11,9 @@ use openprocyon_editor::form::model::{Kind, Node};
 use openprocyon_editor::map::doc::{self, PlayerField};
 use openprocyon_editor::map::players::{add_player, rename_team, set_field, set_start};
 use openprocyon_editor::map::project::{merged_view, new_map, open_map};
-use openprocyon_editor::map::skirmish::{self as sk, MediaTable, VICTORY_TYPES};
+use openprocyon_editor::map::skirmish::{self as sk, MediaTable};
 use openprocyon_editor::project::Project;
+use openprocyon_editor::schema_form as sf;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     put(
         &assets,
         "maps/red/map.json",
-        &json!({"name": "Red", "skirmish": true, "assemble": true, "world_half": 400.0,
+        &json!({"name": "Red", "assemble": true, "world_half": 400.0,
             "teams": [{"name_id": "T1", "race": 0}, {"name_id": "T2", "race": 2}],
             "players": [
                 {"name": "A", "team": 0, "start": [0.0, 0.0, 0.0], "forward": [0.0, 1.0, 0.0], "formation": 0, "playable": true, "race": 0},
@@ -66,35 +67,25 @@ fn the_skirmish_keys_are_in_the_engines_map_schema() {
     let s = schemas().into_iter().find(|(n, _)| *n == "map.schema.json").unwrap().1;
     let node = Node::from_schema(&s);
     let at = |p: &str| node.at(p).unwrap_or_else(|| panic!("map.schema.json has no {p}"));
-    assert_eq!(at(&format!("/{}", doc::KEY_SKIRMISH)).kind, Kind::Boolean);
+    assert_eq!(at(&format!("/{}", doc::KEY_CAMPAIGN)).kind, Kind::Boolean);
     assert_eq!(at(&format!("/{}", doc::KEY_ASSEMBLE)).kind, Kind::Boolean);
+    // no longer read, still parsed: the section says a map still has it
     assert!(matches!(at(&format!("/{}", doc::KEY_VICTORY)).kind, Kind::Array { .. }));
-    for p in ["/victory/0/name", "/victory/0/if", "/victory/0/winner", "/victory/0/end/winner", "/victory/0/end/loser", "/victory/0/if/0/Type"] {
-        assert!(node.at(p).is_some(), "{p}");
-    }
 }
 
+/// The end of a battle is a script rule built from the engine's rule schema: the end conditions are conditions any rule offers, and
+/// a new End Game carries the winners' message and shows the Game Summary unless told not to (engine #939).
 #[test]
-fn the_victory_types_are_the_ones_the_engine_reads_and_the_rule_schema_has() {
-    let schema = rule_schema();
-    let types = schema["types"].as_array().unwrap();
-    let map = json!({"teams": [{"name_id": "T1"}]});
-    for t in VICTORY_TYPES {
-        let def = types.iter().find(|d| d["name"] == t.name).unwrap_or_else(|| panic!("the rule schema has no '{}'", t.name));
-        assert_eq!(def["role"], "condition", "{}", t.name);
-        // the form makes a condition of the Type (the engine reads end rules only from scripts now, #103)
-        assert_eq!(sk::new_condition(t.name, &map)["Type"], t.name);
+fn end_rules_come_from_the_rule_schema() {
+    let schema = sf::Schema::engine();
+    for name in ["No Human Controlled Ships Remain", "No Team Has Ships", "Team X has no ships", "Skirmish Game Complete", "Team Game Complete"] {
+        assert!(schema.find(true, name).is_some(), "the rule schema has no condition '{name}'");
     }
-    for name in sk::STORED_ONLY {
-        assert!(types.iter().any(|d| d["name"] == *name && d["role"] == "action"), "{name} is no action of the rule schema");
-        // the Missions tab's rule editor warns on them in a skirmish script, never in a mission
-        let note = openprocyon_editor::mission::rules_view::stored_only_note(true, name);
-        assert!(note.is_some_and(|n| n.starts_with("PROVISIONAL")), "{name}: {note:?}");
-        assert!(openprocyon_editor::mission::rules_view::stored_only_note(false, name).is_none());
-    }
-    assert!(openprocyon_editor::mission::rules_view::stored_only_note(true, "Timer Condition").is_none());
-    // every Type runs on every map: the schema marks none campaign-only (engine #948)
-    assert!(sk::campaign_only_types().is_empty());
+    let end = sf::new_item(schema.find(false, "End Game").expect("End Game is an action"));
+    assert_eq!(end["Show Stats Screen"], "TRUE", "{end}");
+    assert!(end.get("Winner - Custom Message String ID").is_some(), "{end}");
+    // nothing in the schema is campaign-only any more (engine #948)
+    assert!(rule_schema()["types"].as_array().unwrap().iter().all(|t| t.get("campaign_only").is_none()));
 }
 
 // ---- the checklist ----
@@ -102,11 +93,11 @@ fn the_victory_types_are_the_ones_the_engine_reads_and_the_rule_schema_has() {
 #[test]
 fn the_checklist_says_why_a_map_does_not_list() {
     let mut map = doc::new_map("m");
-    let list = sk::checklist(&map);
-    let failing = |m: &Value| sk::checklist(m).into_iter().filter(|c| !c.ok).map(|c| c.text).collect::<Vec<_>>();
-    // the lobby lists every map that is no campaign map (engine #967: `skirmish` is no longer read; the editor's toggle goes with #103)
-    assert!(list.iter().any(|c| c.ok && c.text.contains("skirmish")));
-    assert!(!sk::lists_and_starts(&map));
+    let list = sk::checklist(&map, false);
+    let failing = |m: &Value| sk::checklist(m, false).into_iter().filter(|c| !c.ok).map(|c| c.text).collect::<Vec<_>>();
+    // the lobby lists every map that is no campaign map and has no mission.json (engine #967: `skirmish` is no longer read)
+    assert!(list.iter().any(|c| c.ok && c.text.contains("not a campaign map")));
+    assert!(!sk::lists_and_starts(&map, false));
     assert!(failing(&map).iter().any(|t| t.contains("no players")), "{:?}", failing(&map));
     map["players"] = json!([doc::new_player("A", 0, [0.0, 0.0, 0.0])]);
     map["players"][0]["playable"] = json!(true);
@@ -119,11 +110,16 @@ fn the_checklist_says_why_a_map_does_not_list() {
     assert!(failing(&map).iter().any(|t| t.contains("no entry of `ships` names it")), "{:?}", failing(&map));
     map["assemble"] = json!(true);
     map["teams"] = json!([doc::new_team("T1"), doc::new_team("T2")]);
-    assert!(sk::lists_and_starts(&map), "{:?}", failing(&map));
+    assert!(sk::lists_and_starts(&map, false), "{:?}", failing(&map));
     assert!(authoring::lobby_check(&map).problems.is_empty());
+    // a campaign map, or a folder with a mission.json, is not listed
+    assert!(!sk::lists_and_starts(&map, true) && failing(&map).is_empty());
+    map["campaign"] = json!(true);
+    assert!(failing(&map).iter().any(|t| t.contains("not a campaign map")) && !sk::lists_and_starts(&map, false));
+    map["campaign"] = json!(false);
     // the same team: no opponent
     map["players"][1]["team"] = json!(0);
-    assert!(!authoring::lobby_check(&map).opponent && !sk::lists_and_starts(&map));
+    assert!(!authoring::lobby_check(&map).opponent && !sk::lists_and_starts(&map, false));
     // teamless players fight each other
     map["players"][0]["team"] = json!(-1);
     map["players"][1]["team"] = json!(-1);
@@ -136,7 +132,7 @@ fn the_checklist_says_why_a_map_does_not_list() {
 // ---- the whole map, built in the editor ----
 
 /// Builds map `duel` the way a user does: a new map (listed, open, two playable players on two teams), its teams and players
-/// renamed, a start moved, an end rule. Nothing from the import.
+/// renamed, a start moved, a script with an end rule. Nothing from the import.
 fn build_duel(p: &mut Project) {
     new_map(p, "duel").unwrap();
     for (i, (team, player)) in [("Team A", "Alpha"), ("Team B", "Beta")].into_iter().enumerate() {
@@ -144,8 +140,12 @@ fn build_duel(p: &mut Project) {
         set_field(p, "duel", i, PlayerField::Name, json!(player)).unwrap();
     }
     set_start(p, "duel", 1, [250.0, 0.0]).unwrap();
-    let rule = sk::add_victory_rule(p, "duel").unwrap();
-    sk::set_victory_winner(p, "duel", rule, Some("Team A")).unwrap();
+    let schema = sf::Schema::engine();
+    let rule = sk::add_rule(p, "duel").unwrap();
+    sk::add_item(p, "duel", rule, true, sf::new_item(schema.find(true, "Skirmish Game Complete").unwrap())).unwrap();
+    for action in ["Remaining Team Wins", "End Game"] {
+        sk::add_item(p, "duel", rule, false, sf::new_item(schema.find(false, action).unwrap())).unwrap();
+    }
 }
 
 #[test]
@@ -154,8 +154,8 @@ fn a_map_built_only_in_the_editor_passes_the_checklist_the_mod_check_and_the_eng
     let mut p = open(&assets, &m);
     build_duel(&mut p);
     let map = map_of(&p, "duel").clone();
-    assert!(sk::lists_and_starts(&map), "{:?}", sk::checklist(&map));
-    assert!(sk::checklist(&map).iter().all(|c| c.ok), "{:?}", sk::checklist(&map));
+    assert!(sk::lists_and_starts(&map, false), "{:?}", sk::checklist(&map, false));
+    assert!(sk::checklist(&map, false).iter().all(|c| c.ok), "{:?}", sk::checklist(&map, false));
     save(&mut p);
     // `--check-mod` as a library call: no errors in this mod
     let found = authoring::check_mod(&m, Some(&assets));
@@ -200,56 +200,25 @@ fn child_prints_the_engines_skirmish_list() {
     println!("T10ROWS{}", json!(openprocyon::menu::skirmish_maps()));
 }
 
-// ---- the end rules ----
+// ---- the campaign flag, the old end rules ----
 
 #[test]
-fn end_rules_are_edited_through_the_project_and_undo_follows() {
-    let (root, assets, m) = setup("victory");
+fn the_campaign_flag_is_a_step_and_an_old_victory_list_is_kept_as_it_is() {
+    let (root, assets, m) = setup("campaign");
     let mut p = open(&assets, &m);
     open_map(&mut p, "red").unwrap();
-    let first = sk::add_victory_rule(&mut p, "red").unwrap();
-    assert_eq!(first, 1);
-    sk::add_condition(&mut p, "red", 1, "Team has X points").unwrap();
-    sk::add_condition(&mut p, "red", 1, "Group Destroyed").unwrap();
-    sk::set_condition_field(&mut p, "red", 1, 2, "objects", Some(sk::parse_objects("12, 14, Convoy"))).unwrap();
-    sk::set_condition_field(&mut p, "red", 1, 1, "Points", Some(json!(250))).unwrap();
-    sk::set_victory_end(&mut p, "red", 1, true, "IDGS_WIN").unwrap();
-    sk::set_victory_end(&mut p, "red", 1, false, "IDGS_LOSE").unwrap();
-    let rule = &map_of(&p, "red")["victory"][1];
-    assert_eq!(rule["if"][2]["objects"], json!([12, 14, "Convoy"]));
-    assert_eq!(rule["if"][1], json!({"Type": "Team has X points", "Team Name": "T1", "Points": 250}));
-    assert_eq!((doc::victory_end(rule, true), doc::victory_end(rule, false)), (Some("IDGS_WIN"), Some("IDGS_LOSE")));
-    // a condition's Type changed makes it new; an unknown Type is refused
-    sk::set_condition_kind(&mut p, "red", 1, 2, "Enter Volume").unwrap();
-    assert!(map_of(&p, "red")["victory"][1]["if"][2]["polygon"].as_array().unwrap().len() >= 3);
-    assert!(sk::add_condition(&mut p, "red", 1, "Timer Condition").is_err());
-    sk::delete_condition(&mut p, "red", 1, 2).unwrap();
-    sk::delete_victory_rule(&mut p, "red", 0).unwrap();
-    assert_eq!(doc::victory_rules(map_of(&p, "red")).len(), 1);
-    // saved as a diff over the retail map: the mod's file extends it
+    assert_eq!((doc::campaign(map_of(&p, "red")), doc::victory_rules(map_of(&p, "red")).len()), (None, 1), "the old key still loads");
+    sk::set_campaign(&mut p, "red", true).unwrap();
+    assert_eq!(doc::campaign(map_of(&p, "red")), Some(true));
+    assert!(!authoring::lobby_check(map_of(&p, "red")).listed);
+    // saved as a diff over the retail map: the flag only, no end rules written
     save(&mut p);
     let file = read(&m, "maps/red/map.json");
-    assert_eq!(file["extends"], "red");
-    assert!(file.get("players").is_none(), "{file}");
-    // a fresh open reads what was saved
-    let mut q = open(&assets, &m);
-    open_map(&mut q, "red").unwrap();
-    assert_eq!(map_of(&q, "red")["victory"], map_of(&p, "red")["victory"]);
-    // undo walks back one step at a time
-    sk::delete_victory_rule(&mut p, "red", 0).unwrap();
-    assert!(doc::victory_rules(map_of(&p, "red")).is_empty());
+    assert_eq!((file["extends"].as_str(), file["campaign"].as_bool()), (Some("red"), Some(true)), "{file}");
+    assert!(file.get("victory").is_none() && file.get("players").is_none(), "{file}");
     p.undo();
-    assert_eq!(doc::victory_rules(map_of(&p, "red")).len(), 1);
+    assert_eq!(doc::campaign(map_of(&p, "red")), None);
     let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn text_forms_of_the_list_fields_round_trip() {
-    assert_eq!(sk::parse_objects("1, 2 ,Convoy,,"), json!([1, 2, "Convoy"]));
-    assert_eq!(sk::format_objects(&json!([1, 2, "Convoy"])), "1, 2, Convoy");
-    assert_eq!(sk::parse_polygon("0,0; 10,0; 5,8.5"), Some(json!([[0.0, 0.0], [10.0, 0.0], [5.0, 8.5]])));
-    assert_eq!(sk::parse_polygon("0,0; x,1"), None);
-    assert_eq!(sk::format_polygon(&sk::parse_polygon("0,0; 10,0; 5,8.5").unwrap()), "0,0; 10,0; 5,8.5");
 }
 
 // ---- script.json and media.json ----
@@ -269,7 +238,6 @@ fn script_and_media_are_created_on_first_use_and_nothing_before() {
     let rule = sk::add_rule(&mut p, "red").unwrap();
     sk::add_item(&mut p, "red", rule, true, json!({"Type": "World Initialize"})).unwrap();
     sk::add_item(&mut p, "red", rule, false, json!({"Type": "Team X Wins", "Team Name": "T1"})).unwrap();
-    sk::set_script_decides(&mut p, "red", true).unwrap();
     sk::add_media(&mut p, "red", MediaTable::Messages, "WIN_TEXT").unwrap();
     sk::set_media(&mut p, "red", MediaTable::Messages, "WIN_TEXT", None, Some(json!("Well fought."))).unwrap();
     sk::add_media(&mut p, "red", MediaTable::Speech, "HINT").unwrap();
@@ -277,7 +245,6 @@ fn script_and_media_are_created_on_first_use_and_nothing_before() {
     assert!(sk::add_media(&mut p, "red", MediaTable::Speech, "HINT").is_err(), "a repeated key is refused");
     assert!(sk::add_media(&mut p, "red", MediaTable::Speech, "  ").is_err());
     let script = sk::script_of(&p, "red").unwrap().clone();
-    assert!(doc::script_decides(&script));
     let media = sk::media_of(&p, "red").unwrap().clone();
     assert_eq!(media["messages"]["WIN_TEXT"], "Well fought.");
     assert_eq!(media_entries(&media, MediaTable::Speech), ["HINT"]);
@@ -288,7 +255,7 @@ fn script_and_media_are_created_on_first_use_and_nothing_before() {
     assert!(errors.is_empty(), "{errors:?}");
     save(&mut p);
     let saved = read(&m, "maps/red/script.json");
-    assert_eq!(saved["victory"], "script");
+    assert!(saved.get("victory").is_none(), "the editor writes no `victory`: {saved}");
     assert_eq!(saved["rules"][0]["actions"][0]["Type"], "Team X Wins");
     assert!(saved.get("extends").is_none(), "a new file is written whole: {saved}");
     assert_eq!(read(&m, "maps/red/media.json")["speech"]["HINT"]["text"], "Hold the line.");
@@ -297,12 +264,6 @@ fn script_and_media_are_created_on_first_use_and_nothing_before() {
     let errors: Vec<String> = found.iter().filter(|f| f.level == Level::Error).map(ToString::to_string).collect();
     assert!(errors.is_empty(), "{errors:?}");
 
-    // handing the end back to the map's rules removes the key and keeps the rules
-    sk::set_script_decides(&mut p, "red", false).unwrap();
-    assert!(!doc::script_decides(sk::script_of(&p, "red").unwrap()));
-    assert_eq!(doc::script_rules(sk::script_of(&p, "red").unwrap()).len(), 1);
-    p.undo();
-    assert!(doc::script_decides(sk::script_of(&p, "red").unwrap()));
     // a fresh open finds both files
     let mut q = open(&assets, &m);
     sk::open_documents(&mut q, "red").unwrap();
@@ -352,11 +313,14 @@ fn the_section_draws_for_a_map_with_and_without_script_and_changes_nothing() {
     let start = before(&rig);
     rig.settle();
     assert_eq!(before(&rig), start, "drawing is not an edit");
+    let shown = |rig: &common::Rig<(Project, sk::Panel)>, t: &str| rig.texts().iter().any(|d| d.text.contains(t));
+    assert!(shown(&rig, "Campaign map") && shown(&rig, "How the game ends"));
+    assert!(shown(&rig, "1 end rule under \"victory\": the game no longer reads them"), "the old list is said to be unread");
+    assert!(!shown(&rig, "Skirmish map") && !shown(&rig, "Script decides"), "the dead toggles are gone");
     let p = &mut rig.state_mut().0;
     let rule = sk::add_rule(p, "red").unwrap();
     sk::add_item(p, "red", rule, false, json!({"Type": "Team X Wins", "Team Name": "T1"})).unwrap();
     sk::add_media(p, "red", MediaTable::Speech, "HINT").unwrap();
-    sk::set_script_decides(p, "red", true).unwrap();
     let edited = before(&rig);
     rig.settle();
     assert_eq!(before(&rig), edited, "drawing is not an edit");
@@ -379,10 +343,9 @@ fn play_in_lobby_uses_the_lobby_launch_of_the_play_test() {
 #[test]
 fn the_checklist_has_the_engines_team_race_problem_on_an_open_map_and_new_teams_get_a_race() {
     let mut map = doc::new_map("m");
-    map["skirmish"] = json!(true);
     map["assemble"] = json!(true);
     map["teams"] = json!([{"name_id": "NAVY"}, doc::new_team("T2")]);
-    let race = |m: &Value| sk::checklist(m).into_iter().filter(|c| c.text.contains("has no `race`")).collect::<Vec<_>>();
+    let race = |m: &Value| sk::checklist(m, false).into_iter().filter(|c| c.text.contains("has no `race`")).collect::<Vec<_>>();
     let found = race(&map);
     assert!(found.len() == 1 && !found[0].ok && found[0].blocking && found[0].text.contains("NAVY"), "{found:?}");
     map["teams"][0]["race"] = json!(0);
@@ -416,8 +379,8 @@ fn play_in_lobby_asks_the_play_test_tab_for_the_map_with_the_lobby_settings() {
 /// What a play-test or the lobby needs of a map at once: listed, open, the engine's lobby check finds nothing (players, an opponent,
 /// each team's race), at least two playable players on distinct teams, at distinct starts.
 fn assert_plays(map: &Value) {
-    assert!(doc::skirmish(map) && doc::assemble(map), "listed and open: {map}");
-    assert!(sk::lists_and_starts(map), "{:?}", sk::checklist(map));
+    assert!(doc::campaign(map).is_none() && doc::assemble(map), "listed and open: {map}");
+    assert!(sk::lists_and_starts(map, false), "{:?}", sk::checklist(map, false));
     let lobby = authoring::lobby_check(map);
     assert!(lobby.listed && lobby.opponent && lobby.problems.is_empty(), "{lobby:?}");
     let playable: Vec<&Value> = doc::players(map).iter().filter(|x| doc::player_playable(x)).collect();
