@@ -143,12 +143,15 @@ fn any(description: String) -> Node {
     }
 }
 
-/// Whether `v` has the shape of `node` (for picking the variant of a [`Kind::OneOf`]): a listed value of an enum, an object whose keys
-/// the node's properties all list, a value of the node's JSON type.
+/// Whether `v` has the shape of `node` (for picking the variant of a [`Kind::OneOf`]): a listed value of an enum, an object that has
+/// every property the node does not let be left out and whose keys the node's properties all list with values of their shape, a value
+/// of the node's JSON type.
 fn fits(node: &Node, v: &Value) -> bool {
     match &node.kind {
         Kind::Enum(values) => values.contains(v),
-        Kind::Object { props } => v.as_object().is_some_and(|m| m.keys().all(|k| props.iter().any(|(p, _)| p == k))),
+        Kind::Object { props } => v.as_object().is_some_and(|m| {
+            props.iter().all(|(k, p)| p.optional || m.contains_key(k)) && m.iter().all(|(k, x)| props.iter().any(|(p, n)| p == k && ((n.optional && x.is_null()) || fits(n, x))))
+        }),
         Kind::Map { .. } => v.is_object(),
         Kind::Array { .. } => v.is_array(),
         Kind::OneOf(variants) => variants.iter().any(|n| fits(n, v)),
@@ -683,7 +686,9 @@ mod tests {
         assert_eq!(variants.len(), 3);
         assert_eq!((at.default.clone(), at.optional), (Some(json!("apex")), true));
         assert_eq!([json!("apex"), json!({"time": 1.0}), json!({"distance": 30})].map(|v| at.fitting(&v)), [Some(0), Some(1), Some(2)]);
-        assert_eq!((at.fitting(&json!("never")), at.fitting(&json!({"time": 1, "x": 2}))), (None, None));
+        for other in [json!("never"), json!({"time": 1, "x": 2}), json!({}), json!({"time": "x"})] {
+            assert_eq!(at.fitting(&other), None, "{other}: no shape, shown as raw JSON");
+        }
         assert_eq!([new_value(&variants[1]), new_value(&variants[2])], [json!({"time": 0.0}), json!({"distance": 0.0})]);
         assert_eq!(new_value(bullet.at("/cluster/0").unwrap()), json!({"bullet": ""}), "a new separation has the key it needs");
         assert_eq!(new_value(bullet.at("/gravity").unwrap()), json!({"radius": 0.0, "duration": 0.0}));

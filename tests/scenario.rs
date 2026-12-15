@@ -324,15 +324,15 @@ fn form_edits(p: &mut Project, table: Table, name: &str, edits: &[Edit]) {
 /// The canister weapon of `mods/canister-shot` (the engine's example of a `cluster` list), made in the Weapons tab of `p`, whose
 /// game has the entries that mod names (`Gun_CannonBall_Heavy`, `Bullet_CannonBall_Heavy`, `Bullet_CannonBall_Light`): a bullet
 /// based on the heavy cannonball whose shell bursts a second after firing into a level fan of seven light ones, and a gun based on
-/// the heavy cannon firing it. Each separation field is set the way its form widget sets it: "Add item" on the list (the item's
-/// schema default), the shape and the moment picked from the schema's choices, the numbers typed. Not saved.
+/// the heavy cannon firing it. Each separation field is set the way its form widget sets it: "Add item" on the list (a new item of the
+/// schema, the key it needs in it), the shape and the moment picked from the schema's choices, the numbers typed. Not saved.
 fn make_canister(p: &mut Project) {
     use openprocyon_editor::form::model::{self, Kind, Node};
     let schema = Node::from_schema(&w::form_schema(Table::Bullets));
     new_weapon(p, Table::Bullets, "Bullet_Canister", "Bullet_CannonBall_Heavy");
     // "Add item" on the empty list, then the separation's fields
     let item = schema.at("/cluster/0").unwrap();
-    form_edits(p, Table::Bullets, "Bullet_Canister", &model::array_add("/cluster", None, model::default_value(item)));
+    form_edits(p, Table::Bullets, "Bullet_Canister", &model::array_add("/cluster", None, model::new_value(item)));
     let Kind::Enum(shapes) = &schema.at("/cluster/0/shape").unwrap().kind else { panic!("the shape is a choice") };
     let fan = shapes.iter().find(|s| *s == "fan").expect("the schema offers a fan").clone();
     let at = schema.at("/cluster/0/at").unwrap();

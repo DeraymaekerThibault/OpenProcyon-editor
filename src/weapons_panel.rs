@@ -257,6 +257,8 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
     let (classes, maps) = (crate::ships_panel::project_ship_ids(project), project.own_map_ids());
     let found = weapon_users_among(&project.root, &read, &classes, &maps, wt, name);
     let last = |ptr: &str| tokens(ptr).last().cloned().unwrap_or_default();
+    // the bullets as the game reads them (`extends` resolved), for how a bullet splits into this one; read only when one does
+    let bullets_read = if found.iter().any(|u| u.kind == K::Cluster) { project.table(Table::Bullets.rel()) } else { Value::Null };
     let mission = |file: &str, id: &str| if file.ends_with("script.json") { format!("The skirmish script of map {id}") } else { format!("Mission {id}") };
     let mut out: Vec<String> = vec![];
     let mut mounts: Vec<(String, Vec<String>)> = vec![];
@@ -284,10 +286,18 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
             K::Mine => format!("Map {} lays it as a mine", u.owner),
             K::RuleMine => format!("{} lays it as mines (a Place Mines action)", mission(&u.file, &u.owner)),
             K::Extends => format!("{} {} is based on it", capitalised(table.word()), u.owner),
-            // a `cluster` entry names it; else the bullet's `kind` NovaMortar splits into it with no `cluster` list (the engine's
-            // pointer is then the bullet's entry)
-            K::Cluster if u.pointer.ends_with("/bullet") => format!("Bullet {} splits into it (its cluster list)", u.owner),
-            K::Cluster => format!("Bullet {} splits into it (its kind NovaMortar, which has no cluster list)", u.owner),
+            // a `cluster` entry names it (written in the bullet, or inherited from the bullet it is based on: the engine's pointer is
+            // then the entry); else the bullet's `kind` NovaMortar splits into it, as it has no `cluster` list
+            K::Cluster => {
+                let how = if u.pointer.ends_with("/bullet") {
+                    "its cluster list"
+                } else if bullets_read.get(&u.owner).is_some_and(|b| b.get("cluster").is_some_and(Value::is_array)) {
+                    "the cluster list of the bullet it is based on"
+                } else {
+                    "its kind NovaMortar, which has no cluster list"
+                };
+                format!("Bullet {} splits into it ({how})", u.owner)
+            }
             K::ComputerGuns => "The computer captains' gun list (data/ai/weapons.json) names it".to_string(),
         };
         if !out.contains(&line) {
@@ -360,9 +370,19 @@ pub fn gun_fills(guns: &Value, bullets: &Value, name: &str) -> Vec<(String, Valu
         .collect()
 }
 
-/// What [`gun_fills`] is memoised by: the project's cache key (any edit), or with no mod open the import's two tables (their
-/// addresses: [`crate::ships_panel::retail_file`] reads a table again only when the file changes); and the gun.
-type FillsKey = (Option<crate::project::CacheKey>, usize, usize, String);
+/// What [`gun_fills`] is memoised by: the project's cache key (any edit), or with no mod open the import's two tables (the same
+/// [`crate::ships_panel::retail_file`] reads, which it reads again only when the file changes); and the gun.
+type FillsKey = (Option<crate::project::CacheKey>, Option<Same>, Option<Same>, String);
+
+/// A table read by [`crate::ships_panel::retail_file`], equal only to the same read (held, so its address is not reused).
+#[derive(Clone)]
+struct Same(std::rc::Rc<Value>);
+
+impl PartialEq for Same {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// [`gun_fills`] memoised by `key`: the form asks every frame.
 fn gun_fills_memo(key: FillsKey, guns: &Value, bullets: &Value) -> Vec<(String, Value)> {
@@ -738,7 +758,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     let pointer = st.focus.take();
                     let hidden = hidden_fields(table, entry);
                     let derived = match (table, project.doc(Table::Bullets.rel())) {
-                        (Table::Guns, Some(b)) => gun_fills_memo((Some(project.cache_key()), 0, 0, name.clone()), &doc.edited, &b.edited),
+                        (Table::Guns, Some(b)) => gun_fills_memo((Some(project.cache_key()), None, None, name.clone()), &doc.edited, &b.edited),
                         _ => vec![],
                     };
                     let ctx = crate::form::FormCtx {
@@ -885,7 +905,7 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
                 ui.strong(&name);
                 let pointer = st.focus.take();
                 let derived = match (table, crate::ships_panel::retail_file(import, Table::Bullets.rel())) {
-                    (Table::Guns, Ok(b)) => gun_fills_memo((None, std::rc::Rc::as_ptr(&doc) as usize, std::rc::Rc::as_ptr(&b) as usize, name.clone()), &doc, &b),
+                    (Table::Guns, Ok(b)) => gun_fills_memo((None, Some(Same(doc.clone())), Some(Same(b.clone())), name.clone()), &doc, &b),
                     _ => vec![],
                 };
                 // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"

@@ -444,7 +444,7 @@ impl<'a> St<'a> {
                     && item_node.is_some()
                     && crate::layout::add_if(ui, max.is_none_or(|m| len < m), "The list is full: remove an item first.", egui::Button::new("Add item")).clicked()
                 {
-                    let item = item_node.map_or(Value::Null, model::default_value);
+                    let item = item_node.map_or(Value::Null, model::new_value);
                     self.out.extend(model::array_add(ptr, value, item));
                 }
             }
@@ -464,7 +464,7 @@ impl<'a> St<'a> {
             let enter = crate::layout::entered(ui, &r);
             let why = if name.is_empty() { "Type the new entry's name in the box first." } else { "An entry of that name exists already: type another." };
             if crate::layout::add_if(ui, free, why, egui::Button::new("Add")).clicked() || (enter && free) {
-                self.out.extend(model::map_add(ptr, value, &name, model::default_value(vnode)));
+                self.out.extend(model::map_add(ptr, value, &name, model::new_value(vnode)));
                 ui.data_mut(|d| d.remove_temp::<String>(key));
             }
         });
@@ -504,11 +504,15 @@ impl<'a> St<'a> {
                     }
                     (None, None) => {
                         let derived = self.derived_at(ptr);
-                        if let Some(h) = unset_hover(node) {
-                            ui.weak(derived_text(node, derived)).on_hover_text(h);
+                        let filled = derived.is_some() || node.default_from.is_some();
+                        if filled {
+                            let r = ui.weak(derived_text(node, derived));
+                            if let Some(h) = unset_hover(node) {
+                                r.on_hover_text(h);
+                            }
                         }
                         if !matches!(node.kind, Kind::Object { .. }) {
-                            if node.default_from.is_none() {
+                            if !filled {
                                 ui.weak("not set");
                             }
                             if ui.button("Set").on_hover_text(set_hover(derived)).clicked() {
@@ -568,11 +572,12 @@ impl<'a> St<'a> {
         let doc = self.doc;
         let Some(arr) = doc.pointer(parent) else { return };
         let len = arr.as_array().map_or(0, Vec::len);
-        let min = match self.root.at(parent).map(|n| &n.kind) {
-            Some(Kind::Array { min, .. }) => min.unwrap_or(0),
-            _ => 0,
+        // the fixed first part (`prefixItems`) keeps its places: a free item moves only among the free ones
+        let (min, first) = match self.root.at(parent).map(|n| &n.kind) {
+            Some(Kind::Array { min, prefix, .. }) => (min.unwrap_or(0), prefix.len()),
+            _ => (0, 0),
         };
-        if crate::layout::add_if(ui, i > 0, "Already first.", egui::Button::new("Up")).clicked() {
+        if crate::layout::add_if(ui, i > first, "Already first.", egui::Button::new("Up")).clicked() {
             self.out.extend(model::array_move(parent, arr, i, -1));
         }
         if crate::layout::add_if(ui, i + 1 < len, "Already last.", egui::Button::new("Down")).clicked() {
@@ -622,10 +627,12 @@ impl<'a> St<'a> {
                 }
                 None => {
                     let derived = self.derived_at(ptr);
-                    let shown = match (inherited, &node.default) {
-                        (Some(v), _) => format!("{} (parent)", brief(v)),
-                        (None, Some(d)) => format!("{} (default)", brief(d)),
-                        (None, None) => derived_text(node, derived),
+                    // the value Set writes, in the same order: the parent's, the engine's fill-in, the schema's default
+                    let shown = match (inherited, derived, &node.default) {
+                        (Some(v), _, _) => format!("{} (parent)", brief(v)),
+                        (None, Some(_), _) => derived_text(node, derived),
+                        (None, None, Some(d)) => format!("{} (default)", brief(d)),
+                        (None, None, None) => unset_text(node),
                     };
                     if self.missing(ptr) {
                         let shown = match (inherited, &node.default) {
@@ -767,7 +774,10 @@ impl<'a> St<'a> {
                             }
                             self.editor(ui, p, &cp, x);
                         }
-                        Some(_) => {}
+                        Some(x) => {
+                            ui.label(shown(k, p, Slot::Field));
+                            self.raw(ui, &cp, x);
+                        }
                         None => {
                             if ui.small_button(format!("Set {}", shown(k, p, Slot::Field))).clicked() {
                                 self.out.push(Edit::set(cp, model::new_value(p)));
@@ -1486,6 +1496,17 @@ mod tests {
     }
 
     #[test]
+    fn add_item_on_a_bullets_cluster_starts_a_separation_with_the_key_it_needs() {
+        use egui_kittest::kittest::Queryable;
+        let bullets = crate::weapons_panel::entry_schema(&schema("bullets.schema.json"));
+        let mut h = form_harness(bullets, json!({"cluster": []}), "/cluster", vec![]);
+        h.run();
+        h.get_by_label("Add item").click();
+        h.run();
+        assert_eq!(h.state().0["cluster"], json!([{"bullet": ""}]));
+    }
+
+    #[test]
     fn a_separation_shows_the_bullet_it_needs_even_unset_and_a_fixed_list_names_its_parts() {
         let bullets = crate::weapons_panel::entry_schema(&schema("bullets.schema.json"));
         let t = painted(&bullets, &json!({"cluster": [{}]}), &alone(Some("/cluster/0"), &[]));
@@ -1815,7 +1836,7 @@ fn fill_words(from: &str) -> String {
 fn unset_hover(node: &Node) -> Option<String> {
     node.default_from
         .as_ref()
-        .map(|from| format!("Left out, the engine derives this value when it loads the ship (x-default-from: {from}). Set writes the key, to use your own value instead."))
+        .map(|from| format!("Left out, the engine derives this value when it loads the file (x-default-from: {from}). Set writes the key, to use your own value instead."))
 }
 
 /// The hover text of a required field's label.
