@@ -494,44 +494,15 @@ pub fn set_primary(project: &mut Project, id: &str, index: usize, on: bool) -> R
 
 // ---- the form ----
 
-/// The ship type dropdown: a filter box above the list (like the scenery picker; the popup stays open for a click in the box and
-/// closes on a pick or a click outside). Returns the type picked this frame.
-fn type_picker(ui: &mut egui::Ui, id: egui::Id, current: &str, types: &[String]) -> Option<String> {
-    type_picker_in(ui, id, current, types, egui::ComboBox::from_id_salt(id))
-}
-
-/// [`type_picker`] in a box `width` wide that cuts a longer type name, for a toolbar row (the Maps tab's "Add ship").
-pub(crate) fn type_picker_fixed(ui: &mut egui::Ui, id: egui::Id, current: &str, types: &[String], width: f32) -> Option<String> {
-    crate::layout::fixed_width(ui, width, |ui| type_picker_in(ui, id, current, types, egui::ComboBox::from_id_salt(id).width(width).truncate()))
-}
-
-fn type_picker_in(ui: &mut egui::Ui, id: egui::Id, current: &str, types: &[String], combo: egui::ComboBox) -> Option<String> {
-    let mut picked = None;
-    let filter_id = id.with("filter");
-    combo.selected_text(if current.is_empty() { "(no type)" } else { current }).close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
-        let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
-        let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("filter").desired_width(160.0));
-        if r.changed() {
-            ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
-        }
-        // Focused the frame the popup opens (it was not drawn the frame before), so typing filters at once.
-        let (seen_id, now) = (id.with("seen"), ui.ctx().cumulative_pass_nr());
-        if ui.data(|d| d.get_temp::<u64>(seen_id)).is_none_or(|last| now > last + 2) {
-            r.request_focus();
-        }
-        ui.data_mut(|d| d.insert_temp(seen_id, now));
-        let needle = filter.trim().to_lowercase();
-        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-            // the order of `types` is kept: ships, then bases, then the rest
-            for t in types.iter().filter(|t| needle.is_empty() || t.to_lowercase().contains(&needle)) {
-                if ui.selectable_label(t == current, t).clicked() {
-                    picked = Some(t.clone());
-                    ui.close();
-                }
-            }
-        });
-    });
-    picked
+/// The ship type picker ([`crate::picker`], in the order of `types`: ships, then bases, then the rest), `width` wide when given (a
+/// toolbar row: the Maps tab's "Add ship"). Returns the type picked this frame.
+pub(crate) fn type_picker(ui: &mut egui::Ui, id: egui::Id, current: &str, types: &[String], width: Option<f32>) -> Option<String> {
+    let mut picker = crate::picker::Picker::new(id).hint("filter");
+    if let Some(w) = width {
+        picker = picker.width(w);
+    }
+    let text = if current.is_empty() { "(no type)" } else { current };
+    picker.show(ui, text, current, || types.iter().map(crate::picker::Item::new).collect()).1
 }
 
 /// A text box that keeps what is typed until it loses focus; returns the text then when it changed.
@@ -694,7 +665,7 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
                 }
                 ui.weak("Type");
                 let ty = mdoc::ship_type(s).unwrap_or("");
-                if let Some(t) = type_picker(ui, egui::Id::new(("ship_type", &id, i)), ty, &types) {
+                if let Some(t) = type_picker(ui, egui::Id::new(("ship_type", &id, i)), ty, &types, None) {
                     ops.push(Op::ShipType(i, t));
                 }
                 if unknown_type(&classes, ty) {

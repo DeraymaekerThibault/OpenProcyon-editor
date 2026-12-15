@@ -915,7 +915,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         });
     });
     // the list as it is on screen, filter included: the next selection must be one the user sees
-    let shown: Vec<String> = rows.into_iter().map(|r| r.id).filter(|id| crate::entity_list::passes(&st.filter, id)).collect();
+    let shown = crate::picker::filter_ids(rows.into_iter().map(|r| r.id), &st.filter);
     delete_window(ui.ctx(), st, ps, &shown);
 }
 
@@ -973,7 +973,7 @@ fn list_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
     // the filter box above the list (40 px: entity_list's filter row and gaps), and the sections below it at their last height:
     // an opened section pushes the list up (one frame late, while it opens)
     let list_height = (height - (ui.cursor().top() - top) - 40.0 - st.below_list).max(120.0);
-    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), list_height, menu) {
+    match crate::entity_list::show(ui, "ship-list", &list, &mut st.filter, st.selected.as_deref(), crate::entity_list::Height::Fill(list_height), menu) {
         Some(crate::entity_list::Act::Select(id)) => {
             st.selected = Some(id);
             st.focus = None;
@@ -1203,13 +1203,12 @@ fn fixed_guns_section(ui: &mut egui::Ui, fixed: &[(String, String)], edit: &mut 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {
     ui.horizontal(|ui| {
         ui.label("Against");
-        let shown = if st.compare_with.is_empty() { "its base (the original or the parent)".to_string() } else { st.compare_with.clone() };
-        egui::ComboBox::from_id_salt("compare-with").selected_text(shown).show_ui(ui, |ui| {
-            ui.selectable_value(&mut st.compare_with, String::new(), "its base (the original or the parent)");
-            for other in ids.iter().filter(|o| *o != id) {
-                ui.selectable_value(&mut st.compare_with, other.clone(), other);
-            }
-        });
+        const BASE: &str = "its base (the original or the parent)";
+        let shown = if st.compare_with.is_empty() { BASE } else { st.compare_with.as_str() };
+        let picker = crate::picker::Picker::new(egui::Id::new("compare-with")).none(BASE);
+        if let (_, Some(p)) = picker.show(ui, shown, &st.compare_with, || ids.iter().filter(|o| *o != id).map(crate::picker::Item::new).collect()) {
+            st.compare_with = p;
+        }
     });
     let other = reference_ship(project, doc, &st.compare_with);
     match other {
@@ -1260,12 +1259,11 @@ fn new_ship_ui(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State,
                 // the original Duplicate was asked on (a base, an asteroid, ...): fixed
                 ui.label(&st.new_parent);
             } else {
-                let shown = if st.new_parent.is_empty() { "(pick a ship)".to_string() } else { st.new_parent.clone() };
-                egui::ComboBox::from_id_salt("new-ship-parent").selected_text(shown).show_ui(ui, |ui| {
-                    for id in listing.iter().filter(|i| ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))) {
-                        ui.selectable_value(&mut st.new_parent, id.clone(), id);
-                    }
-                });
+                let shown = if st.new_parent.is_empty() { "(pick a ship)" } else { st.new_parent.as_str() };
+                let ships = || listing.iter().filter(|i| ps.project.as_ref().is_none_or(|p| is_ship_class(p, i))).map(crate::picker::Item::new).collect();
+                if let (_, Some(p)) = crate::picker::Picker::new(egui::Id::new("new-ship-parent")).show(ui, shown, &st.new_parent, ships) {
+                    st.new_parent = p;
+                }
             }
             let why_not = refusal.clone().or_else(|| st.new_parent.is_empty().then(|| "Pick the ship to base it on first.".to_string()));
             if crate::layout::add_unless(ui, why_not.as_deref(), egui::Button::new("Create")).clicked()
@@ -1772,7 +1770,7 @@ mod tests {
         let (mut view, mut link) = (ShipView::default(), Linked::default());
         load_by_id(Some(&mut p), Some(&assets), "Ship_A", &mut view, &mut link).unwrap();
         assert_eq!((view.guns["G2"]["visual"].as_str(), view.guns["G2"]["Mount Type"].as_str()), (Some("Mortar_A"), Some("Heavy Mount")), "resolved: #78");
-        let choices = crate::ship_view::guns::gun_choices(&view.guns, &view.guns_base, "");
+        let choices = crate::ship_view::guns::gun_choices(&view.guns, &view.guns_base);
         let got: Vec<(&str, &str, &str)> = choices.iter().map(|c| (c.name.as_str(), c.mount_type.as_str(), c.tag)).collect();
         assert_eq!(got, [("G1", "Heavy Mount", ""), ("G2", "Heavy Mount", "added")], "the original stays unchanged, the new one is added");
         assert_eq!(project_guns(&p)["G2"]["visual"], "Mortar_A", "the form's fixed-mount list reads the same table");

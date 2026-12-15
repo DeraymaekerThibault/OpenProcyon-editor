@@ -1,7 +1,10 @@
 //! The list of a tab's entries (ships, guns, bullets): a filter box, one row per entry with its layer tag and the unsaved mark, the
-//! selection, and a row menu (right click) with Duplicate. One component, so every list looks and behaves the same.
+//! selection, and a row menu (right click) with Duplicate. The rows are a [`crate::picker`] list. One component, so every list looks and behaves the same.
 
+use crate::picker::{Item, Picker};
 use bevy_egui::egui;
+
+pub use crate::picker::Height;
 
 /// One entry of the list.
 pub struct Row<'a> {
@@ -33,60 +36,50 @@ pub enum Act {
     Delete(String),
 }
 
-/// Whether `id` passes the filter: every word of it appears in the id, case ignored.
-pub fn passes(filter: &str, id: &str) -> bool {
-    let id = id.to_lowercase();
-    filter.split_whitespace().all(|w| id.contains(&w.to_lowercase()))
-}
-
 /// The first of `<from><sep>copy`, `<from><sep>copy2`, ... that `taken` does not have.
 pub fn copy_name(from: &str, sep: &str, taken: &[&str]) -> String {
     (1..).map(|n| if n == 1 { format!("{from}{sep}copy") } else { format!("{from}{sep}copy{n}") }).find(|c| !taken.contains(&c.as_str())).expect("a free name exists")
 }
 
-/// Draws the filter box and the rows in a scroll area `height` high, with the row menu `menu` (see [`Menu`]). The selection is the
-/// caller's (it changes with [`Act::Select`]).
-pub fn show(ui: &mut egui::Ui, salt: &str, rows: &[Row], filter: &mut String, selected: Option<&str>, height: f32, menu: Menu) -> Option<Act> {
+/// Draws the filter box and the rows (a [`crate::picker`] list) at `height`, with the row menu `menu` (see [`Menu`]). The
+/// selection is the caller's (it changes with [`Act::Select`]).
+pub fn show(ui: &mut egui::Ui, salt: &str, rows: &[Row], filter: &mut String, selected: Option<&str>, height: Height, menu: Menu) -> Option<Act> {
     let mut act = None;
     ui.horizontal(|ui| {
         ui.label("Filter");
         ui.add(egui::TextEdit::singleline(filter).hint_text("part of a name"));
     });
-    let shown: Vec<&Row> = if filter.trim().is_empty() { rows.iter().collect() } else { rows.iter().filter(|r| passes(filter, r.id)).collect() };
-    let area = egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink([false, false]);
-    if shown.is_empty() {
-        area.show(ui, |ui| {
-            ui.weak(if rows.is_empty() { "Nothing here yet." } else { "Nothing matches the filter." });
-        });
-    } else {
-        // only the rows in view are laid out: a large mod lists hundreds of entries, and this runs every frame
-        let row_h = ui.spacing().interact_size.y; // without the spacing, as show_rows wants
-        area.show_rows(ui, row_h, shown.len(), |ui, range| {
-            for r in &shown[range] {
-                let mark = if r.unsaved { format!("{} ", crate::theme::UNSAVED_MARK) } else { String::new() };
-                let resp = ui.selectable_label(selected == Some(r.id), format!("{mark}{}  [{}]", r.id, r.tag));
-                if resp.clicked() {
-                    act = Some(Act::Select(r.id.to_string()));
-                }
-                let delete = menu.delete.filter(|_| r.deletable);
-                if menu.duplicate.is_some() || delete.is_some() {
-                    resp.context_menu(|ui| {
-                        if let Some(hover) = menu.duplicate
-                            && ui.button("Duplicate").on_hover_text(hover).clicked()
-                        {
-                            act = Some(Act::Duplicate(r.id.to_string()));
-                            ui.close();
-                        }
-                        if let Some(label) = delete
-                            && ui.button(label).on_hover_text("Remove it from the mod: a window lists what goes and asks first").clicked()
-                        {
-                            act = Some(Act::Delete(r.id.to_string()));
-                            ui.close();
-                        }
-                    });
-                }
+    let items: Vec<Item> = rows
+        .iter()
+        .map(|r| {
+            let mark = if r.unsaved { format!("{} ", crate::theme::UNSAVED_MARK) } else { String::new() };
+            Item::new(r.id).label(format!("{mark}{}  [{}]", r.id, r.tag))
+        })
+        .collect();
+    let picker = Picker::new(egui::Id::new(salt)).empty("Nothing here yet.");
+    let picked = picker.list(ui, &items, filter, selected, height, |item, resp| {
+        let deletable = rows.iter().any(|r| r.id == item.id && r.deletable);
+        let delete = menu.delete.filter(|_| deletable);
+        if menu.duplicate.is_none() && delete.is_none() {
+            return;
+        }
+        resp.context_menu(|ui| {
+            if let Some(hover) = menu.duplicate
+                && ui.button("Duplicate").on_hover_text(hover).clicked()
+            {
+                act = Some(Act::Duplicate(item.id.clone()));
+                ui.close();
+            }
+            if let Some(label) = delete
+                && ui.button(label).on_hover_text("Remove it from the mod: a window lists what goes and asks first").clicked()
+            {
+                act = Some(Act::Delete(item.id.clone()));
+                ui.close();
             }
         });
+    });
+    if let Some(id) = picked {
+        act = Some(Act::Select(id));
     }
     if !rows.is_empty() {
         match (menu.duplicate.is_some(), menu.delete.is_some() && rows.iter().any(|r| r.deletable)) {
@@ -104,14 +97,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_filter_keeps_ids_with_every_word_case_ignored() {
-        assert!(passes("", "Ship_Test"));
-        assert!(passes("ship test", "Ship_Test"));
-        assert!(passes("TEST", "Ship_Test"));
-        assert!(!passes("ship frigate", "Ship_Test"));
-    }
-
-    #[test]
     fn a_copy_gets_the_first_free_name() {
         assert_eq!(copy_name("Gun", " ", &[]), "Gun copy");
         assert_eq!(copy_name("Gun", " ", &["Gun copy"]), "Gun copy2");
@@ -124,7 +109,7 @@ mod tests {
         let rows = [Row { id: "Alpha", tag: "original", unsaved: false, deletable: false }, Row { id: "Beta", tag: "added", unsaved: true, deletable: true }];
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 300.0)).build_ui_state(
             |ui, (filter, acts): &mut (String, Vec<Act>)| {
-                if let Some(a) = show(ui, "t", &rows, filter, None, 200.0, Menu { duplicate: Some("Copy it"), delete: Some("Delete it...") }) {
+                if let Some(a) = show(ui, "t", &rows, filter, None, Height::Fill(200.0), Menu { duplicate: Some("Copy it"), delete: Some("Delete it...") }) {
                     acts.push(a);
                 }
             },

@@ -5,7 +5,7 @@
 //! Every marker the canvas draws stands for one entry, a [`Ref`] (array and index); the canvas knows only the marker's number, its
 //! place in [`Scene::refs`]. A scene is rebuilt from the document every frame, so undo, redo and an outside change show at once.
 
-use super::catalogue::{Catalogue, SceneryType};
+use super::catalogue::SceneryType;
 use super::doc::{self, Array};
 use super::project::Change;
 use crate::map_edit::canvas::{MarkerIn, MarkerKind};
@@ -293,12 +293,6 @@ pub fn placement_pos(cursor: [f32; 2], scene: &Scene, snap: &SnapSettings) -> [f
     snap_position(cursor, &others, snap).pos
 }
 
-/// The scenery types whose name (or scene) contains `filter`, ignoring case; all of them for an empty filter.
-pub fn filtered_types<'a>(cat: &'a Catalogue, filter: &str) -> Vec<&'a SceneryType> {
-    let f = filter.trim().to_lowercase();
-    cat.scenery.iter().filter(|t| f.is_empty() || t.name.to_lowercase().contains(&f) || t.scenes.iter().any(|s| s.to_lowercase().contains(&f))).collect()
-}
-
 /// A new scenery object of `ty` at (x, y): `type`, its usual `scene` when the catalogue knows one, `pos` and an upright `rot`. The
 /// id is the project's to give ([`super::project::add_entry`]). z 0 is the sailing plane and an upright `rot` places a model as no
 /// `rot` does (checked in the engine for format 1, OpenProcyon#852); z stays free to change.
@@ -365,6 +359,7 @@ pub fn describe(map: &Value, scene: &Scene, sel: &Selection, dz: f64) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::catalogue::Catalogue;
     use bevy_egui::egui::pos2;
 
     fn map() -> Value {
@@ -544,13 +539,9 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_filter_and_the_new_entry() {
+    fn a_new_entry_of_a_type() {
         let ty = |n: &str, s: &[&str]| SceneryType { name: n.into(), scenes: s.iter().map(|x| x.to_string()).collect(), ..Default::default() };
         let cat = Catalogue { scenery: vec![ty("Island04", &["Isle_Big"]), ty("Rock", &[]), ty("Island05", &[])], ..Default::default() };
-        assert_eq!(filtered_types(&cat, "").len(), 3);
-        assert_eq!(filtered_types(&cat, "isl").iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Island04", "Island05"]);
-        assert_eq!(filtered_types(&cat, "BIG").len(), 1, "the scene name matches too");
-        assert!(filtered_types(&cat, "zzz").is_empty());
         let e = scenery_entry(&cat.scenery[0], [12.5, -30.0]);
         assert_eq!(e["type"], "Island04");
         assert_eq!(e["scene"], "Isle_Big");

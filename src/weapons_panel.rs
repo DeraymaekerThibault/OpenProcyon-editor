@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::edit::{Edit, escape, tokens};
 use crate::form::FieldNote;
+use crate::picker::{Item, Picker};
 use crate::project::{Doc, Project};
 use crate::project_panel::{self, Focus};
 
@@ -609,7 +610,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             let hover = "A new entry based on this one: fills the new-entry row below with a free name to change, and New makes it. It inherits every value, and only what you change in it is saved";
             let delete = format!("Delete {}...", table.word());
             let menu = crate::entity_list::Menu { duplicate: Some(hover), delete: Some(&delete) };
-            match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), (height - 200.0).max(120.0), menu) {
+            match crate::entity_list::show(ui, "weapon-list", &list, &mut st.filter, st.selected.as_deref(), crate::entity_list::Height::Fill((height - 200.0).max(120.0)), menu) {
                 Some(crate::entity_list::Act::Select(name)) => {
                     st.selected = Some(name);
                     st.focus = None;
@@ -646,13 +647,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
             ui.horizontal_wrapped(|ui| {
                 ui.label(&parent_word).on_hover_text(&parent_hover);
                 let current = st.new_parents[table as usize].clone();
-                egui::ComboBox::from_id_salt(("new-parent", table as usize)).selected_text(if current.is_empty() { "(pick one)" } else { current.as_str() }).show_ui(ui, |ui| {
-                    for c in &choices {
-                        if ui.selectable_label(*c == current, c).clicked() {
-                            st.new_parents[table as usize] = c.clone();
-                        }
-                    }
-                });
+                let shown = if current.is_empty() { "(pick one)" } else { current.as_str() };
+                if let (_, Some(p)) = Picker::new(egui::Id::new(("new-parent", table as usize))).show(ui, shown, &current, || choices.iter().map(Item::new).collect()) {
+                    st.new_parents[table as usize] = p;
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 let why_not = refusal.clone().or_else(|| st.new_parents[table as usize].is_empty().then(|| "Pick the entry it is based on first.".to_string()));
@@ -713,16 +711,14 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         ui.horizontal(|ui| {
                             ui.label(&parent_word).on_hover_text(&parent_hover);
                             let current = parent_of(raw).unwrap_or("").to_string();
-                            egui::ComboBox::from_id_salt(("parent-pick", &name))
-                                .selected_text(if current.is_empty() { "(none: a whole entry)" } else { current.as_str() })
-                                .show_ui(ui, |ui| {
-                                    for c in parent_choices(&doc.edited, Some(&name)) {
-                                        if ui.selectable_label(c == current, &c).clicked() && c != current {
-                                            edits = vec![Edit::set(format!("{pointer_of_entry}/extends"), json!(c))];
-                                            label = format!("Edit {name}");
-                                        }
-                                    }
-                                });
+                            let shown = if current.is_empty() { "(none: a whole entry)" } else { current.as_str() };
+                            let parents = || parent_choices(&doc.edited, Some(&name)).into_iter().map(Item::new).collect();
+                            if let (_, Some(c)) = Picker::new(egui::Id::new(("parent-pick", &name))).show(ui, shown, &current, parents)
+                                && c != current
+                            {
+                                edits = vec![Edit::set(format!("{pointer_of_entry}/extends"), json!(c))];
+                                label = format!("Edit {name}");
+                            }
                             if ui.button(format!("Delete {}...", table.word())).on_hover_text(format!("Remove {name} from the mod (Undo brings it back)")).clicked() {
                                 ask_delete = Some(name.clone());
                             }
@@ -736,22 +732,18 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                             let current = entry.get(&key).and_then(Value::as_str).unwrap_or("");
                             ui.horizontal(|ui| {
                                 ui.label(bullet_label(&key, current, &required)).on_hover_text(&key);
-                                egui::ComboBox::from_id_salt(("bullet-pick", &name, &key)).selected_text(if current.is_empty() { "(none)" } else { current }).show_ui(ui, |ui| {
-                                    for b in &bullets {
-                                        if ui.selectable_label(b == current, b).clicked() && b != current {
-                                            match bullet_pick_edits(&view, raw, &name, &key, b) {
-                                                Ok((e, warnings)) => {
-                                                    edits = e;
-                                                    label = format!("Edit {name}");
-                                                    if !warnings.is_empty() {
-                                                        st.status = warnings.join(" ");
-                                                    }
-                                                }
-                                                Err(e) => st.status = e,
+                                if let Some(b) = crate::picker::pick(ui, egui::Id::new(("bullet-pick", &name, &key)), current, &bullets) {
+                                    match bullet_pick_edits(&view, raw, &name, &key, &b) {
+                                        Ok((e, warnings)) => {
+                                            edits = e;
+                                            label = format!("Edit {name}");
+                                            if !warnings.is_empty() {
+                                                st.status = warnings.join(" ");
                                             }
                                         }
+                                        Err(e) => st.status = e,
                                     }
-                                });
+                                }
                             });
                         }
                     }
@@ -887,9 +879,15 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
             let names: Vec<&str> = doc.as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str).filter(|k| !k.starts_with('$')).collect();
             // every entry of the import is retail
             let list: Vec<crate::entity_list::Row> = names.iter().map(|k| crate::entity_list::Row { id: k, tag: "original", unsaved: false, deletable: false }).collect();
-            if let Some(crate::entity_list::Act::Select(name)) =
-                crate::entity_list::show(ui, "weapon-list-retail", &list, &mut st.filter, st.selected.as_deref(), (height - 40.0).max(120.0), Default::default())
-            {
+            if let Some(crate::entity_list::Act::Select(name)) = crate::entity_list::show(
+                ui,
+                "weapon-list-retail",
+                &list,
+                &mut st.filter,
+                st.selected.as_deref(),
+                crate::entity_list::Height::Fill((height - 40.0).max(120.0)),
+                Default::default(),
+            ) {
                 st.selected = Some(name);
                 st.focus = None;
             }

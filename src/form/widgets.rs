@@ -683,13 +683,12 @@ impl<'a> St<'a> {
                     (false, true) => current.to_string(),
                     (false, false) => format!("{current} (not in the list)"),
                 };
-                egui::ComboBox::from_id_salt(self.id.with(("choice", ptr))).selected_text(text).show_ui(ui, |ui| {
-                    for o in choice.options {
-                        if ui.selectable_label(o == current, o).clicked() && o != current {
-                            self.out.push(Edit::set(ptr, json!(o)));
-                        }
-                    }
-                });
+                let options = || choice.options.iter().map(crate::picker::Item::new).collect();
+                if let (_, Some(o)) = crate::picker::Picker::new(self.id.with(("choice", ptr))).show(ui, &text, current, options)
+                    && o != current
+                {
+                    self.out.push(Edit::set(ptr, json!(o)));
+                }
             }
             Kind::String if !node.examples.is_empty() => self.suggested(ui, node, ptr, v),
             Kind::String => {

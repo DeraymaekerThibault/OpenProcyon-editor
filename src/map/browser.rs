@@ -10,6 +10,7 @@
 use super::catalogue::{Catalogue, SceneryType};
 use super::glb::{self, Model};
 use super::owner::{self, Kind};
+use crate::picker::Item;
 use bevy::math::Vec3;
 use bevy::prelude::Transform;
 use bevy_egui::egui::{self, Color32, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
@@ -45,20 +46,17 @@ pub fn is_own(t: &SceneryType, own: &BTreeSet<String>) -> bool {
     t.scenes.iter().any(|s| own.contains(s))
 }
 
-/// The types of `cat` that match `filter` (as [`super::view2d::filtered_types`]), in their groups, in the browser's order; groups
-/// with nothing in them are left out.
-pub fn grouped<'a>(cat: &'a Catalogue, own: &BTreeSet<String>, filter: &str) -> Vec<(Group, Vec<&'a SceneryType>)> {
-    let found = super::view2d::filtered_types(cat, filter);
+/// The browser's rows: the types of `cat` under their headings, in the browser's order (the mod's own models first, then by kind),
+/// each with what the catalogue knows of it; the filter matches the model names too.
+pub fn items(cat: &Catalogue, own: &BTreeSet<String>) -> Vec<Item> {
+    let group = |t: &SceneryType| if is_own(t, own) { Group::Own } else { Group::Kind(t.kind().kind) };
     let order = std::iter::once(Group::Own).chain(owner::KINDS.map(Group::Kind));
     order
-        .map(|g| {
-            let of = |t: &&SceneryType| match g {
-                Group::Own => is_own(t, own),
-                Group::Kind(k) => !is_own(t, own) && t.kind().kind == k,
-            };
-            (g, found.iter().copied().filter(of).collect::<Vec<_>>())
+        .flat_map(|g| cat.scenery.iter().filter(move |t| group(t) == g).map(move |t| (g, t)))
+        .map(|(g, t)| {
+            let hover = format!("type {} with model {}.glb", t.name, t.scene().unwrap_or("?"));
+            Item::new(&t.name).group(g.heading()).badge(facts(t)).hover(hover).keywords(t.scenes.join(" "))
         })
-        .filter(|(_, v)| !v.is_empty())
         .collect()
 }
 
@@ -650,31 +648,11 @@ pub fn window(ctx: &egui::Context, br: &mut Browser, cat: &Catalogue, own: &BTre
             preview(ui, br, cat, own, placing);
             owner_row(ui, br, owners, cat);
             ui.separator();
-            egui::ScrollArea::vertical().id_salt("scenery-list").auto_shrink([false, false]).show(ui, |ui| {
-                let groups = grouped(cat, own, &br.filter);
-                for (g, types) in &groups {
-                    egui::CollapsingHeader::new(format!("{} ({})", g.heading(), types.len())).id_salt(("scenery-group", g.heading())).default_open(true).show(ui, |ui| {
-                        for t in types {
-                            let picked = br.shown.as_deref() == Some(t.name.as_str());
-                            let r = ui.horizontal(|ui| {
-                                let r = ui.selectable_label(picked, &t.name);
-                                ui.weak(facts(t));
-                                r
-                            });
-                            let hover = format!("type {} with model {}.glb", t.name, t.scene().unwrap_or("?"));
-                            if r.inner.on_hover_text(hover).clicked() {
-                                act = Some(Act::Pick(t.name.clone()));
-                            }
-                        }
-                    });
-                }
-                if cat.scenery.is_empty() {
-                    ui.label("No scenery found: the types come from your game's maps and from the mod's own scenery models.")
-                        .on_hover_text("The maps of the import hold the types; models/scenery/ holds the mod's own models");
-                } else if groups.is_empty() {
-                    ui.weak("Nothing matches the search.");
-                }
-            });
+            let empty = "No scenery found: the types come from your game's maps and from the mod's own scenery models (models/scenery/).";
+            let list = crate::picker::Picker::new(egui::Id::new("scenery-list")).empty(empty);
+            if let Some(t) = list.list(ui, &items(cat, own), &br.filter, br.shown.as_deref(), crate::picker::Height::Fill(ui.available_height()), |_, _| {}) {
+                act = Some(Act::Pick(t));
+            }
         });
     br.open = open;
     if let Some(Act::Pick(t)) = &act {
@@ -798,19 +776,24 @@ mod tests {
             ..Default::default()
         };
         let own = BTreeSet::from(["My_Rock".to_string()]);
-        let heads = |f: &str| grouped(&cat, &own, f).iter().map(|(g, v)| (g.heading(), v.iter().map(|t| t.name.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let all = items(&cat, &own);
+        let heads = |f: &str| {
+            let shown = crate::picker::filter(&all, f);
+            crate::picker::groups(&all, &shown).into_iter().map(|(g, v)| (g, v.iter().map(|t| t.id.clone()).collect::<Vec<_>>())).collect::<Vec<_>>()
+        };
+        let row = |g: &str, n: &[&str]| (g.to_string(), n.iter().map(|x| x.to_string()).collect::<Vec<_>>());
         assert_eq!(
             heads(""),
             vec![
-                ("Your mod's models", vec!["My_Rock"]),
-                ("Bases", vec!["Base_Fort"]),
-                ("Islands", vec!["Island04"]),
-                ("Asteroids", vec!["Asteroid_A"]),
-                ("Wrecks", vec!["Ship_X_Wrecked"]),
-                ("Other", vec!["Zz"])
+                row("Your mod's models", &["My_Rock"]),
+                row("Bases", &["Base_Fort"]),
+                row("Islands", &["Island04"]),
+                row("Asteroids", &["Asteroid_A"]),
+                row("Wrecks", &["Ship_X_Wrecked"]),
+                row("Other", &["Zz"])
             ]
         );
-        assert_eq!(heads("fort"), vec![("Bases", vec!["Base_Fort"])]);
+        assert_eq!(heads("fort"), vec![row("Bases", &["Base_Fort"])]);
         assert!(heads("nothing").is_empty());
         assert_eq!(facts(&ty("A", "A", 0)), "on no map yet, no collision");
         assert_eq!(facts(&SceneryType { has_docks: true, has_collision: true, ..ty("A", "A", 3) }), "3 on maps, dock points");

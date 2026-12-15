@@ -92,15 +92,10 @@ pub struct GunChoice {
     pub tag: &'static str,
 }
 
-/// The guns a mount can name (the merged table, your game's and the mod's), grouped by mount type (in the order the types first
-/// appear) and in table order within a group; `filter` keeps the names or mount types that contain it (case ignored).
-pub fn gun_choices(guns: &Value, base: &Value, filter: &str) -> Vec<GunChoice> {
-    let needle = filter.trim().to_lowercase();
-    let mut out: Vec<GunChoice> = guns
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(k, _)| !k.starts_with('$'))
+/// The guns a mount can name (the merged table, your game's and the mod's), in table order.
+pub fn gun_choices(guns: &Value, base: &Value) -> Vec<GunChoice> {
+    let entries = guns.as_object().into_iter().flatten().filter(|(k, _)| !k.starts_with('$'));
+    entries
         .map(|(name, g)| {
             let tag = match base.get(name) {
                 _ if base.is_null() => "",
@@ -110,16 +105,7 @@ pub fn gun_choices(guns: &Value, base: &Value, filter: &str) -> Vec<GunChoice> {
             };
             GunChoice { name: name.clone(), mount_type: mount_type(guns, name).unwrap_or_default(), tag }
         })
-        .filter(|c| needle.is_empty() || c.name.to_lowercase().contains(&needle) || c.mount_type.to_lowercase().contains(&needle))
-        .collect();
-    let order: Vec<String> = out.iter().fold(vec![], |mut seen, c| {
-        if !seen.contains(&c.mount_type) {
-            seen.push(c.mount_type.clone());
-        }
-        seen
-    });
-    out.sort_by_key(|c| order.iter().position(|t| *t == c.mount_type));
-    out
+        .collect()
 }
 
 /// The name [`crate::map::view3d::Models`] looks a model up by: the file name without `.glb`.
@@ -229,28 +215,24 @@ mod tests {
     }
 
     #[test]
-    fn the_gun_choices_are_grouped_by_mount_type_and_mark_the_mods_guns() {
+    fn the_gun_choices_mark_the_mods_guns() {
         let mut g = guns();
         g["Gun_Light"] = json!({"Mount Type": "Light Mount"});
-        g["Gun_Medium2"] = json!({"Mount Type": "Medium Mount"});
         g["$schema"] = json!("x");
         let mut base = guns();
         base["Gun_Cannon"]["Mount Type"] = json!("Heavy Mount");
-        let c = gun_choices(&g, &base, "");
+        let c = gun_choices(&g, &base);
         let names: Vec<(&str, &str, &str)> = c.iter().map(|c| (c.name.as_str(), c.mount_type.as_str(), c.tag)).collect();
         assert_eq!(
             names,
             [
                 ("Gun_Cannon", "Medium Mount", "changed"),
-                ("Gun_Medium2", "Medium Mount", "added"),
                 ("Gun_Ram", "Non-Selectable Special Mount", ""),
                 ("Gun_Hidden", "Non-Selectable Special Mount", ""),
                 ("Gun_Light", "Light Mount", "added"),
             ]
         );
-        assert_eq!(gun_choices(&g, &base, "light").len(), 1, "the filter matches the mount type");
-        assert_eq!(gun_choices(&g, &base, "ram").len(), 1);
-        assert!(gun_choices(&g, &Value::Null, "").iter().all(|c| c.tag.is_empty()), "no base: nothing marked");
+        assert!(gun_choices(&g, &Value::Null).iter().all(|c| c.tag.is_empty()), "no base: nothing marked");
     }
 
     #[test]

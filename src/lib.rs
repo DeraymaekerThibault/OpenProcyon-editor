@@ -22,6 +22,7 @@ pub mod missions_panel;
 pub mod new_base;
 pub mod new_mod;
 pub mod overlay;
+pub mod picker;
 pub mod playtest_panel;
 pub mod preview;
 pub mod project;

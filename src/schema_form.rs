@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::checks::Finding;
 use crate::edit::{self, Edit};
+use crate::picker::{Item, Picker};
 
 pub struct Field {
     pub name: String,
@@ -127,9 +128,10 @@ pub enum Widget {
     Enum,
     /// Plain free text (file names, effect names).
     Text,
-    /// A dropdown with type-ahead of the names the mission defines; only those are offered.
+    /// A picker of the names the mission defines; only those are offered.
     Pick,
-    /// Free text with suggestions: the name needs no declaration (a flag is made by setting it), a name not listed is marked "new".
+    /// A picker that also takes a name it does not list: the name needs no declaration (a flag is made by setting it), a name not
+    /// listed is marked "new".
     /// PROVISIONAL: `team`, `speech`, `message` and `ship_name` are here too (the checker accepts any id there when no `media.json`
     /// is given); the roadmap names only flag, timer and counter.
     Free,
@@ -170,21 +172,6 @@ pub fn join_spec(group: &str, unit: Option<&str>) -> String {
     }
 }
 
-/// The names that contain `needle` (case-insensitive), prefix matches first, at most `limit`. An empty needle matches all.
-pub fn matches<'a>(options: &'a [String], needle: &str, limit: usize) -> Vec<&'a String> {
-    let n = needle.trim().to_lowercase();
-    let (mut first, mut rest) = (vec![], vec![]);
-    for o in options {
-        let l = o.to_lowercase();
-        if l.starts_with(&n) {
-            first.push(o);
-        } else if l.contains(&n) {
-            rest.push(o);
-        }
-    }
-    first.into_iter().chain(rest).take(limit).collect()
-}
-
 /// The text to write when the author clicks a finding's suggested spelling. A group spec takes it in the part that is wrong: the unit
 /// part when the group part is accepted as it stands (PROVISIONAL: the finding does not say which part it is about).
 pub fn apply_suggestion(kind: &str, current: &str, suggestion: &str, names: &Names) -> String {
@@ -200,13 +187,11 @@ pub fn apply_suggestion(kind: &str, current: &str, suggestion: &str, names: &Nam
 }
 
 const RED: egui::Color32 = crate::theme::DANGER;
-const MAX_OPTIONS: usize = 200;
-/// The most height a picker's list takes: its rows scroll inside it.
-const LIST_HEIGHT: f32 = 160.0;
 
 /// Id of the widget of field `field` of the item whose id is `item_id`: what a test (or a caller that scrolls to a field) reads
-/// with `ctx.read_response`. The pick button is `.with("btn")`, its filter box `.with("filter")`, an option `.with(("opt", name))`,
-/// the free-text box `.with("text")`, a suggestion `.with(("sug", name))`, a finding's fix `.with(("fix", n))`; a group spec's two
+/// with `ctx.read_response`. A name field is a [`crate::picker::Picker`] with this id: its button is `.with("btn")`, its filter box
+/// `.with("filter")`, an option `.with(("opt", name))`, a free name's "Use typed text" row `.with("typed")`; a finding's fix is
+/// `.with(("fix", n))`; a group spec's two
 /// dropdowns are `.with("group")` and `.with("unit")`, its `+ unit` / `x` buttons `.with("add-unit")` / `.with("no-unit")`.
 pub fn field_id(item_id: egui::Id, field: &str) -> egui::Id {
     item_id.with(field)
@@ -218,101 +203,26 @@ pub fn child_id(item_id: egui::Id, field: &str, index: usize) -> egui::Id {
     item_id.with(("nested", field, index))
 }
 
-/// Dropdown with type-ahead over `options`: a button with the current value; opened, a filter box and the matching names below it.
-/// Enter takes the only match. Returns the name picked this frame.
+/// A [`Picker`] over `options` (the names the mission defines). Returns the name picked this frame.
 fn pick(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String], kind: &str) -> Option<String> {
-    let open_key = id.with("open");
-    let open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
-    let label = if current.is_empty() { "(choose)".to_string() } else { current.to_string() };
-    let weak = current.is_empty().then(|| ui.visuals().weak_text_color());
-    let btn = crate::layout::id_button(ui, id.with("btn"), &format!("{label}  v"), open, weak);
-    if btn.clicked() {
-        ui.data_mut(|d| {
-            d.insert_temp(open_key, !open);
-            d.insert_temp(id.with("fresh"), true);
-            // A filter typed before and never used would hide names the next time the list opens.
-            d.insert_temp(id.with("filter"), String::new());
-        });
-    }
-    if !open {
-        return None;
-    }
-    let mut out = None;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        let fid = id.with("filter");
-        let mut needle = ui.data(|d| d.get_temp::<String>(fid)).unwrap_or_default();
-        let r = ui.add(egui::TextEdit::singleline(&mut needle).id(fid).hint_text("type to filter").desired_width(160.0));
-        if ui.data_mut(|d| d.remove_temp::<bool>(id.with("fresh"))).is_some() {
-            r.request_focus();
-        }
-        let found = matches(options, &needle, MAX_OPTIONS);
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && found.len() == 1 {
-            out = Some(found[0].clone());
-        }
-        if options.is_empty() {
-            ui.weak(format!("the mission defines no {kind}"));
-        } else if found.is_empty() {
-            ui.weak("no match");
-        }
-        // Its rows' height up to LIST_HEIGHT, asked for as the minimum too: a picker in a form's row is given little room by the row.
-        let rows = found.len() as f32 * (ui.text_style_height(&egui::TextStyle::Button) + 4.0 + ui.spacing().item_spacing.y);
-        let height = rows.clamp(0.0, LIST_HEIGHT);
-        egui::ScrollArea::vertical()
-            .id_salt(id.with("scroll"))
-            .max_height(height)
-            .min_scrolled_height(height)
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-            .show(ui, |ui| {
-                for name in found {
-                    if crate::layout::id_button(ui, id.with(("opt", name.as_str())), name, name == current, None).clicked() {
-                        out = Some(name.clone());
-                    }
-                }
-            });
-        ui.data_mut(|d| d.insert_temp(fid, needle));
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            ui.data_mut(|d| {
-                d.insert_temp(open_key, false);
-                d.insert_temp(id.with("filter"), String::new());
-            });
-        }
-    });
-    if out.is_some() {
-        ui.data_mut(|d| {
-            d.insert_temp(open_key, false);
-            d.insert_temp(id.with("filter"), String::new());
-        });
-    }
-    out
+    let empty = format!("the mission defines no {kind}");
+    let text = if current.is_empty() { "(choose)" } else { current };
+    Picker::new(id).empty(&empty).show(ui, text, current, || options.iter().map(Item::new).collect()).1
 }
 
-/// Free text with suggestions from `options`; a name that is not listed is marked "new". Returns the text when it changed (typed or
-/// a suggestion taken).
+/// A [`Picker`] over `options` that takes a name not listed too (typed in its filter box), marked "new" beside it; "(none)"
+/// empties it. Returns the name when it changed.
 fn free(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String]) -> Option<String> {
-    let mut text = current.to_string();
-    let r = ui.add(egui::TextEdit::singleline(&mut text).id(id.with("text")).desired_width(180.0));
-    let mut out = r.changed().then(|| text.clone());
-    // The suggestions stay for the click that takes one: the box loses focus when the pointer goes down on a chip.
-    let shown_key = id.with("sug-shown");
-    let was = ui.data(|d| d.get_temp::<bool>(shown_key)).unwrap_or(false);
-    let show = r.has_focus() || (was && ui.input(|i| i.pointer.any_down() || i.pointer.any_released()));
-    ui.data_mut(|d| d.insert_temp(shown_key, show));
-    if !text.is_empty() && !options.iter().any(|o| o == &text) {
+    let text = if current.is_empty() { "(none)" } else { current };
+    let mut picker = Picker::new(id).typed("new").hint("type a name");
+    if !current.is_empty() {
+        picker = picker.none("(none)");
+    }
+    let picked = picker.show(ui, text, current, || options.iter().map(Item::new).collect()).1;
+    if !current.is_empty() && !options.iter().any(|o| o == current) {
         ui.weak("new");
     }
-    if show {
-        let found: Vec<&String> = matches(options, &text, 8).into_iter().filter(|o| *o != &text).collect();
-        if !found.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                for name in found {
-                    if crate::layout::id_button(ui, id.with(("sug", name.as_str())), name, false, None).clicked() {
-                        out = Some(name.clone());
-                    }
-                }
-            });
-        }
-    }
-    out
+    picked.filter(|p| p != current)
 }
 
 /// The value widget of one field that holds a plain value: returns the new value when the author changed it.

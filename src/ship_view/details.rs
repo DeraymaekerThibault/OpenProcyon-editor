@@ -136,7 +136,8 @@ fn gun_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     ui.horizontal(|ui| {
         let label = if current.is_empty() { egui::RichText::new("Gun *").color(crate::theme::WARNING) } else { egui::RichText::new("Gun") };
         ui.label(label).on_hover_text("The gun fitted on this mount, from the guns table (your game's and the mod's). Key: gun");
-        if let Some(g) = gun_picker(ui, egui::Id::new(("ship3d gun", &h.label)), &current, &view.guns, &view.guns_base) {
+        let fits = if current.is_empty() { vec![] } else { view.swap_candidates(&current) };
+        if let Some(g) = gun_picker(ui, egui::Id::new(("ship3d gun", &h.label)), &current, &view.guns, &view.guns_base, &fits) {
             commit(view, format!("Fit {g} on {}", h.label), vec![set_gun(&h.label, &g)], false);
         }
     });
@@ -162,30 +163,36 @@ pub fn gun_lines(ui: &mut egui::Ui, view: &ShipView, gun: &str) {
     }
 }
 
-/// A searchable list of the guns grouped by mount type; the mod's own guns read "(added)", those it changes "(changed)". Returns the
-/// gun picked this frame.
-pub fn gun_picker(ui: &mut egui::Ui, id: egui::Id, current: &str, guns: &Value, base: &Value) -> Option<String> {
-    let text = if current.is_empty() { "(pick a gun)".to_string() } else { current.to_string() };
-    let (_, chosen) = crate::layout::search_combo(ui, id, text, 150.0, "filter by name or mount type", |ui, filter, _| {
-        let mut group: Option<String> = None;
-        let choices = gun_choices(guns, base, filter);
-        let mut chosen = None;
-        for c in &choices {
-            if group.as_deref() != Some(c.mount_type.as_str()) {
-                ui.weak(if c.mount_type.is_empty() { "(no mount type)" } else { &c.mount_type });
-                group = Some(c.mount_type.clone());
-            }
-            let shown = if c.tag.is_empty() { c.name.clone() } else { format!("{} ({})", c.name, c.tag) };
-            if ui.selectable_label(c.name == current, shown).clicked() {
-                chosen = Some(c.name.clone());
-            }
-        }
-        if choices.is_empty() {
-            ui.label(if guns.is_null() { "No guns table: open a mod, or import your game." } else { "No gun matches the filter." });
-        }
-        chosen
-    });
+/// The heading of the gun picker's first group: the guns the engine swaps for the mount's gun on the Arms screen.
+pub const FITS_MOUNT: &str = "Fit this mount";
+
+/// A [`crate::picker`] of the guns grouped by mount type, the guns in `fits` first under [`FITS_MOUNT`]; the mod's own guns read
+/// "(added)", those it changes "(changed)", and the filter matches the mount type too. Returns the gun picked this frame.
+pub fn gun_picker(ui: &mut egui::Ui, id: egui::Id, current: &str, guns: &Value, base: &Value, fits: &[String]) -> Option<String> {
+    let text = if current.is_empty() { "(pick a gun)" } else { current };
+    let empty = "No guns table: open a mod, or import your game.";
+    let picker = crate::picker::Picker::new(id).width(150.0).hint("filter by name or mount type").empty(empty);
+    let (_, chosen) = picker.show(ui, text, current, || gun_items(guns, base, fits));
     chosen.filter(|g| g != current)
+}
+
+/// The rows of [`gun_picker`]: the guns in `fits` under [`FITS_MOUNT`] first, then the others under their mount type.
+pub fn gun_items(guns: &Value, base: &Value, fits: &[String]) -> Vec<crate::picker::Item> {
+    let mut items: Vec<crate::picker::Item> = gun_choices(guns, base)
+        .into_iter()
+        .map(|c| {
+            let group = if fits.contains(&c.name) {
+                FITS_MOUNT
+            } else if c.mount_type.is_empty() {
+                "(no mount type)"
+            } else {
+                &c.mount_type
+            };
+            crate::picker::Item::tagged(&c.name, c.tag).group(group).keywords(&c.mount_type)
+        })
+        .collect();
+    items.sort_by_key(|i| i.group != FITS_MOUNT);
+    items
 }
 
 /// Firing arc and weapon bank: the generated form's own rows for the mount (badges, Reset and typing as in the Form view).
@@ -275,5 +282,19 @@ fn delete_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     {
         view.status = format!("Deleted {} {}", h.kind.title(), h.label);
         view.selected = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guns_that_fit_the_mount_come_first_then_the_mount_types_in_table_order() {
+        let guns = json!({"Gun_L": {"Mount Type": "Light Mount"}, "Gun_M": {"Mount Type": "Medium Mount"}, "Gun_M2": {"Mount Type": "Medium Mount"}, "Gun_X": {}});
+        let items = gun_items(&guns, &json!({"Gun_L": {"Mount Type": "Light Mount"}}), &["Gun_M".into(), "Gun_M2".into()]);
+        let rows: Vec<(&str, &str)> = items.iter().map(|i| (i.label.as_str(), i.group.as_str())).collect();
+        assert_eq!(rows, [("Gun_M (added)", FITS_MOUNT), ("Gun_M2 (added)", FITS_MOUNT), ("Gun_L", "Light Mount"), ("Gun_X (added)", "(no mount type)")]);
+        assert_eq!(crate::picker::filter(&items, "light").len(), 1, "the filter matches the mount type");
     }
 }

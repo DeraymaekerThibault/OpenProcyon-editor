@@ -775,7 +775,7 @@ fn a_gun_is_picked_and_the_position_heading_and_delete_of_the_details_edit_the_m
     rig.click_text("(pick a gun)");
     rig.type_text("heavy");
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Heavy Mount") && t.iter().any(|x| x == "Gun_H (added)") && !t.iter().any(|x| x == "Gun_M"), "the filter and the groups: {t:?}");
+    assert!(t.iter().any(|x| x == "Heavy Mount (1)") && t.iter().any(|x| x == "Gun_H (added)") && !t.iter().any(|x| x == "Gun_M"), "the filter and the groups: {t:?}");
     rig.click_text("Gun_H (added)");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["gun"], "Gun_H");
     let t = texts_of(&rig);
@@ -1043,9 +1043,9 @@ fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with
     assert!(t.iter().any(|x| x == "\"Ship_Scripted\" is not a ship of your game or of this mod, so the game may not find it."), "{t:?}");
     let args = playtest_panel::planned_launch(rig.state(), &m).args();
     assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Scripted") && args.windows(2).any(|w| w[0] == "--map" && w[1] == "mine"), "{args:?}");
-    // Enter in the filter box takes the only match
+    // Enter in the filter box takes the id that is the typed text (case ignored), else the text as typed
     rig.click_text("Ship_Scripted");
-    rig.type_text("retail");
+    rig.type_text("ship_retail");
     rig.key(egui::Key::Enter);
     assert_eq!(rig.state().ship, "Ship_Retail");
     let _ = std::fs::remove_dir_all(&root);
@@ -1061,7 +1061,8 @@ fn maps_are_grouped_by_kind_and_a_mission_takes_the_ship_and_greys_out_the_lobby
     });
     rig.click_text(NO_MAP);
     let t = texts_of(&rig);
-    let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
+    // a heading reads with its count: "Missions: ... (1)"
+    let at = |s: &str| t.iter().position(|x| x == s || x.starts_with(&format!("{s} ("))).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
     // the maps where your ship is used first; the missions last
     assert!(at("Skirmish maps: your ship is used") < at("open_sea") && at("open_sea") < at("red"), "{t:?}");
     assert!(at("red") < at("Other maps: your ship is used") && at("Other maps: your ship is used") < at("mine (added)"), "{t:?}");

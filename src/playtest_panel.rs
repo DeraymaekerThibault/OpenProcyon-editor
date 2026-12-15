@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::export::{self, ExportPlan};
 use crate::launch::{self, Launch, Lobby, ModCheck};
+use crate::picker::{Item, Picker};
 use crate::preview::{self, Preview};
 
 /// The panel's state.
@@ -267,49 +268,14 @@ pub fn row_text(c: &Choice) -> String {
     if c.tag.is_empty() { c.id.clone() } else { format!("{} ({})", c.id, c.tag) }
 }
 
-/// The row of a picker that takes the typed text as it is, for an id the list does not have.
-pub fn use_typed_text(typed: &str) -> String {
-    format!("Use \"{}\" (not in the list)", typed.trim())
+/// The picker's rows of `rows` (each choice under its heading), the mod's own tagged.
+fn items(rows: &[(&str, &Choice)]) -> Vec<Item> {
+    rows.iter().map(|(heading, c)| Item::tagged(&c.id, c.tag).group(*heading)).collect()
 }
 
-/// Whether `id` matches the filter `needle` (part of the id, case ignored).
-fn matches(id: &str, needle: &str) -> bool {
-    id.to_lowercase().contains(&needle.trim().to_lowercase())
-}
-
-/// The rows of a picker's list for `filter`: a group heading (in weak text) before the first row of each group, a row per choice,
-/// then the typed text as a row of its own when no id is exactly that (an id the game may still know: a script's, say). Enter
-/// takes the id equal to the typed text (case ignored), else the only match, else the typed text. Returns the pick.
-fn pick_rows(ui: &mut egui::Ui, current: &str, filter: &str, enter: bool, rows: &[(&str, &Choice)]) -> Option<String> {
-    let shown: Vec<&(&str, &Choice)> = rows.iter().filter(|(_, c)| matches(&c.id, filter)).collect();
-    let typed = filter.trim();
-    let mut chosen = None;
-    if enter && !typed.is_empty() {
-        let same = shown.iter().find(|(_, c)| c.id.eq_ignore_ascii_case(typed));
-        chosen = Some(match (same, shown.as_slice()) {
-            (Some((_, c)), _) | (None, [(_, c)]) => c.id.clone(),
-            _ => typed.to_string(),
-        });
-    }
-    let mut group = None;
-    for (heading, c) in &shown {
-        if group != Some(*heading) {
-            ui.weak(*heading);
-            group = Some(*heading);
-        }
-        if ui.selectable_label(c.id == current, row_text(c)).clicked() {
-            chosen = Some(c.id.clone());
-        }
-    }
-    if !typed.is_empty() && !rows.iter().any(|(_, c)| c.id == typed) {
-        if shown.is_empty() {
-            ui.weak("Nothing in the list matches.");
-        }
-        if ui.selectable_label(false, use_typed_text(typed)).on_hover_text("For an id the list does not have (a script's, say): the game may not find it").clicked() {
-            chosen = Some(typed.to_string());
-        }
-    }
-    chosen
+/// The Map and Ship pickers: they take an id the list does not have too (a script's, say), which the game may not find.
+fn picker<'a>(id: egui::Id, hint: &'a str) -> Picker<'a> {
+    Picker::new(id).width(220.0).hint(hint).typed("not in the list")
 }
 
 /// The heading of a ship in the Ship picker.
@@ -378,9 +344,7 @@ fn map_row(ui: &mut egui::Ui, st: &mut State, choices: &Choices) {
         ui.label("Map").on_hover_text("The map the game starts on (--map)");
         let rows = map_rows(choices, st.lobby);
         let current = st.map.trim().to_string();
-        let (_, picked) = crate::layout::search_combo(ui, map_picker_id(), button_text(&current, &choices.maps, NO_MAP), 220.0, "type to filter maps", |ui, f, enter| {
-            pick_rows(ui, &current, f, enter, &rows)
-        });
+        let (_, picked) = picker(map_picker_id(), "type to filter maps").show(ui, &button_text(&current, &choices.maps, NO_MAP), &current, || items(&rows));
         if let Some(m) = picked {
             st.map = m;
         }
@@ -410,12 +374,11 @@ fn ship_combo(ui: &mut egui::Ui, st: &mut State, choices: &Choices, why_not: Opt
     let rows: Vec<(&str, &Choice)> = choices.ships.iter().map(|c| (ship_group(c), c)).collect();
     let current = st.ship.trim().to_string();
     let none = if st.lobby_used() && st.kind == Some(MapKind::Open) { "No ship: the lobby's Auto Assign builds your fleet" } else { "No ship: the game's default" };
-    let (r, picked) = crate::layout::search_combo(ui, ship_picker_id(), button_text(&current, &choices.ships, NO_SHIP), 220.0, "type to filter ships", |ui, f, enter| {
-        if f.trim().is_empty() && !current.is_empty() && ui.selectable_label(false, none).clicked() {
-            return Some(String::new());
-        }
-        pick_rows(ui, &current, f, enter, &rows)
-    });
+    let mut picker = picker(ship_picker_id(), "type to filter ships");
+    if !current.is_empty() {
+        picker = picker.none(none);
+    }
+    let (r, picked) = picker.show(ui, &button_text(&current, &choices.ships, NO_SHIP), &current, || items(&rows));
     if let Some(why) = why_not {
         r.on_disabled_hover_text(why);
     }
