@@ -284,7 +284,10 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
             K::Mine => format!("Map {} lays it as a mine", u.owner),
             K::RuleMine => format!("{} lays it as mines (a Place Mines action)", mission(&u.file, &u.owner)),
             K::Extends => format!("{} {} is based on it", capitalised(table.word()), u.owner),
-            K::Cluster => format!("Bullet {} splits into it", u.owner),
+            // a `cluster` entry names it; else the bullet's `kind` NovaMortar splits into it with no `cluster` list (the engine's
+            // pointer is then the bullet's entry)
+            K::Cluster if u.pointer.ends_with("/bullet") => format!("Bullet {} splits into it (its cluster list)", u.owner),
+            K::Cluster => format!("Bullet {} splits into it (its kind NovaMortar, which has no cluster list)", u.owner),
             K::ComputerGuns => "The computer captains' gun list (data/ai/weapons.json) names it".to_string(),
         };
         if !out.contains(&line) {
@@ -302,6 +305,85 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
     lines.extend(fires.into_iter().map(|(gun, how)| format!("Gun {gun} fires it ({})", how.join(", "))));
     lines.extend(out);
     lines
+}
+
+/// [`users`], memoised by the project's cache key (the tab lists them under the entry's name every frame, and the engine reads the
+/// overlay's ships and maps for them).
+fn users_memo(project: &Project, table: Table, name: &str) -> Vec<String> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<(crate::project::CacheKey, Table, String), Vec<String>> = Default::default();
+    }
+    MEMO.with(|m| m.get((project.cache_key(), table, name.to_string()), || users(project, table, name)))
+}
+
+/// What the engine fills in for the keys the gun `name` leaves out (the guns schema's `x-default-from`: the engine's `GUN_FILLS`),
+/// as `(pointer inside the entry, value)`, for the form to show ([`crate::form::FormCtx::derived`]). `guns` and `bullets` are the
+/// tables as written (entries' `extends` not resolved: the engine reads a variant's name-rule defaults from its root's name,
+/// `rule_names`). Read with the loader's own steps (`rule_names`, `resolve_entries`, `gun_from_entry`, `bullet_from_entry`,
+/// `link_bullets`), so a variant shows its parent's icon and its own name, as the game does. Empty when the gun does not read (a
+/// new whole gun that misses required fields).
+/// PROVISIONAL: the engine has no `authoring` call for a gun's filled-in values yet; the key-to-field match below is the only part
+/// written here and should move to the engine (proposed with #107).
+pub fn gun_fills(guns: &Value, bullets: &Value, name: &str) -> Vec<(String, Value)> {
+    use openprocyon::data;
+    use std::collections::HashMap;
+    let Some(mut entries) = guns.as_object().cloned() else { return vec![] };
+    let rules = data::rule_names(&entries);
+    data::resolve_entries(data::GUNS, &mut entries);
+    let (Some(v), Some(rule)) = (entries.get(name), rules.get(name)) else { return vec![] };
+    let Ok(gun) = data::gun_from_entry(name, rule, v.clone()) else { return vec![] };
+    let bullet = gun.bullet.clone();
+    let mut one = HashMap::from([(name.to_string(), gun)]);
+    if let Some(mut b) = bullets.as_object().cloned() {
+        let rules = data::rule_names(&b);
+        data::resolve_entries(data::BULLETS, &mut b);
+        if let (Some(v), Some(rule)) = (b.get(&bullet), rules.get(&bullet))
+            && let Ok(def) = data::bullet_from_entry(&bullet, rule, v.clone())
+        {
+            data::link_bullets(&mut one, &HashMap::from([(bullet, def)]));
+        }
+    }
+    let g = &one[name];
+    data::GUN_FILLS
+        .iter()
+        .filter_map(|(key, _)| {
+            let v = match *key {
+                "icon" => json!(g.icon),
+                "display_name" => json!(g.display_name),
+                "lob_cursor" => json!(g.lob_cursor.as_ref()?),
+                "lob_marker" => json!(g.lob_marker.as_ref()?),
+                "Can Be Fired While Cloaked" => json!(g.cloak_fire),
+                _ => return None,
+            };
+            Some((format!("/{}", escape(key)), v))
+        })
+        .collect()
+}
+
+/// What [`gun_fills`] is memoised by: the project's cache key (any edit), or with no mod open the import's two tables (their
+/// addresses: [`crate::ships_panel::retail_file`] reads a table again only when the file changes); and the gun.
+type FillsKey = (Option<crate::project::CacheKey>, usize, usize, String);
+
+/// [`gun_fills`] memoised by `key`: the form asks every frame.
+fn gun_fills_memo(key: FillsKey, guns: &Value, bullets: &Value) -> Vec<(String, Value)> {
+    thread_local! {
+        static MEMO: crate::memo::Memo<FillsKey, Vec<(String, Value)>> = Default::default();
+    }
+    let name = key.3.clone();
+    MEMO.with(|m| m.get(key, || gun_fills(guns, bullets, &name)))
+}
+
+/// The tab's "Used by" list of an entry: what [`users`] found, collapsed under its count.
+fn used_by(ui: &mut egui::Ui, lines: &[String], id: egui::Id) {
+    if lines.is_empty() {
+        ui.weak("Nothing else uses it.");
+        return;
+    }
+    egui::CollapsingHeader::new(format!("Used by ({})", lines.len())).id_salt(id).show(ui, |ui| {
+        for l in lines {
+            ui.label(l);
+        }
+    });
 }
 
 fn capitalised(word: &str) -> String {
@@ -590,6 +672,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                 if let Some(name) = st.selected.clone().filter(|n| project.docs[i].edited.get(n).is_some()) {
                     let doc = &project.docs[i];
                     ui.strong(&name);
+                    used_by(ui, &users_memo(project, table, &name), egui::Id::new(("weapon users", rel, &name)));
                     let raw = &doc.edited[&name];
                     let view = entry_view(project, doc, &name);
                     let entry = &view.shown;
@@ -654,6 +737,10 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                     }
                     let pointer = st.focus.take();
                     let hidden = hidden_fields(table, entry);
+                    let derived = match (table, project.doc(Table::Bullets.rel())) {
+                        (Table::Guns, Some(b)) => gun_fills_memo((Some(project.cache_key()), 0, 0, name.clone()), &doc.edited, &b.edited),
+                        _ => vec![],
+                    };
                     let ctx = crate::form::FormCtx {
                         base: view.base.as_ref(),
                         findings: &entry_notes(&notes, &name),
@@ -663,6 +750,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         add_elsewhere: &[],
                         read_only: false,
                         removes_inherited: view.parent.is_some(),
+                        derived: &derived,
                     };
                     let schema = &schemas[table as usize];
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
@@ -796,6 +884,10 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
             egui::ScrollArea::vertical().id_salt("weapon-detail-retail").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 ui.strong(&name);
                 let pointer = st.focus.take();
+                let derived = match (table, crate::ships_panel::retail_file(import, Table::Bullets.rel())) {
+                    (Table::Guns, Ok(b)) => gun_fills_memo((None, std::rc::Rc::as_ptr(&doc) as usize, std::rc::Rc::as_ptr(&b) as usize, name.clone()), &doc, &b),
+                    _ => vec![],
+                };
                 // no mod: the retail entry is both the base and what is shown, so every field reads "inherited"
                 let ctx = crate::form::FormCtx {
                     base: Some(&doc[&name]),
@@ -806,6 +898,7 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
                     add_elsewhere: &[],
                     read_only: true,
                     removes_inherited: false,
+                    derived: &derived,
                 };
                 crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
             });
@@ -1031,6 +1124,52 @@ mod tests {
         assert!(based_on_edits(&p.docs[i].edited, "$x", "Gun_A").unwrap_err().contains("cannot start with '$'"));
         drop(p);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A gun entry the loader reads (our own numbers) firing `bullet`.
+    fn whole_gun(bullet: &str) -> Value {
+        json!({
+            "MuzzleSpeed": 900, "TimeBetweenBursts": 2.5, "BulletsPerBurst": 1, "DuringBurstReloadTime": 0.2,
+            "EffectiveRange_Range": 100, "LongRange_Range": 200, "MaximumRange_Range": 300,
+            "EffectiveRange_AccuracyDeviation": 0.01, "LongRange_AccuracyDeviation": 0.02, "MaximumRange_AccuracyDeviation": 0.03,
+            "BulletAffectedByGravity": true, "BulletTypeName_Primary": bullet, "visual": {"pivot": [0, 0, 0], "muzzles": [[0, 1, 0]]},
+            "HorizontalRotationSpeed": 1, "VerticalRotationSpeed": 1, "VerticalMinAngle": -0.1, "VerticalMaxAngle": 0.5
+        })
+    }
+
+    #[test]
+    fn the_filled_in_values_are_the_engine_loaders_and_a_variant_follows_its_parent() {
+        let bullet = json!({"lifetime": 4, "impact_vol": 1, "impact_max": 2, "impact_snd": {"Wood": ["hit"]}, "damage": {"Wood": [1, 2, 0, 0, 0]}});
+        let mut shell = bullet.clone();
+        shell["blast"] = json!({"radius": 10, "duration": 1});
+        let bullets = json!({"B_Plain": bullet, "B_Shell": shell});
+        let guns = json!({
+            "Gun_CannonBall_Heavy": whole_gun("B_Plain"),
+            "Gun_Canister_Heavy": {"extends": "Gun_CannonBall_Heavy", "BulletTypeName_Primary": "B_Shell"},
+            "Gun_Lancer_Light_Own": {"extends": "Gun_CannonBall_Heavy", "icon": "Mine", "display_name": "Mine"},
+            "Gun_Thing": whole_gun("B_Shell")
+        });
+        let dir = tmp("fills");
+        write(&dir, "data/weapons/guns.json", &guns.to_string());
+        write(&dir, "data/weapons/bullets.json", &bullets.to_string());
+        let (loaded, _) = openprocyon::data::try_load_weapons(&dir).unwrap();
+        for name in ["Gun_CannonBall_Heavy", "Gun_Canister_Heavy", "Gun_Lancer_Light_Own", "Gun_Thing"] {
+            let fills: std::collections::HashMap<String, Value> = gun_fills(&guns, &bullets, name).into_iter().collect();
+            let g = &loaded[name];
+            assert_eq!(fills["/icon"], json!(g.icon), "{name}");
+            assert_eq!(fills["/display_name"], json!(g.display_name), "{name}");
+            assert_eq!(fills.get("/lob_cursor"), g.lob_cursor.as_ref().map(|c| json!(c)).as_ref(), "{name}");
+            assert_eq!(fills.get("/lob_marker"), g.lob_marker.as_ref().map(|c| json!(c)).as_ref(), "{name}");
+            assert_eq!(fills["/Can Be Fired While Cloaked"], json!(g.cloak_fire), "{name}");
+        }
+        // a variant takes its parent's icon (its root's name) and keeps its own name; its blast shell gives it a lob cursor
+        let fills: std::collections::HashMap<String, Value> = gun_fills(&guns, &bullets, "Gun_Canister_Heavy").into_iter().collect();
+        assert_eq!(fills["/icon"], json!(loaded["Gun_CannonBall_Heavy"].icon));
+        assert_eq!(fills["/display_name"], json!("Canister Heavy"));
+        assert!(fills.contains_key("/lob_cursor") && !gun_fills(&guns, &bullets, "Gun_CannonBall_Heavy").iter().any(|(p, _)| p == "/lob_cursor"));
+        // a gun that does not read (no such entry, a whole gun missing its fields) has none
+        assert!(gun_fills(&guns, &bullets, "Nope").is_empty() && gun_fills(&json!({"G": {}}), &bullets, "G").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

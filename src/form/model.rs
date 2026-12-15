@@ -2,7 +2,8 @@
 //! helpers that turn a form action into [`Edit`]s. The schema is the engine's; nothing about a file's keys is written down here.
 //!
 //! Resolved: `$ref` into `$defs` (a sibling `description`/`default` of the `$ref` wins), optional types (`anyOf [X, null]`,
-//! `type: [X, "null"]`), enums (`enum`, `const`, or `oneOf`/`anyOf` of constants). Anything else becomes [`Kind::Any`] (raw JSON).
+//! `type: [X, "null"]`), enums (`enum`, `const`, or `oneOf`/`anyOf` of constants), alternatives of other shapes (`oneOf`/`anyOf` of a
+//! constant and objects, [`Kind::OneOf`]). Anything else becomes [`Kind::Any`] (raw JSON).
 
 use serde_json::{Map, Value, json};
 
@@ -34,6 +35,9 @@ pub enum Kind {
     Array { items: Option<Box<Node>>, prefix: Vec<Node>, min: Option<usize>, max: Option<usize> },
     /// One of these values.
     Enum(Vec<Value>),
+    /// One of these shapes (`oneOf` / `anyOf` whose variants are not all constants: `"apex"`, `{"time": t}` or `{"distance": d}`).
+    /// The form picks the variant the value fits ([`OneOf::fitting`]) and draws it.
+    OneOf(Vec<Node>),
     /// A whole number (`format: uint64` and the like mean a minimum of 0).
     Integer(Range),
     /// Any number.
@@ -69,6 +73,8 @@ pub struct Node {
     /// Suggested values of a text field (JSON Schema `examples`, strings only): the form offers them in a drop-down with a last
     /// entry "Custom..." for any other text. Not an enum: any text stays valid. Empty when the schema gives none.
     pub examples: Vec<String>,
+    /// The key is the engine's, not the original game's (the schema's `x-origin: engine`): an original entry never has it.
+    pub engine_key: bool,
 }
 
 impl Node {
@@ -103,6 +109,15 @@ impl Node {
         }
     }
 
+    /// The index of the variant of a [`Kind::OneOf`] node that `v` fits (the first that does), `None` when none does or the node has
+    /// no variants.
+    pub fn fitting(&self, v: &Value) -> Option<usize> {
+        match &self.kind {
+            Kind::OneOf(variants) => variants.iter().position(|n| fits(n, v)),
+            _ => None,
+        }
+    }
+
     /// Whether the node is drawn as a collapsible section (its value has parts of its own) and not as one row.
     pub fn is_compound(&self) -> bool {
         match &self.kind {
@@ -114,7 +129,35 @@ impl Node {
 }
 
 fn any(description: String) -> Node {
-    Node { kind: Kind::Any, optional: false, description, default: None, title: String::new(), multiline: None, group: None, default_from: None, examples: Vec::new() }
+    Node {
+        kind: Kind::Any,
+        optional: false,
+        description,
+        default: None,
+        title: String::new(),
+        multiline: None,
+        group: None,
+        default_from: None,
+        examples: Vec::new(),
+        engine_key: false,
+    }
+}
+
+/// Whether `v` has the shape of `node` (for picking the variant of a [`Kind::OneOf`]): a listed value of an enum, an object whose keys
+/// the node's properties all list, a value of the node's JSON type.
+fn fits(node: &Node, v: &Value) -> bool {
+    match &node.kind {
+        Kind::Enum(values) => values.contains(v),
+        Kind::Object { props } => v.as_object().is_some_and(|m| m.keys().all(|k| props.iter().any(|(p, _)| p == k))),
+        Kind::Map { .. } => v.is_object(),
+        Kind::Array { .. } => v.is_array(),
+        Kind::OneOf(variants) => variants.iter().any(|n| fits(n, v)),
+        Kind::Integer(_) => v.is_i64() || v.is_u64(),
+        Kind::Number(_) => v.is_number(),
+        Kind::String => v.is_string(),
+        Kind::Boolean => v.is_boolean(),
+        Kind::Any => true,
+    }
 }
 
 /// [`resolve_kind`], then the node's own annotations, which win over those of a `$ref`'s target.
@@ -134,6 +177,9 @@ fn resolve(root: &Value, schema: &Value, depth: usize) -> Node {
     }
     if let Some(ex) = schema["examples"].as_array() {
         node.examples = ex.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    }
+    if let Some(o) = schema["x-origin"].as_str() {
+        node.engine_key = o == "engine";
     }
     node
 }
@@ -167,9 +213,10 @@ fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
         group: None,
         default_from: None,
         examples: Vec::new(),
+        engine_key: false,
     };
 
-    // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; anything else is raw JSON.
+    // anyOf / oneOf: one non-null variant is that variant, optional; all constants are an enum; other shapes are a choice of them.
     for key in ["anyOf", "oneOf"] {
         if let Some(variants) = schema[key].as_array() {
             let optional = variants.iter().any(|v| v["type"] == "null");
@@ -189,7 +236,10 @@ fn resolve_kind(root: &Value, schema: &Value, depth: usize) -> Node {
             if !rest.is_empty() && consts.len() == rest.iter().map(|v| constants(v).len()).sum::<usize>() && rest.iter().all(|v| !constants(v).is_empty()) {
                 return done(Kind::Enum(consts), optional, description, default);
             }
-            return done(Kind::Any, optional, description, default);
+            if rest.is_empty() {
+                return done(Kind::Any, optional, description, default);
+            }
+            return done(Kind::OneOf(rest.iter().map(|v| resolve(root, v, depth + 1)).collect()), optional, description, default);
         }
     }
     if let Some(values) = schema["enum"].as_array() {
@@ -349,6 +399,7 @@ pub fn default_value(node: &Node) -> Value {
             Value::Array((0..n).map(|i| prefix.get(i).or(items.as_deref()).map(default_value).unwrap_or(Value::Null)).collect())
         }
         Kind::Enum(values) => values.first().cloned().unwrap_or(Value::Null),
+        Kind::OneOf(variants) => variants.first().map_or(Value::Null, new_value),
         Kind::Integer(r) | Kind::Number(r) => {
             let mut x = 0.0_f64;
             if let Some(m) = r.min {
@@ -362,6 +413,15 @@ pub fn default_value(node: &Node) -> Value {
         Kind::String => json!(""),
         Kind::Boolean => json!(false),
         Kind::Any => Value::Null,
+    }
+}
+
+/// A value to start a newly picked shape with: [`default_value`], an object with the properties its schema does not let be left out
+/// (not `optional`) filled in the same way (a separation's `{"time": 0}`, not `{}`, which the engine refuses).
+pub fn new_value(node: &Node) -> Value {
+    match &node.kind {
+        Kind::Object { props } if node.default.is_none() => Value::Object(props.iter().filter(|(_, n)| !n.optional).map(|(k, n)| (k.clone(), new_value(n))).collect()),
+        _ => default_value(node),
     }
 }
 
@@ -590,6 +650,45 @@ mod tests {
         assert!(matches!(m.at("/format").unwrap().kind, Kind::Integer(_)));
     }
 
+    #[test]
+    fn the_weapon_keys_of_the_engine_resolve_to_forms() {
+        let gun = Node::from_schema(&crate::weapons_panel::entry_schema(&schema("guns.schema.json")));
+        for key in ["/icon", "/display_name"] {
+            let n = gun.at(key).unwrap();
+            assert!(matches!(n.kind, Kind::String) && n.optional && n.engine_key && n.default_from.as_deref() == Some("gun_name"), "{key}: {n:?}");
+        }
+        for key in ["/lob_cursor", "/lob_marker"] {
+            let n = gun.at(key).unwrap();
+            assert!(matches!(&n.kind, Kind::Array { items: Some(i), min: Some(2), max: Some(2), .. } if i.kind == Kind::String), "{key}: {n:?}");
+            assert_eq!(default_value(n), json!(["", ""]));
+        }
+        assert!(!gun.at("/MuzzleSpeed").unwrap().engine_key, "a retail key");
+        assert!(matches!(gun.at("/beam").unwrap().kind, Kind::Object { .. }));
+        let bullet = Node::from_schema(&crate::weapons_panel::entry_schema(&schema("bullets.schema.json")));
+        for key in ["/blast", "/mine", "/gravity"] {
+            assert!(matches!(bullet.at(key).unwrap().kind, Kind::Object { .. }), "{key}");
+        }
+        assert!(matches!(bullet.at("/repair").unwrap().kind, Kind::Map { .. }) && matches!(bullet.at("/detonate").unwrap().kind, Kind::Boolean));
+        let travel = bullet.at("/travel_snd").unwrap();
+        assert!(matches!(&travel.kind, Kind::Array { prefix, items: None, .. } if prefix.len() == 3));
+        assert_eq!(["/travel_snd/0", "/travel_snd/1", "/travel_snd/2"].map(|p| bullet.at(p).unwrap().title.clone()), ["Sound", "Volume", "Range"]);
+        let cluster = bullet.at("/cluster").unwrap();
+        assert!(array_of_objects(cluster) && cluster.engine_key);
+        assert!(matches!(bullet.at("/cluster/0/bullet").unwrap().kind, Kind::String) && !bullet.at("/cluster/0/bullet").unwrap().optional, "the one key a separation needs");
+        assert_eq!(bullet.at("/cluster/0/shape").unwrap().kind, Kind::Enum(vec![json!("square"), json!("fan"), json!("ring")]));
+        assert!(matches!(bullet.at("/cluster/0/aim").unwrap().kind, Kind::Enum(_)));
+        // `at`: "apex", {"time": t} or {"distance": d}
+        let at = bullet.at("/cluster/0/at").unwrap();
+        let Kind::OneOf(variants) = &at.kind else { panic!("{at:?}") };
+        assert_eq!(variants.len(), 3);
+        assert_eq!((at.default.clone(), at.optional), (Some(json!("apex")), true));
+        assert_eq!([json!("apex"), json!({"time": 1.0}), json!({"distance": 30})].map(|v| at.fitting(&v)), [Some(0), Some(1), Some(2)]);
+        assert_eq!((at.fitting(&json!("never")), at.fitting(&json!({"time": 1, "x": 2}))), (None, None));
+        assert_eq!([new_value(&variants[1]), new_value(&variants[2])], [json!({"time": 0.0}), json!({"distance": 0.0})]);
+        assert_eq!(new_value(bullet.at("/cluster/0").unwrap()), json!({"bullet": ""}), "a new separation has the key it needs");
+        assert_eq!(new_value(bullet.at("/gravity").unwrap()), json!({"radius": 0.0, "duration": 0.0}));
+    }
+
     fn walk_all(n: &Node, seen: &mut usize) {
         *seen += 1;
         match &n.kind {
@@ -599,6 +698,7 @@ mod tests {
                 items.iter().for_each(|i| walk_all(i, seen));
                 prefix.iter().for_each(|i| walk_all(i, seen));
             }
+            Kind::OneOf(variants) => variants.iter().for_each(|v| walk_all(v, seen)),
             _ => {}
         }
         // every node can give a default without panicking

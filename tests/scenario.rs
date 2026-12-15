@@ -306,3 +306,156 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     assert_eq!((on["objects"][0]["type"].as_str(), on["id"].as_str()), (Some("Asteroid_Rock_Armed"), Some(mid)), "{on}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+// ---- #107: a canister weapon, like the engine's `mods/canister-shot`, made with the Weapons tab ----------------------------------
+
+/// The Weapons tab's form of the entry `name` (based on another) making `edits` (pointers inside the entry, what the form's widgets
+/// hand the tab), turned into the entry's edits as the tab does ([`w::based_on_form_edits`]).
+fn form_edits(p: &mut Project, table: Table, name: &str, edits: &[Edit]) {
+    let i = p.open_doc(table.rel()).unwrap();
+    let doc = &p.docs[i];
+    let view = w::entry_view(p, doc, name);
+    let (parent, parent_value) = (view.parent.clone().unwrap(), view.base.clone().unwrap());
+    let (edits, warnings) = w::based_on_form_edits(&doc.edited[name], &view.shown, &parent, &parent_value, edits).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    p.apply_form(table.rel(), &format!("Edit {name}"), w::prefix_edits(name, edits), false).unwrap();
+}
+
+/// The canister weapon of `mods/canister-shot` (the engine's example of a `cluster` list), made in the Weapons tab of `p`, whose
+/// game has the entries that mod names (`Gun_CannonBall_Heavy`, `Bullet_CannonBall_Heavy`, `Bullet_CannonBall_Light`): a bullet
+/// based on the heavy cannonball whose shell bursts a second after firing into a level fan of seven light ones, and a gun based on
+/// the heavy cannon firing it. Each separation field is set the way its form widget sets it: "Add item" on the list (the item's
+/// schema default), the shape and the moment picked from the schema's choices, the numbers typed. Not saved.
+fn make_canister(p: &mut Project) {
+    use openprocyon_editor::form::model::{self, Kind, Node};
+    let schema = Node::from_schema(&w::form_schema(Table::Bullets));
+    new_weapon(p, Table::Bullets, "Bullet_Canister", "Bullet_CannonBall_Heavy");
+    // "Add item" on the empty list, then the separation's fields
+    let item = schema.at("/cluster/0").unwrap();
+    form_edits(p, Table::Bullets, "Bullet_Canister", &model::array_add("/cluster", None, model::default_value(item)));
+    let Kind::Enum(shapes) = &schema.at("/cluster/0/shape").unwrap().kind else { panic!("the shape is a choice") };
+    let fan = shapes.iter().find(|s| *s == "fan").expect("the schema offers a fan").clone();
+    let at = schema.at("/cluster/0/at").unwrap();
+    let Kind::OneOf(moments) = &at.kind else { panic!("the moment is a choice of shapes") };
+    let time = moments.iter().find(|m| model::new_value(m).get("time").is_some()).expect("the schema offers a time");
+    let field = |k: &str| format!("/cluster/0/{k}");
+    form_edits(
+        p,
+        Table::Bullets,
+        "Bullet_Canister",
+        &[
+            Edit::set(field("bullet"), json!("Bullet_CannonBall_Light")),
+            Edit::set(field("count"), json!(7)),
+            Edit::set(field("shape"), fan),
+            Edit::set(field("angle"), json!(0.12)),
+            Edit::set(field("at"), model::new_value(time)),
+            Edit::set(field("at/time"), json!(1.0)),
+            Edit::set(field("sound"), json!("")),
+        ],
+    );
+    // the gun: based on the heavy cannon, its bullet picked, its cost on the Arms screen
+    new_weapon(p, Table::Guns, "Gun_Canister_Heavy", "Gun_CannonBall_Heavy");
+    let i = p.open_doc(Table::Guns.rel()).unwrap();
+    let view = w::entry_view(p, &p.docs[i], "Gun_Canister_Heavy");
+    let raw = p.docs[i].edited["Gun_Canister_Heavy"].clone();
+    let (pick, warnings) = w::bullet_pick_edits(&view, &raw, "Gun_Canister_Heavy", "BulletTypeName_Primary", "Bullet_Canister").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    p.apply_form(Table::Guns.rel(), "Edit Gun_Canister_Heavy", pick, false).unwrap();
+    form_edits(p, Table::Guns, "Gun_Canister_Heavy", &[Edit::set(pointer(&["Victory Point Cost"]), json!(12))]);
+}
+
+/// What `mods/canister-shot` holds (the engine's files, by value): what the editor's save must write.
+fn canister_files() -> (Value, Value) {
+    let bullets = json!({"Bullet_Canister": {"extends": "Bullet_CannonBall_Heavy", "cluster": [
+        {"bullet": "Bullet_CannonBall_Light", "count": 7, "shape": "fan", "angle": 0.12, "at": {"time": 1.0}, "sound": ""}
+    ]}});
+    let guns = json!({"Gun_Canister_Heavy": {"extends": "Gun_CannonBall_Heavy", "BulletTypeName_Primary": "Bullet_Canister", "Victory Point Cost": 12}});
+    (guns, bullets)
+}
+
+fn saved(m: &Path, table: Table) -> Value {
+    serde_json::from_slice(&std::fs::read(m.join(table.rel())).unwrap()).unwrap()
+}
+
+#[test]
+fn scenario_a_canister_weapon_made_in_the_weapons_tab_checks_and_loads_in_the_engine() {
+    let (root, assets, m) = setup("canister");
+    // the import also has the entries the canister mod builds on (our own numbers)
+    let read = |rel: &str| serde_json::from_slice::<Value>(&std::fs::read(assets.join(rel)).unwrap()).unwrap();
+    let (mut guns, mut bullets) = (read(Table::Guns.rel()), read(Table::Bullets.rel()));
+    guns["Gun_CannonBall_Heavy"] = gun("Heavy", "Bullet_CannonBall_Heavy", 500.0);
+    guns["Gun_CannonBall_Heavy"]["Victory Point Cost"] = json!(8);
+    bullets["Bullet_CannonBall_Heavy"] = bullet([10.0, 20.0, 0.0, 0.0, 0.0]);
+    bullets["Bullet_CannonBall_Light"] = bullet([2.0, 4.0, 0.0, 0.0, 0.0]);
+    put(&assets, Table::Guns.rel(), guns);
+    put(&assets, Table::Bullets.rel(), bullets);
+    let (mut p, _) = Project::create(&m, Some(assets.clone())).unwrap();
+    make_canister(&mut p);
+
+    // what the tab shows before saving: the light ball's "Used by" names the canister's split; the gun's form shows what the engine
+    // fills in for its icon and name (the parent's icon, its own name), as the loader reads them below
+    let used = w::users(&p, Table::Bullets, "Bullet_CannonBall_Light");
+    assert_eq!(used, ["Bullet Bullet_Canister splits into it (its cluster list)"]);
+    let (g, b) = (p.open_doc(Table::Guns.rel()).unwrap(), p.open_doc(Table::Bullets.rel()).unwrap());
+    let fills: std::collections::HashMap<String, Value> = w::gun_fills(&p.docs[g].edited, &p.docs[b].edited, "Gun_Canister_Heavy").into_iter().collect();
+    let report = p.save();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let (guns, bullets) = canister_files();
+    assert_eq!((saved(&m, Table::Guns), saved(&m, Table::Bullets)), (guns, bullets), "the files of the engine's canister-shot mod");
+
+    // the engine's mod check: no problems
+    let findings = check_mod(&m, Some(&assets));
+    assert!(findings.is_empty(), "{:#?}", findings.iter().map(|f| format!("{:?} {} {} {}", f.level, f.file, f.path, f.message)).collect::<Vec<_>>());
+    // the loader: the canister's shell splits into seven light balls a second after firing, in a level fan; the gun fires it and is
+    // drawn with its parent's icon under its own name, the values the form showed
+    let game = root.join("game");
+    overlay_into(&assets, std::slice::from_ref(&m), &game).unwrap();
+    let (guns, bullets) = openprocyon::data::load_weapons(&game);
+    let split = &bullets["Bullet_Canister"].cluster;
+    assert_eq!(split.len(), 1);
+    let s = &split[0];
+    assert_eq!(
+        (s.bullet.as_str(), s.count, s.angle, s.shape, s.at, s.sound.is_none()),
+        ("Bullet_CannonBall_Light", 7, 0.12, openprocyon::data::Spread::Fan, openprocyon::data::SplitAt::Time(1.0), true)
+    );
+    let (canister, cannon) = (&guns["Gun_Canister_Heavy"], &guns["Gun_CannonBall_Heavy"]);
+    assert_eq!((canister.bullet.as_str(), canister.points, canister.icon.as_str()), ("Bullet_Canister", Some(12), cannon.icon.as_str()));
+    assert_eq!((&fills["/icon"], &fills["/display_name"]), (&json!(canister.icon), &json!(canister.display_name)));
+    assert_eq!(canister.display_name, "Canister Heavy");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A setting from the environment, else from the editor's `.env` (what `cargo run` reads).
+fn setting(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty()).or_else(|| {
+        let text = std::fs::read_to_string(openprocyon_editor::dotenv::find(None)?).ok()?;
+        openprocyon_editor::dotenv::parse(&text).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    })
+}
+
+/// The same canister made over YOUR import, checked by the engine and by the game binary's `--check-mod`. Nothing of the import is
+/// copied: the mod names its entries, as `mods/canister-shot` does.
+#[test]
+#[ignore = "needs your import and the game binary: PROCYON_ASSETS and PROCYON_GAME_BIN (environment or .env)"]
+fn the_canister_made_over_your_import_passes_the_game_binarys_mod_check() {
+    let assets = PathBuf::from(setting("PROCYON_ASSETS").expect("PROCYON_ASSETS"));
+    let bin = setting("PROCYON_GAME_BIN").expect("PROCYON_GAME_BIN");
+    let root = std::env::temp_dir().join(format!("procyon-editor-scenario-{}-canister-import", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let m = root.join("mod");
+    std::fs::create_dir_all(&m).unwrap();
+    let (mut p, _) = Project::create(&m, Some(assets.clone())).unwrap();
+    make_canister(&mut p);
+    let report = p.save();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let (guns, bullets) = canister_files();
+    assert_eq!((saved(&m, Table::Guns), saved(&m, Table::Bullets)), (guns, bullets));
+    let errors = |f: &[openprocyon::authoring::Finding]| f.iter().filter(|f| f.level == openprocyon::authoring::Level::Error).map(ToString::to_string).collect::<Vec<_>>();
+    assert!(errors(&check_mod(&m, Some(&assets))).is_empty(), "{:#?}", errors(&check_mod(&m, Some(&assets))));
+    let out = std::process::Command::new(&bin).args(openprocyon_editor::launch::check_mod_args(&m)).env("PROCYON_ASSETS", &assets).output().unwrap();
+    let check = openprocyon_editor::launch::parse_mod_check(&String::from_utf8_lossy(&out.stdout)).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(check.errors(), 0, "{:#?}", check.findings.iter().map(|f| f.line()).collect::<Vec<_>>());
+    assert!(check.own().all(|f| f.file != Table::Guns.rel() && f.file != Table::Bullets.rel()), "{:#?}", check.findings);
+    drop(p);
+    let _ = std::fs::remove_dir_all(root);
+}
