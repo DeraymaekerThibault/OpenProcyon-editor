@@ -14,7 +14,7 @@
 //!   not by its docks: moving a point never moves the object. [`super::view3d::placement`] is that call.
 //! - crew: `data::crew_nodes::load_scenery` reads `data/crew_nodes.json` by scenery type (game/src/data/crew_nodes.rs:69-91);
 //!   `render/deckhands.rs:742-790` (`gather`) combines an entry with the model's own `Crew_*` nodes, a JSON node replacing a model node
-//!   of its name. A node is `name` (`Crew_<Walk|Gun|Post|Work|Climb|Count>_...`, checked by `crew_nodes::crew_kind`), `pos` (game axes,
+//!   of its name. A node is `name` (`Crew_<Walk|Gun|Post|Work|Climb|Count>_...`, checked by `authoring::crew_kind`), `pos` (game axes,
 //!   the same frame as a dock) and an optional `rot` (kept as it is when a node is moved).
 //!
 //! PROVISIONAL: a new dock entry gets no `tender` and no `layer` (the engine reads `tender` for ships only); the crew `rot` of a new
@@ -123,7 +123,7 @@ pub fn crew_name(kind: &str, suffix: &str) -> Result<String, String> {
         return Err("give the crew place a name suffix (for example P_0)".into());
     }
     let name = format!("Crew_{kind}_{suffix}");
-    if openprocyon::data::crew_nodes::crew_kind(&name).is_none() {
+    if openprocyon::authoring::crew_kind(&name).is_none() {
         return Err(format!("{name} is not a crew node name"));
     }
     Ok(name)
@@ -181,7 +181,7 @@ pub fn add_dock_edits(docks: &Value, ty: &str, label: &str, pos: [f64; 3], yaw: 
 
 /// Appends a crew place to `ty`'s list of `crew`. Returns the edits and the new place's index.
 pub fn add_crew_edits(crew: &Value, ty: &str, name: &str, pos: [f64; 3]) -> Result<(Vec<Edit>, usize), String> {
-    if openprocyon::data::crew_nodes::crew_kind(name).is_none() {
+    if openprocyon::authoring::crew_kind(name).is_none() {
         return Err(format!("{name} is not a crew node name"));
     }
     let list = crew.get(ty).and_then(Value::as_array);
@@ -473,8 +473,8 @@ pub fn show(ui: &mut egui::Ui, t: &mut State) {
                 t.arm = if armed { None } else { Some(Kind::Dock) };
             }
             ui.separator();
-            egui::ComboBox::from_id_salt("t12-crew-kind").selected_text(openprocyon::data::crew_nodes::CREW_KINDS[t.crew_kind]).show_ui(ui, |ui| {
-                for (i, k) in openprocyon::data::crew_nodes::CREW_KINDS.iter().enumerate() {
+            egui::ComboBox::from_id_salt("t12-crew-kind").selected_text(openprocyon::authoring::CREW_KINDS[t.crew_kind]).show_ui(ui, |ui| {
+                for (i, k) in openprocyon::authoring::CREW_KINDS.iter().enumerate() {
                     ui.selectable_value(&mut t.crew_kind, i, *k);
                 }
             });
@@ -605,7 +605,7 @@ fn interact(mut st: ResMut<maps_panel::State>, cam: Single<(&Camera, &GlobalTran
         let pos = to_game(local).map(|v| f64::from(v as f32));
         t.action = Some(match kind {
             Kind::Dock => Action::AddDock { pos },
-            Kind::Crew => match crew_name(openprocyon::data::crew_nodes::CREW_KINDS[t.crew_kind], if t.crew_suffix.trim().is_empty() { CREW_HINT } else { &t.crew_suffix }) {
+            Kind::Crew => match crew_name(openprocyon::authoring::CREW_KINDS[t.crew_kind], if t.crew_suffix.trim().is_empty() { CREW_HINT } else { &t.crew_suffix }) {
                 Ok(name) => Action::AddCrew { name, pos },
                 Err(e) => {
                     t.note = e;

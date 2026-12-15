@@ -17,7 +17,7 @@ pub mod scene;
 use crate::edit::{Edit, apply};
 use bevy::math::Vec2;
 use bevy::prelude::Resource;
-use openprocyon::data::derive::{self, Facts};
+use openprocyon::authoring::{Facts, Layer, read_model};
 use points::{CrewKind, Hardpoint, Kind};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -41,9 +41,9 @@ pub struct ViewInput {
 
 /// "10 layers (+2 damage variants)": the layers the view shows, and how many more are damage variants it does not draw (among the
 /// layers or the `backdrop`: a ship whose `geometry.json` leaves its model's damage variants out has them there).
-pub fn layers_summary(facts: Option<&Facts>, backdrop: &[derive::Layer]) -> String {
+pub fn layers_summary(facts: Option<&Facts>, backdrop: &[Layer]) -> String {
     let all = facts.map_or(&[][..], |f| &f.layers[..]);
-    let is_damage = |l: &&derive::Layer| points::is_damage_layer(&l.name);
+    let is_damage = |l: &&Layer| points::is_damage_layer(&l.name);
     let shown = all.len() - all.iter().filter(is_damage).count();
     let damage = all.iter().chain(backdrop).filter(is_damage).count();
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
@@ -144,7 +144,7 @@ pub struct ShipView {
     /// The hit layers (the engine's: `authoring::class_geometry`) and the model's points.
     pub facts: Option<Facts>,
     /// The mesh parts of the drawn model that are no hit layer (a base's cranes): drawn grey behind the layers, never hovered.
-    pub backdrop: Vec<derive::Layer>,
+    pub backdrop: Vec<Layer>,
     /// The selected point, by kind and label.
     pub selected: Option<(Kind, String)>,
     pub hovered_layer: Option<usize>,
@@ -303,7 +303,7 @@ pub struct Loaded {
     pub glb: Option<PathBuf>,
     pub facts: Option<Facts>,
     /// [`ShipView::backdrop`].
-    pub backdrop: Vec<derive::Layer>,
+    pub backdrop: Vec<Layer>,
 }
 
 /// Reads a ship from a folder (`ship.json` and `model.glb` in it), a `ship.json`, or a `.glb` (with a `ship.json` beside it if there
@@ -331,7 +331,7 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
         json!({})
     };
     let (glb, facts) = match std::fs::read(&glb_file) {
-        Ok(bytes) => (Some(glb_file.clone()), Some(derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", glb_file.display()))?)),
+        Ok(bytes) => (Some(glb_file.clone()), Some(read_model(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", glb_file.display()))?)),
         Err(_) => (None, None),
     };
     if !json_file.is_file() && glb.is_none() {
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn the_engine_reads_the_synthetic_model_into_a_layer_and_points() {
-        let facts = derive::read(&test_glb::synthetic()).expect("a readable glb");
+        let facts = read_model(&test_glb::synthetic()).expect("a readable glb");
         assert_eq!(facts.layers.len(), 1);
         assert_eq!(facts.layers[0].name, "Hull_Main");
         assert_eq!(facts.layers[0].tris.len(), 9);
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn hardpoints_of_the_synthetic_model_with_a_ship_json_overriding_one() {
-        let facts = derive::read(&test_glb::synthetic()).unwrap();
+        let facts = read_model(&test_glb::synthetic()).unwrap();
         let ship = json!({"guns": {"Gun_Mount_A": {"gun": "G", "arc_deg": 60, "pos": [9, 9, 9], "rot": [0, 0, 0]}}, "homing": [0, 1, 1]});
         let hp = points::hardpoints(&ship, Some(&facts));
         let get = |k: Kind| hp.iter().find(|h| h.kind == k).unwrap();

@@ -34,7 +34,7 @@ impl Default for Setting {
 impl Setting {
     /// The file: `editor/settings.json` in the engine's per-user folder, beside `recent.json`.
     pub fn file() -> Option<PathBuf> {
-        openprocyon::campaign::user_dir().map(|d| d.join("editor").join("settings.json"))
+        openprocyon::authoring::user_dir().map(|d| d.join("editor").join("settings.json"))
     }
 
     /// The option as `file` keeps it; on when the file or the key is missing or unreadable.

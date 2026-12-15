@@ -6,10 +6,10 @@ use openprocyon_editor::{maps_panel, missions_panel, playtest_panel, project_pan
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext, egui};
-use openprocyon::setup::{Imported, imported};
+use openprocyon::authoring::{Imported, imported};
 use std::path::PathBuf;
 
-/// The engine release the editor links; an import is stamped with the version that made it (`setup::imported`).
+/// The engine release the editor links; an import is stamped with the version that made it (`authoring::imported`).
 use openprocyon::authoring::ENGINE_VERSION;
 
 #[derive(Resource)]
@@ -38,7 +38,7 @@ fn find_assets() -> Assets {
     let env_set = env.is_some();
     // the game uses PROCYON_ASSETS as it is even when it names no folder (and then finds no import): so does this check
     let env_missing = env.filter(|d| !d.is_dir());
-    let user = openprocyon::campaign::user_dir().map(|d| d.join("assets"));
+    let user = openprocyon::authoring::user_dir().map(|d| d.join("assets"));
     let dir = env_missing.clone().or_else(openprocyon::authoring::base_assets).or_else(|| user.clone());
     let status = dir.as_deref().map_or(Imported::Missing, |d| status_of(d, env_set, user.as_deref(), ENGINE_VERSION));
     Assets { dir, status, env_missing }

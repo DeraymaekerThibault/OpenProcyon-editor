@@ -61,7 +61,7 @@ pub struct State {
 
 /// `id (name)` of every enabled installed mod except the one in `mod_dir` (by folder, or by id when the folder is a copy of an
 /// installed mod of that id), in load order.
-pub fn other_enabled_mods(installed: &[openprocyon::modding::Installed], mod_dir: &Path) -> Vec<String> {
+pub fn other_enabled_mods(installed: &[openprocyon::authoring::Installed], mod_dir: &Path) -> Vec<String> {
     let this = std::fs::canonicalize(mod_dir).unwrap_or_else(|_| mod_dir.to_path_buf());
     let this_id =
         std::fs::read_to_string(mod_dir.join("mod.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["id"].as_str().map(str::to_string));
@@ -451,7 +451,7 @@ pub fn what_happens(map: &str, ship: &str, kind: Option<MapKind>, lobby: bool) -
         ),
         (_, _) => {
             let yours =
-                if ship.is_empty() { format!("No ship chosen: the game uses its default ship, {}", openprocyon::ship::DEFAULT_SHIP) } else { format!("{ship} is your ship") };
+                if ship.is_empty() { format!("No ship chosen: the game uses its default ship, {}", openprocyon::authoring::DEFAULT_SHIP) } else { format!("{ship} is your ship") };
             let own = if kind == MapKind::Fleets { " The fleets the map places for its players are used only through the skirmish lobby." } else { "" };
             format!("A battle straight on {map}: {yours}, against the game's default enemy ships.{own}")
         }
@@ -1174,7 +1174,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, mod_dir: Option<&Path>, unsaved: 
         .others
         .get_or_insert_with(|| {
             let bundled = launch::bundled_mods();
-            (other_enabled_mods(&openprocyon::modding::installed(bundled.as_deref()), dir), bundled)
+            (other_enabled_mods(&openprocyon::authoring::installed(bundled.as_deref()), dir), bundled)
         })
         .clone();
     if !others.is_empty() && !st.only_mod {
@@ -1327,17 +1327,17 @@ mod tests {
             std::fs::write(root.join(id).join("mod.json"), format!(r#"{{"id": "{id}", "default": {default}}}"#)).unwrap();
         }
         std::fs::write(user.join("mods.json"), r#"{"enabled": ["mine"], "disabled": ["cam"]}"#).unwrap();
-        let all = openprocyon::modding::installed_in(&user, Some(&bundled));
+        let all = openprocyon::authoring::installed_in(&user, Some(&bundled));
         // the user's `mine`, the bundled default `speed`; not `off`, `plain` (never switched on) or `cam` (switched off)
         assert_eq!(other_enabled_mods(&all, &d.join("editing")), ["mine", "speed"]);
         // without the bundled folder the editor used to show only the first
-        assert_eq!(other_enabled_mods(&openprocyon::modding::installed_in(&user, None), &d.join("editing")), ["mine"]);
+        assert_eq!(other_enabled_mods(&openprocyon::authoring::installed_in(&user, None), &d.join("editing")), ["mine"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn other_enabled_mods_leave_out_this_one_and_the_switched_off() {
-        use openprocyon::modding::Installed;
+        use openprocyon::authoring::Installed;
         let d = std::env::temp_dir().join(format!("procyon-editor-others-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("mine")).unwrap();
@@ -1425,7 +1425,7 @@ mod tests {
     fn the_line_says_whether_the_chosen_ship_is_used_and_the_way_out_when_not() {
         let w = |kind, lobby, ship| what_happens("red", ship, Some(kind), lobby).unwrap();
         assert_eq!(w(MapKind::Open, false, "Ship_X"), "A battle straight on red: Ship_X is your ship, against the game's default enemy ships.");
-        assert!(w(MapKind::Other, false, "").contains(&format!("No ship chosen: the game uses its default ship, {}", openprocyon::ship::DEFAULT_SHIP)));
+        assert!(w(MapKind::Other, false, "").contains(&format!("No ship chosen: the game uses its default ship, {}", openprocyon::authoring::DEFAULT_SHIP)));
         assert!(w(MapKind::Fleets, false, "Ship_X").contains("used only through the skirmish lobby"));
         assert_eq!(w(MapKind::Mission, false, "Ship_X"), "A mission: Ship_X replaces the class of the ship you command; the mission places every other ship.");
         assert_eq!(w(MapKind::Mission, false, ""), "A mission: it places every ship, yours included.");

@@ -71,7 +71,7 @@ pub fn formation_names() -> Vec<(u64, String)> {
 pub fn formation_preview(player: &Value, ships: usize, radius: f32) -> Vec<[f32; 2]> {
     let (Some(start), kind) = (doc::player_start(player), Formation::from_index(doc::player_formation(player).unwrap_or(0) as usize)) else { return vec![] };
     let fwd = doc::player_forward(player).unwrap_or([0.0, 1.0, 0.0]);
-    // game (x, y, z) is Bevy (x, z, -y) (`data::conv`); the spawner's heading is atan2(-f.x, -f.z) of the Bevy forward.
+    // game (x, y, z) is Bevy (x, z, -y) (`authoring::game_to_bevy`); the spawner's heading is atan2(-f.x, -f.z) of the Bevy forward.
     let heading = (-fwd[0]).atan2(fwd[1]);
     let q = Quat::from_rotation_y(heading as f32);
     let origin = Vec3::new(start[0] as f32, start[2] as f32, -start[1] as f32);

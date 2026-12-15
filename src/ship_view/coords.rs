@@ -1,14 +1,14 @@
 //! Axes for the ship view. The game's frame is x starboard, y forward, z up; Bevy and glTF use (x, z, -y) of it
-//! (`openprocyon::data::conv`). Everything the editor shows or moves is stored in game axes in `ship.json`.
+//! (`openprocyon::authoring::game_to_bevy`). Everything the editor shows or moves is stored in game axes in `ship.json`.
 
 use bevy::math::{Quat, Vec3};
 use serde_json::Value;
 
 pub use crate::map_view::short;
 
-/// A game-axes point as a Bevy-axes vector: the engine's own `data::conv`, so the editor and the loader agree.
+/// A game-axes point as a Bevy-axes vector: the engine's own `authoring::game_to_bevy`, so the editor and the loader agree.
 pub fn to_bevy(p: [f64; 3]) -> Vec3 {
-    openprocyon::data::conv(p[0] as f32, p[1] as f32, p[2] as f32)
+    openprocyon::authoring::game_to_bevy(p)
 }
 
 /// A Bevy-axes vector as a game-axes point, the inverse of [`to_bevy`] (the engine's `authoring::bevy_to_game`).
@@ -62,10 +62,7 @@ mod tests {
     }
 
     #[test]
-    fn to_bevy_agrees_with_the_engines_conv() {
-        for p in SAMPLES {
-            assert_eq!(to_bevy(p), openprocyon::data::conv(p[0] as f32, p[1] as f32, p[2] as f32));
-        }
+    fn the_axes() {
         // forward (game +y) is Bevy -z, up (game +z) is Bevy +y, starboard is +x in both
         assert_eq!(to_bevy([0.0, 1.0, 0.0]), Vec3::NEG_Z);
         assert_eq!(to_bevy([0.0, 0.0, 1.0]), Vec3::Y);

@@ -284,6 +284,7 @@ pub fn users(project: &Project, table: Table, name: &str) -> Vec<String> {
             K::Mine => format!("Map {} lays it as a mine", u.owner),
             K::RuleMine => format!("{} lays it as mines (a Place Mines action)", mission(&u.file, &u.owner)),
             K::Extends => format!("{} {} is based on it", capitalised(table.word()), u.owner),
+            K::Cluster => format!("Bullet {} splits into it", u.owner),
             K::ComputerGuns => "The computer captains' gun list (data/ai/weapons.json) names it".to_string(),
         };
         if !out.contains(&line) {

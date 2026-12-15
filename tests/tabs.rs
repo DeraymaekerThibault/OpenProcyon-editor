@@ -558,7 +558,7 @@ type Start = (project_panel::State, Vec<project_panel::SetupCheck>, Option<proje
 #[test]
 fn a_newcomer_is_told_what_to_do_on_the_start_screen_and_can_locate_the_game_and_check_again_there() {
     use openprocyon::authoring::ENGINE_VERSION;
-    use openprocyon::setup::Imported;
+    use openprocyon::authoring::Imported;
     use openprocyon_editor::game_path::Source;
     use openprocyon_editor::{launch, playtest_panel};
     use project_panel::SetupAction;
@@ -715,7 +715,7 @@ fn type_number(rig: &mut Rig<View>, label: &str, text: &str) {
 }
 
 fn details_rig() -> Rig<'static, View> {
-    use openprocyon::data::derive::{Facts, Point};
+    use openprocyon::authoring::{Facts, Point};
     use openprocyon_editor::ship_view::points::Kind;
     let ship = json!({"guns": {
         "Mount_1": {"gun": "Gun_M", "arc_deg": 90, "pos": [1, 2, 3], "rot": [0, 0, 0]},

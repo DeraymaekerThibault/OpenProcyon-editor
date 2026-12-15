@@ -13,9 +13,9 @@
 //!   type's collision, docks and other per-type entries, which a model of the mod's own name does not);
 //! - skies: `models/sky/*.glb` and `models/sky/<sky>_cube.png` names and the keys of `data/render/skies.json`, with a `_LayerN`
 //!   suffix dropped (the engine drops it too);
-//! - files that do not parse, for the problems list (the engine's list skips them quietly).
+//! - `data/render/skies.json` when it does not parse, for the problems list (the engine's scenery list returns the maps, tables and
+//!   classes that do not read, also listed there).
 
-use super::doc;
 use openprocyon::authoring::ClassKind;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -85,17 +85,13 @@ pub fn sky_name(s: &str) -> &str {
 /// Scans `root` (an overlay folder: `maps/`, `models/`, `data/` below it). A missing folder or file is not an error: the catalogue is
 /// just smaller.
 pub fn scan(root: &Path) -> Catalogue {
-    let mut problems = Vec::new();
-    for map_dir in sorted_entries(&root.join("maps")).into_iter().filter(|p| p.is_dir()) {
-        read_json(root, &map_dir.join(doc::MAP_FILE), &mut problems);
-    }
-    for rel in openprocyon::authoring::class_tables() {
-        read_json(root, &root.join(rel), &mut problems);
-    }
+    // the engine reads every map.json, class table and ship class for the types; what does not read is a problem
+    let (types, findings) = openprocyon::authoring::scenery_types(root);
+    let mut problems: Vec<String> = findings.into_iter().map(|f| problem(root, f)).collect();
     let keys = |rel: &str, problems: &mut Vec<String>| -> BTreeSet<String> {
         read_json(root, &root.join(rel), problems).and_then(|v| v.as_object().map(|o| o.keys().cloned().collect())).unwrap_or_default()
     };
-    let mut scenery: Vec<SceneryType> = openprocyon::authoring::scenery_types(root)
+    let mut scenery: Vec<SceneryType> = types
         .into_iter()
         .map(|t| SceneryType {
             class_kind: Some(t.class_kind),
@@ -165,6 +161,14 @@ fn glb_under_scenery(dir: &Path, inside: bool, out: &mut BTreeSet<String>) {
             out.insert(s.to_string());
         }
     }
+}
+
+/// A finding of the engine's scan as a line of [`Catalogue::problems`]: the loader's text, which names the file, with the overlay
+/// folder `root` taken off so the file reads as `maps/<id>/map.json`; a finding that does not name its file gets it in front.
+fn problem(root: &Path, f: openprocyon::authoring::Finding) -> String {
+    let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+    let message = f.message.strip_prefix(&prefix).map_or_else(|| f.message.clone(), str::to_string);
+    if f.file.is_empty() || message.replace('\\', "/").starts_with(&f.file) { message } else { format!("{}: {message}", f.file) }
 }
 
 /// A missing file is `None` without a problem; a file that does not parse is `None` with one.

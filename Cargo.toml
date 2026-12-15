@@ -20,8 +20,9 @@ path = "src/main.rs"
 # string ids, merged paths, mission files, ship classes, ending templates, form groups, weapon users, class models, class roles
 # and geometry, armed types) and `unset` for `extends` files. Main after v0.4.0 (PR #933): a class's kind as data, inherited
 # through `extends`, and per-class table entries that follow `extends`. PR #934: `read_resolved` / `resolve_doc`. PR #936: a class's
-# model.glb / geometry.json follow `extends`, `SceneryType::class_kind`.
-openprocyon = { git = "https://github.com/DeraymaekerThibault/OpenProcyon", rev = "45dfb4b2f5bf0927634394fef3f89772e11e6a2b" }
+# model.glb / geometry.json follow `extends`, `SceneryType::class_kind`. Main 01b473c (#104): the authoring tidy-up (`Finding` as the
+# one error type, every editor import from `authoring`), the one battle path (#939, editor #103) and data-driven weapons (#257).
+openprocyon = { git = "https://github.com/DeraymaekerThibault/OpenProcyon", rev = "01b473c88232a18a82eba2fb964edcc3b14b25a2" }
 # Same version and features as the engine's game/Cargo.toml at that rev; keep them equal on every engine upgrade.
 bevy = { version = "0.20", default-features = false, features = ["default_app", "3d_bevy_render", "ui_bevy_render", "scene", "std", "bevy_winit", "default_font", "multi_threaded", "x11", "wayland", "bevy_audio", "vorbis", "libm", "system_clipboard"] }
 # bevy_egui defaults minus `picking` (map dragging uses egui's own drag sense; the engine does not build bevy_picking).

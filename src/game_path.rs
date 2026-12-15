@@ -64,7 +64,7 @@ pub fn env_ignored() -> Option<PathBuf> {
 
 /// The settings file, when the system has a per-user folder.
 pub fn file() -> Option<PathBuf> {
-    openprocyon::campaign::user_dir().map(|d| d.join("editor").join("game.json"))
+    openprocyon::authoring::user_dir().map(|d| d.join("editor").join("game.json"))
 }
 
 /// The path saved in `file`; `None` when it is missing or unreadable (a convenience, never an error).

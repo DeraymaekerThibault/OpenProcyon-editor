@@ -3,7 +3,7 @@
 
 use super::coords::{bevy_vec_to_game, to_bevy};
 use bevy::math::{Vec2, Vec3};
-use openprocyon::data::derive::Layer;
+use openprocyon::authoring::Layer;
 
 fn game(v: [f64; 3]) -> Vec3 {
     Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32)

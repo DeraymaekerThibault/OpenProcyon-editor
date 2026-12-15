@@ -6,7 +6,7 @@
 
 use super::coords::read_triple;
 use crate::edit::escape;
-use openprocyon::data::derive::{Facts, Point};
+use openprocyon::authoring::{Facts, Point};
 use serde_json::Value;
 
 /// What a crew place is for, from its name `Crew_<Kind>_...`. The kinds are the engine's (`authoring::CREW_KINDS`); this enum is their
@@ -252,7 +252,7 @@ pub fn section_for_layer<'a>(ship: &'a Value, layer: &str) -> Option<(&'a str, &
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
-    use openprocyon::data::derive::{Layer, Point};
+    use openprocyon::authoring::{Layer, Point};
 
     pub fn point(kind: &str, name: &str, pos: [f64; 3], yaw: f64) -> Point {
         Point { kind: kind.into(), inferred: false, name: name.into(), pos, yaw }
