@@ -1,48 +1,27 @@
-//! The engine's `--check-mission`, in-process: `authoring::check_mission` on the edited mission, map and media ([`run_in`]: and the
-//! engine's lookup of the ships, sounds and pictures they name). Findings carry their
-//! location as data (`rule_index`, `list`, `item`, `field`), so nothing here reads the printed text.
+//! The engine's `--check-mission`, in-process: `authoring::check_mission` on the edited mission, map and media ([`run`]), and
+//! `authoring::check_mission_in`, which also looks up the ships, sounds and pictures they name as `--check-mission` does ([`run_in`]).
+//! Findings carry their location as data (`file`, `rule_index`, `list`, `item`, `field`), so nothing here reads the printed text.
+
+use std::rc::Rc;
 
 use serde_json::Value;
 
 pub use openprocyon::authoring::{Finding, Level};
-use openprocyon::rules::refs::{Lookups, check_references};
+use openprocyon::authoring::{MissionLookups, check_mission_in};
 
 use crate::project::Project;
 
+/// The engine's rule check of a mission, map and media in memory, nothing looked up.
 pub fn run(mission: &Value, map: &Value, media: &Value) -> Vec<Finding> {
-    run_rules(mission, map, media, false)
+    mod_own(openprocyon::authoring::check_mission(mission, map, media, false))
 }
 
-/// [`run`] for a rules file that is a mission (`skirmish` false) or a skirmish map's `script.json` (`skirmish` true: the engine then
-/// reports a campaign-only Type as an error, as `--check-mission` does for a script).
-pub fn run_rules(rules: &Value, map: &Value, media: &Value, skirmish: bool) -> Vec<Finding> {
-    mod_own(openprocyon::authoring::check_mission(rules, map, media, skirmish))
-}
-
-/// [`run_rules`] plus what `--check-mission` also looks up (the engine's `rules::cli::check_map_in`): the ship classes, sounds and
-/// backdrop picture the rules of map `id` name, found in `project` (its overlay, and its ship classes not saved yet). As the engine
-/// does, ships and sounds are looked up only with imported assets (`--check-mod`), ships only when the overlay has a `ships/` folder
-/// and sounds only when it has a `sound/` folder. A sound is found as the game finds it (`audio::sound`): by name in the sound
-/// index, else at `sound/<name>.ogg`.
+/// `--check-mission` of map `id` on its documents in memory (`authoring::check_mission_in`): the rules file is a mission
+/// (`mission.json`, `skirmish` false) or a skirmish map's `script.json` (`skirmish` true: the engine names that file in its findings
+/// and does not ask for a `media.json`). Ships, sounds and pictures are looked up in `project` as the engine looks them up, its ship
+/// classes not saved yet included; a `Value::Null` map or media is a missing file, as `--check-mission` reports it.
 pub fn run_in(project: &Project, id: &str, rules: &Value, map: &Value, media: &Value, skirmish: bool) -> Vec<Finding> {
-    let root = &project.root;
-    let imported = project.import.is_some();
-    let ships = crate::ships_panel::project_ship_ids(project);
-    let sounds = sound_names(project);
-    let ship = |c: &str| ships.iter().any(|s| s == c);
-    let sound = |f: &str| {
-        let f = f.to_lowercase();
-        sounds.contains(&f) || root.join(format!("sound/{f}.ogg")).is_file()
-    };
-    let picture = |f: &str| root.join("maps").join(id).join(f).is_file();
-    let look = Lookups {
-        ship: (imported && root.join("ships").is_dir()).then_some(&ship as &dyn Fn(&str) -> bool),
-        sound: (imported && root.join("sound").is_dir()).then_some(&sound as &dyn Fn(&str) -> bool),
-        picture: Some(&picture),
-    };
-    let mut found = openprocyon::authoring::check_mission(rules, map, media, skirmish);
-    found.extend(check_references(rules, map, media, &look));
-    mod_own(found)
+    mod_own(check_mission_in(&lookups(project), id, rules, map, media, skirmish, &crate::ships_panel::project_ship_ids(project)))
 }
 
 /// What [`run_in`]'s findings depend on besides the documents: the project's overlay build ([`Project::overlay_key`]: its ships,
@@ -53,13 +32,14 @@ pub fn lookup_key(project: &Project) -> LookupKey {
     (project.overlay_key(), crate::ships_panel::project_ship_ids(project))
 }
 
-/// The sound names of the project's overlay (the engine's `data::AssetIndex::scan_sounds`, lower case), memoised by its overlay
-/// build ([`Project::overlay_key`]): a retail import has over a thousand sounds, and an edit does not change them.
-fn sound_names(project: &Project) -> std::rc::Rc<std::collections::HashSet<String>> {
+/// The engine's lookups in the project's overlay, memoised by its overlay build ([`Project::overlay_key`]) and whether it has an
+/// import: making them scans the sounds (over a thousand in a retail import), and an edit does not change them.
+fn lookups(project: &Project) -> Rc<MissionLookups> {
     thread_local! {
-        static MEMO: crate::memo::Memo<(String, u64), std::rc::Rc<std::collections::HashSet<String>>> = Default::default();
+        static MEMO: crate::memo::Memo<((String, u64), bool), Rc<MissionLookups>> = Default::default();
     }
-    MEMO.with(|m| m.get(project.overlay_key(), || std::rc::Rc::new(openprocyon::data::AssetIndex::scan_sounds(&project.root).into_keys().collect())))
+    let imported = project.import.is_some();
+    MEMO.with(|m| m.get((project.overlay_key(), imported), || Rc::new(MissionLookups::new(&project.root, imported))))
 }
 
 /// `found` without the warnings the base game's own files have too (`Finding::inherited`; `check_mission` sets none, `check_mod` does):

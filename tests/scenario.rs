@@ -263,19 +263,20 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     bogus["rules"][rule]["actions"].as_array_mut().unwrap().push(json!({"Type": "Play Special Effect", "File Name": "No_Such_Sound"}));
     std::fs::write(probe.join("mission.json"), bogus.to_string()).unwrap();
     let lines = |found: &[openprocyon::authoring::Finding]| {
-        let mut l: Vec<String> = found.iter().map(ToString::to_string).collect();
+        let mut l: Vec<String> = found.iter().map(|f| format!("{}: {f}", f.file)).collect();
         l.sort();
         l
     };
     let problems = lines(&openprocyon::rules::cli::check_map_in(&probe, Some((&game, &sound))).unwrap());
     assert!(["No_Such_Ship", "No_Such_Sound"].iter().all(|n| problems.iter().any(|p| p.contains(n))), "{problems:#?}");
-    // and what the Missions tab shows (`checks::run_in`: the engine's `authoring::check_mission` and its lookups in the project), on
+    // and what the Missions tab shows (`checks::run_in`: the engine's `authoring::check_mission_in` with its lookups in the project), on
     // the files as the game reads them: nothing for the mission, the same problems for the probe (#99)
     let read = |f: &str| read_merged(&game, &format!("maps/{mid}/{f}.json")).unwrap();
     let shown = openprocyon_editor::checks::run_in(&p, mid, &read("mission"), &read("map"), &read("media"), false);
     assert!(shown.is_empty(), "{:#?}", shown.iter().map(ToString::to_string).collect::<Vec<_>>());
     let shown = lines(&openprocyon_editor::checks::run_in(&p, mid, &bogus, &read("map"), &read("media"), false));
-    assert_eq!(shown, problems, "the Missions tab's check and `--check-mission` agree");
+    assert_eq!(shown, problems, "the Missions tab's check and `--check-mission` agree, file included");
+    assert!(shown.iter().all(|l| l.starts_with(&format!("{mid}/mission.json: "))), "{shown:#?}");
     // without imported assets nothing is looked up, as `--check-mod` does: a retail ship or sound is not an error then
     let bare = Project::open(&m, None).unwrap();
     let shown = lines(&openprocyon_editor::checks::run_in(&bare, mid, &bogus, &read("map"), &read("media"), false));

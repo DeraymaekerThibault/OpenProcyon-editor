@@ -325,6 +325,19 @@ fn save_writes_the_mission_files() {
 }
 
 #[test]
+fn a_mission_kept_across_a_reopen_is_checked_with_its_map_and_media() {
+    // the picker keeps its mission when the project is opened again; the check reads a map or media that is not open as missing (#105)
+    let mut r = Rig::new("reopen");
+    r.open_mission();
+    r.project.save();
+    let root = r.root.clone();
+    r.project = Project::open(&root, None).unwrap();
+    r.settle();
+    let missing: Vec<String> = r.st.findings().iter().filter(|f| f.message.contains("missing")).map(ToString::to_string).collect();
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
 fn the_list_filters_by_text_and_by_problems() {
     let mut r = Rig::new("filter");
     r.open_mission();
