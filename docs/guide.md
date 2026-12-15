@@ -264,7 +264,8 @@ too.
   mod's guns read "(added)" or "(changed)"), "Firing arc (degrees)" and "Weapon bank" (not set: the game uses the nearest free
   slot). Under the gun, its mount type ("Mount type: Medium Mount") and what the Arms screen offers in its place on
   a ship of this race ("The Arms screen offers in its place: Gun_A, Gun_B."), or "Fixed: cannot be swapped on the Arms screen."
-  The list is the skirmish Arms screen's; hover it to read what the campaign's adds. A mount has no size of its own: light, medium or heavy is the fitted gun's mount type.
+  The list is the skirmish Arms screen's: the campaign's offers only those with a Victory Point Cost that the run has
+  unlocked. A mount has no size of its own: light, medium or heavy is the fitted gun's mount type.
 - "Starboard", "Forward" and "Up": the position, in the colours of the arrows in the view. Drag a box or click it and type.
   "Heading" (gun mounts): degrees from facing forward, the same as dragging the ring.
 - "Delete point". It is greyed out, with the reason on hover, for a point the ship's file cannot take away (one of the model's

@@ -143,13 +143,14 @@ fn gun_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     if current.is_empty() {
         ui.colored_label(crate::theme::WARNING, "Required: pick the gun this mount carries.");
     } else {
-        gun_lines(ui, &view.guns, &current, view.race());
+        gun_lines(ui, view, &current);
     }
 }
 
-/// The mount type and the swap line of `gun` on a ship of race `race`, or that the guns table has no such gun.
-pub fn gun_lines(ui: &mut egui::Ui, guns: &Value, gun: &str, race: &str) {
-    match swap_lines(guns, gun, race) {
+/// The mount type and the swap line of `gun` on the view's ship, or that the guns table has no such gun.
+pub fn gun_lines(ui: &mut egui::Ui, view: &ShipView, gun: &str) {
+    let guns = &view.guns;
+    match swap_lines(guns, gun, &view.swap_candidates(gun)) {
         Some((kind, swap)) => {
             ui.label(kind).on_hover_text("The gun's own Mount Type, from the guns table. Light, medium, heavy and the rest are the gun's, not the mount's: the mount takes the size of the gun fitted on it.");
             ui.label(swap).on_hover_text(SWAP_HOVER);

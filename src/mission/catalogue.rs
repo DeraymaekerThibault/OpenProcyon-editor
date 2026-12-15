@@ -2,8 +2,8 @@
 //! area and origin (retail or engine), a search over them, and a small searchable egui menu grouped by area.
 //!
 //! The Types, their roles, origins, field names and areas come from the engine (`openprocyon::authoring::rule_schema()`, what
-//! `--dump-rule-schema` prints: each Type's `area`, in the order of the schema's `areas`); nothing about them is written here. A Type
-//! with no area lands in [`UNSORTED`], last.
+//! `--dump-rule-schema` prints: each Type's `area`, in the order of the schema's `areas`); nothing about them is written here. An
+//! area the list lacks comes after the listed ones; a Type with no area lands in [`UNSORTED`], last.
 
 use bevy_egui::egui;
 use serde_json::Value;
@@ -56,7 +56,7 @@ impl Query {
 #[derive(Default)]
 pub struct Catalogue {
     pub entries: Vec<Entry>,
-    /// The areas in menu order: the schema's `areas`, then [`UNSORTED`].
+    /// The areas in menu order: the schema's `areas`, any other area a Type names, then [`UNSORTED`].
     pub area_order: Vec<String>,
 }
 
@@ -73,9 +73,8 @@ impl Catalogue {
 
     /// From a rule schema value (`{"types": [{name, area, role, origin, fields: [{name}]}], "areas": [..]}`), schema order kept.
     pub fn from_json(v: &Value) -> Catalogue {
-        let areas = v["areas"].as_array().into_iter().flatten().filter_map(Value::as_str);
-        let area_order = areas.map(String::from).chain([UNSORTED.to_string()]).collect();
-        let entries = v["types"]
+        let mut area_order: Vec<String> = v["areas"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        let entries: Vec<Entry> = v["types"]
             .as_array()
             .into_iter()
             .flatten()
@@ -90,6 +89,13 @@ impl Catalogue {
                 }
             })
             .collect();
+        // an area the schema's list lacks (an older or hand-made schema) is listed after the others, so no Type is lost
+        for e in &entries {
+            if e.area != UNSORTED && !area_order.contains(&e.area) {
+                area_order.push(e.area.clone());
+            }
+        }
+        area_order.push(UNSORTED.to_string());
         Catalogue { entries, area_order }
     }
 

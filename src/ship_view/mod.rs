@@ -187,6 +187,8 @@ pub struct ShipView {
     pub gun_models: crate::map::view3d::Models,
     /// The project state the guns table was read at ([`crate::project::Project::cache_key`]): a new one reads it again.
     pub guns_from: Option<crate::project::CacheKey>,
+    /// A number unique to the guns table [`ShipView::set_guns`] gave last (no two tables share one): the key of what is derived from it.
+    pub guns_gen: u64,
     /// List, draw and edit the mounts of fixed guns too (part of the ship: off by default, [`guns::is_fixed_mount`]).
     pub show_fixed: bool,
 }
@@ -221,6 +223,7 @@ impl Default for ShipView {
             guns_base: Value::Null,
             gun_models: Default::default(),
             guns_from: None,
+            guns_gen: 0,
             show_fixed: false,
         }
     }
@@ -243,9 +246,21 @@ impl ShipView {
         self.ship.get("race").and_then(Value::as_str).unwrap_or("")
     }
 
+    /// The guns the Arms screen offers in place of `gun` on this ship (the engine's `authoring::swap_candidates`, the stock gun
+    /// included; empty when the gun cannot be swapped or its entry does not load). Memoised: the details ask every frame.
+    pub fn swap_candidates(&self, gun: &str) -> Vec<String> {
+        thread_local! {
+            static MEMO: crate::memo::Memo<(u64, String, String), Vec<String>> = Default::default();
+        }
+        let key = (self.guns_gen, gun.to_string(), self.race().to_string());
+        MEMO.with(|m| m.get(key, || openprocyon::authoring::swap_candidates(&self.guns, gun, self.race())))
+    }
+
     /// The guns table the mounts name, and the root whose `models/` holds the gun models (the overlay, or the import).
     pub fn set_guns(&mut self, guns: Value, root: Option<&Path>) {
+        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.guns = guns;
+        self.guns_gen = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match root {
             Some(r) => self.gun_models.set_root(r),
             None => self.gun_models = Default::default(),

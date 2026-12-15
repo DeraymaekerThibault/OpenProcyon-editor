@@ -63,17 +63,20 @@ pub fn fixed_pointers(ship: &Value, guns: &Value) -> Vec<String> {
 /// What the hover text of the swap line says: where the list comes from, not the rule itself (that is the engine's).
 pub const SWAP_HOVER: &str = "The guns the skirmish Arms screen offers in place of this one on a ship of this race (guns with the same bank are swapped together), as the engine's authoring::swap_candidates answers from your mod's guns table. The campaign's Arms screen offers only those with a Victory Point Cost, and of those only the ones the run has unlocked.";
 
-/// What the Arms screen lets a player do with mount's gun `gun` on a ship of race `race`, in plain words: `(mount type line, swap
-/// line)`, from the engine's [`GunMount`] (its `class` in brackets when it has one: Heavy, Medium, Light, Fixed) and the guns
-/// `authoring::swap_candidates` offers in its place. `None` when the table has no such gun.
-pub fn swap_lines(guns: &Value, gun: &str, race: &str) -> Option<(String, String)> {
+/// What the Arms screen lets a player do with mount's gun `gun`, in plain words: `(mount type line, swap line)`, from the engine's
+/// [`GunMount`] (its `class` in brackets when it has one: Heavy, Medium, Light, Fixed) and `candidates`, what the engine's
+/// `authoring::swap_candidates` offers in its place on the ship ([`super::ShipView::swap_candidates`]). `None` when the table has no
+/// such gun.
+pub fn swap_lines(guns: &Value, gun: &str, candidates: &[String]) -> Option<(String, String)> {
     let m = mount_of(guns, gun)?;
     let class = if m.class.is_empty() { String::new() } else { format!(" ({})", m.class) };
     let kind = m.mount_type.as_deref().map_or_else(|| "Mount type: none given".to_string(), |t| format!("Mount type: {t}{class}"));
-    let others: Vec<String> = openprocyon::authoring::swap_candidates(guns, gun, race).into_iter().filter(|g| g != gun).collect();
+    let others: Vec<&str> = candidates.iter().map(String::as_str).filter(|g| *g != gun).collect();
     let swap = match () {
         _ if m.point_defense => "Point defence: it fires by itself and has no bank on the Arms screen, so it cannot be swapped.".to_string(),
         _ if !m.swappable => "Fixed: cannot be swapped on the Arms screen.".to_string(),
+        // the engine lists the stock gun itself whenever it can be swapped: none at all means its entry does not load
+        _ if candidates.is_empty() => "The game cannot read this gun's entry (see the problems list), so the Arms screen cannot offer it.".to_string(),
         _ if others.is_empty() => "The Arms screen offers no other gun in its place.".to_string(),
         _ => format!("The Arms screen offers in its place: {}.", others.join(", ")),
     };
@@ -212,13 +215,17 @@ mod tests {
             entry.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
             *v = entry;
         }
-        assert_eq!(swap_lines(&g, "Gun_Cannon", "Navy").unwrap(), ("Mount type: Medium Mount (Medium)".into(), "The Arms screen offers in its place: Gun_Fire.".into()));
-        assert_eq!(swap_lines(&g, "Gun_Cannon", "Pirate").unwrap().1, "The Arms screen offers in its place: Gun_Fire, Gun_Pirate.", "the race counts");
-        assert_eq!(swap_lines(&g, "Gun_Alone", "Navy").unwrap().1, "The Arms screen offers no other gun in its place.");
-        assert_eq!(swap_lines(&g, "Gun_Ram", "Navy").unwrap().1, "Fixed: cannot be swapped on the Arms screen.");
-        assert!(swap_lines(&g, "Gun_PD", "Navy").unwrap().1.starts_with("Point defence"));
-        assert_eq!(swap_lines(&json!({"G": {}}), "G", "Navy").unwrap().0, "Mount type: none given");
-        assert_eq!(swap_lines(&g, "Gun_Unknown", "Navy"), None);
+        let line = |g: &Value, gun: &str, race: &str| swap_lines(g, gun, &openprocyon::authoring::swap_candidates(g, gun, race));
+        assert_eq!(line(&g, "Gun_Cannon", "Navy").unwrap(), ("Mount type: Medium Mount (Medium)".into(), "The Arms screen offers in its place: Gun_Fire.".into()));
+        assert_eq!(line(&g, "Gun_Cannon", "Pirate").unwrap().1, "The Arms screen offers in its place: Gun_Fire, Gun_Pirate.", "the race counts");
+        assert_eq!(line(&g, "Gun_Alone", "Navy").unwrap().1, "The Arms screen offers no other gun in its place.");
+        assert_eq!(line(&g, "Gun_Ram", "Navy").unwrap().1, "Fixed: cannot be swapped on the Arms screen.");
+        assert!(line(&g, "Gun_PD", "Navy").unwrap().1.starts_with("Point defence"));
+        let (kind, swap) = line(&json!({"G": {"Mount Type": "Medium Mount"}}), "G", "Navy").unwrap();
+        assert_eq!(kind, "Mount type: Medium Mount (Medium)");
+        assert!(swap.starts_with("The game cannot read this gun's entry"), "an entry the loader refuses: {swap}");
+        assert_eq!(line(&json!({"G": {}}), "G", "Navy").unwrap().0, "Mount type: none given");
+        assert_eq!(line(&g, "Gun_Unknown", "Navy"), None);
     }
 
     #[test]

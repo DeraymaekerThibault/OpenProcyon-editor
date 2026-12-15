@@ -32,6 +32,14 @@ fn the_areas_are_the_schemas_in_its_order() {
 }
 
 #[test]
+fn an_area_the_list_lacks_still_shows_its_types() {
+    let v = serde_json::json!({"types": [{"name": "X", "area": "New", "role": "action"}, {"name": "Y", "area": "Old", "role": "action"}, {"name": "Z", "role": "action"}], "areas": ["Old"]});
+    let cat = Catalogue::from_json(&v);
+    assert_eq!(cat.area_order, ["Old", "New", UNSORTED]);
+    assert_eq!(cat.areas(Role::Action), [("Old", 1), ("New", 1), (UNSORTED, 1)]);
+}
+
+#[test]
 fn the_origin_flag_follows_the_schema() {
     let cat = Catalogue::engine();
     for e in &cat.entries {

@@ -219,7 +219,7 @@ fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
             }
         });
         if !picked.is_empty() {
-            super::details::gun_lines(ui, &view.guns, &picked, view.race());
+            super::details::gun_lines(ui, view, &picked);
         }
         ui.horizontal(|ui| {
             ui.label("Firing arc (degrees)")
