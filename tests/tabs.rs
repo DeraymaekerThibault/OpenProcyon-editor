@@ -664,14 +664,77 @@ fn the_ship_view_add_buttons_work_without_a_name_and_say_what_a_click_does() {
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "Ship_T"), "the load picker names the ship shown: {t:?}");
     assert!(!t.iter().any(|x| x.contains("name for the Add buttons")), "no name box to fill first: {t:?}");
-    rig.click_text("Add gun");
+    rig.click_text("Add");
     assert_eq!(rig.state().armed.as_ref().map(|a| a.kind), Some(Kind::Gun), "the button works at once");
     let line = "Click the hull to place a gun mount with G (named Mount_2, rename it after). Esc stops.";
     assert!(texts_of(&rig).iter().any(|x| x == line), "the mode line names the free name: {:?}", texts_of(&rig));
-    rig.click_text("Add gun");
+    rig.click_text("Add");
     assert!(rig.state().armed.is_none(), "a second click stops placing");
-    rig.click_text("Add crew place");
-    assert!(rig.state().armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_))));
+    // one control for every kind: the kind is picked beside the button, and picking another while placing places that one
+    rig.click_text("Add");
+    let combo = rig.texts().into_iter().filter(|d| d.text == "gun").min_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).expect("the kind box").rect.center();
+    rig.click_at(combo);
+    rig.click_text("crew walk");
+    assert_eq!(rig.state().armed.as_ref().map(|a| a.kind), Some(Kind::Crew(openprocyon_editor::ship_view::points::CrewKind::Walk)));
+}
+
+#[test]
+fn the_ship_views_point_kinds_are_shown_hidden_and_isolated_and_the_list_follows() {
+    use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
+    let ship = json!({"guns": {"Bow": {"gun": "G", "arc_deg": 90, "pos": [0, 1, 0], "rot": [0, 0, 0]}}, "homing": [0, 0, 1], "tow": {"tower": [0, -1, 0]}});
+    let mut rig = Rig::new((420.0, 900.0), ShipView { ship_id: "Ship_T".into(), ship, ..ShipView::default() }, panel::controls);
+    let t = texts_of(&rig);
+    assert!(["gun (1)", "homing (1)", "tow (tower) (1)", "Bow", "tower"].iter().all(|x| t.iter().any(|y| y == x)), "grouped by kind with counts: {t:?}");
+    // a kind unticked leaves the list and the view (the scene draws `shown`)
+    rig.click_text("homing");
+    assert_eq!(rig.state().hidden, [Kind::Homing]);
+    assert!(rig.state().shown().iter().all(|h| h.kind != Kind::Homing));
+    assert!(!texts_of(&rig).iter().any(|x| x == "homing (1)"), "{:?}", texts_of(&rig));
+    // only the selected point's kind
+    rig.click_text("Bow");
+    assert_eq!(rig.state().selected, Some((Kind::Gun, "Bow".into())));
+    rig.click_text("Only gun");
+    assert!(rig.state().shown().iter().all(|h| h.kind == Kind::Gun));
+    assert!(!texts_of(&rig).iter().any(|x| x == "tower"));
+    rig.click_text("Show all");
+    assert!(rig.state().hidden.is_empty() && rig.state().shown().len() == 3);
+    // hiding the selected point's kind lets it go (the box below the kind picked for "Add", which reads "gun" too)
+    let tick = rig.texts().into_iter().filter(|d| d.text == "gun").max_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).unwrap().rect.center();
+    rig.click_at(tick);
+    assert_eq!(rig.state().selected, None);
+    rig.click_text("Hide labels");
+    assert!(rig.state().hide_labels);
+}
+
+#[test]
+fn a_gun_is_fitted_on_its_whole_bank_or_on_one_mount_and_the_checks_bank_warning_shows() {
+    use openprocyon_editor::form::FieldNote;
+    use openprocyon_editor::ship_view::{ShipView, panel, points::Kind};
+    let root = std::env::temp_dir().join(format!("procyon-editor-banks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mount = |gun: &str, bank: &str| json!({"gun": gun, "arc_deg": 60, "pos": [0, 1, 0], "rot": [0, 0, 0], "bank": bank});
+    let ship = json!({"guns": {"A": mount("G", "Bank02"), "B": mount("G", "Bank02"), "C": mount("H", "Bank03")}});
+    let mut view = ShipView { ship_id: "Ship_T".into(), ship, selected: Some((Kind::Gun, "A".into())), ..ShipView::default() };
+    view.set_guns(json!({"G": {"Mount Type": "Medium Mount"}, "H": {"Mount Type": "Medium Mount"}, "Gun_X": {"Mount Type": "Medium Mount"}}), Some(&root));
+    view.notes = vec![FieldNote { pointer: "/guns/A/gun".into(), level: openprocyon::authoring::Level::Warning, message: "bank 2 mixes guns (from the check)".into() }];
+    let mut rig = Rig::new((420.0, 1000.0), view, panel::controls);
+    let t = texts_of(&rig);
+    assert!(["Bank 2", "Same bank: B", "whole bank (2 mounts)", "bank 3", "bank 2 mixes guns (from the check)"].iter().all(|x| t.iter().any(|y| y == x)), "{t:?}");
+    // whole bank, the default: both mounts of bank 2, one step
+    rig.click_text("G");
+    rig.click_text("Gun_X");
+    let v = rig.state();
+    assert_eq!((v.ship["guns"]["A"]["gun"].as_str(), v.ship["guns"]["B"]["gun"].as_str(), v.ship["guns"]["C"]["gun"].as_str()), (Some("Gun_X"), Some("Gun_X"), Some("H")));
+    assert_eq!((v.pending.len(), v.pending[0].label.as_str()), (1, "Fit Gun_X on bank 2"));
+    // this mount only
+    rig.click_text("this mount");
+    rig.click_text("Gun_X");
+    rig.click_text("H");
+    let v = rig.state();
+    assert_eq!((v.ship["guns"]["A"]["gun"].as_str(), v.ship["guns"]["B"]["gun"].as_str()), (Some("H"), Some("Gun_X")));
+    assert_eq!(v.pending.last().unwrap().label, "Fit H on A");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // ---- the selected point's details finish a gun mount without the Form view ----
@@ -841,14 +904,14 @@ fn the_ship_view_controls_stay_inside_a_low_panel_and_the_point_list_scrolls() {
     let side = egui::containers::panel::PanelState::load(rig.ctx(), egui::Id::new("side")).expect("the side panel was drawn").outer_rect;
     assert!(side.max.y <= h - drawer + 0.5, "the side panel ends at {}, under the drawer's top {}", side.max.y, h - drawer);
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "gun: G00") && !t.iter().any(|x| x == "gun: G19"), "the list shows its first rows: {t:?}");
-    let over = rig.texts().into_iter().find(|d| d.text == "gun: G00").unwrap().rect.center();
+    assert!(t.iter().any(|x| x == "G00") && !t.iter().any(|x| x == "G19"), "the list shows its first rows: {t:?}");
+    let over = rig.texts().into_iter().find(|d| d.text == "G00").unwrap().rect.center();
     for _ in 0..10 {
         rig.wheel_at(over, egui::vec2(0.0, -80.0));
         rig.settle();
     }
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "gun: G19"), "the wheel over the list brings its last row in: {t:?}");
+    assert!(t.iter().any(|x| x == "G19"), "the wheel over the list brings its last row in: {t:?}");
 }
 
 // ---- a misspelt key is fixed from the problems list, as one undoable step (roadmap B3) ----
@@ -978,12 +1041,12 @@ fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
     let mut rig = Rig::new((420.0, 900.0), view, panel::controls);
     assert!(texts_of(&rig).iter().any(|x| x == "A new mount gets:"), "the gun is picked before Add gun");
     // no gun picked: "Add gun" is greyed out with the reason, and a click arms nothing
-    rig.click_text("Add gun");
+    rig.click_text("Add");
     assert!(rig.state().armed.is_none(), "refused without a gun");
-    assert!(hovering(&mut rig, "Add gun").iter().any(|x| x.contains("Pick the new mount's gun first")), "the reason on hover");
+    assert!(hovering(&mut rig, "Add").iter().any(|x| x.contains("Pick the new mount's gun first")), "the reason on hover");
     rig.click_text("(pick a gun)");
     rig.click_text("Gun_H");
-    rig.click_text("Add gun");
+    rig.click_text("Add");
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "45"), "the arc of the last mount: {t:?}");
     assert!(t.iter().any(|x| x == "Click the hull to place a gun mount with Gun_H (named Mount_2, rename it after). Esc stops."), "{t:?}");

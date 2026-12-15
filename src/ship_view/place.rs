@@ -114,6 +114,8 @@ fn model_boarding_at(list: &[Value], hp: &Hardpoint) -> Result<usize, String> {
 pub fn add_refusal(ship: &Value, facts: Option<&Facts>, kind: Kind, gun: &str) -> Option<String> {
     match kind {
         Kind::Gun => add_gun(ship, &free_name(ship, facts, kind), [0.0; 3], gun, DEFAULT_ARC_DEG).err(),
+        // a crew place's name says its kind: probed under the name it will get
+        Kind::Crew(_) => add_point(ship, facts, kind, &free_name(ship, facts, kind), [0.0; 3]).err(),
         _ => add_point(ship, facts, kind, "probe", [0.0; 3]).err(),
     }
 }
@@ -720,6 +722,7 @@ mod tests {
         assert_eq!(add_refusal(&json!({"wakes": [{"pos": [0, 0, 0], "fx": "W"}]}), Some(&f), Kind::Wake, ""), None, "an array with an fx to copy: append");
         assert!(add_refusal(&json!({"wakes": []}), None, Kind::Wake, "").is_some_and(|m| m.contains("fx")), "no model and no fx to copy");
         assert!(add_refusal(&ship, None, Kind::TowTower, "").is_some(), "a tow end needs the other end");
+        assert_eq!(add_refusal(&ship, None, Kind::Crew(CrewKind::Walk), ""), None, "a crew place is probed under the name it gets");
     }
 
     #[test]

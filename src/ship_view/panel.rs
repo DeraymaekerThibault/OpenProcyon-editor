@@ -2,23 +2,11 @@
 //! is only a transparent rect that records the pointer for `scene`; nothing here edits `ship.json` except through
 //! [`ShipView::commit`].
 
-use super::points::{CrewKind, Kind, section_for_layer};
+use super::points::{Hardpoint, Kind, section_for_layer};
 use super::{ShipView, load};
 use bevy::math::Vec2;
 use bevy_egui::egui;
 use std::path::Path;
-
-/// The kinds the "Add" buttons offer, with their button text.
-const ADDABLE: [(Kind, &str); 8] = [
-    (Kind::Gun, "gun"),
-    (Kind::Engine, "engine"),
-    (Kind::Wake, "wake"),
-    (Kind::Flag, "flag"),
-    (Kind::TowTower, "tow tower"),
-    (Kind::TowTowee, "tow towee"),
-    (Kind::Homing, "homing"),
-    (Kind::Boarding, "boarding point"),
-];
 
 /// Height of the status area: room for about two wrapped lines, scrolling beyond that.
 const STATUS_HEIGHT: f32 = 44.0;
@@ -128,61 +116,40 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     if !view.ship_id.is_empty() {
         new_mount(ui, view);
     }
-    // An Add button arms a click on the hull; the new point gets a free name (renamed afterwards in its details below).
-    ui.horizontal_wrapped(|ui| {
-        for (kind, text) in ADDABLE {
-            let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
-            let refusal = view.add_refusal(kind);
-            let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
-            if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, format!("Add {text}"))).on_hover_text(hover).clicked() {
-                view.arm((!armed).then_some(kind));
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        let before = view.crew_kind;
-        egui::ComboBox::from_id_salt("crew_kind").selected_text(format!("crew {}", view.crew_kind.word())).show_ui(ui, |ui| {
-            for k in CrewKind::ALL.into_iter().filter(|k| k.on_ships()) {
-                ui.selectable_value(&mut view.crew_kind, k, k.word());
-            }
-        });
-        let armed = view.armed.as_ref().is_some_and(|a| matches!(a.kind, Kind::Crew(_)));
-        if armed && before != view.crew_kind {
-            view.arm(Some(Kind::Crew(view.crew_kind)));
-        }
-        let hover = "Then click on the hull to place a crew place of the kind on the left there (Esc stops)";
-        if ui.add(egui::Button::selectable(armed, "Add crew place")).on_hover_text(hover).clicked() {
-            view.arm((!armed).then_some(Kind::Crew(view.crew_kind)));
-        }
-    });
+    add_control(ui, view);
     ui.separator();
-    let points = view.points();
+    view.refresh_banks();
+    let all = view.points();
+    visibility(ui, view, &all);
+    let points = view.shown();
     let selected = view.selected.as_ref().and_then(|(k, l)| points.iter().find(|h| h.kind == *k && h.label == *l)).cloned();
+    ui.add(egui::TextEdit::singleline(&mut view.list_filter).hint_text("filter the points by name or kind").desired_width(f32::INFINITY));
     // The list takes what the panel has left above the rows below it (about 4, and the selected point's details as tall as they were
-    // last frame), never less than 3 rows.
+    // last frame), never less than 3 rows, never more than its rows.
     let details_key = egui::Id::new("ship3d details height");
     let details_h: f32 = if selected.is_some() { ui.data(|d| d.get_temp(details_key)).unwrap_or(0.0) } else { 0.0 };
     let used = ui.cursor().top() - ui.max_rect().top();
     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-    let list_h = (full - used - details_h - 4.0 * row).clamp(3.0 * row, 260.0);
+    let items = point_items(view, &points);
+    let rows = crate::picker::filter(&items, &view.list_filter);
+    let need = (rows.len() + crate::picker::groups(&items, &rows).len() + 1) as f32 * row;
+    let list_h = (full - used - details_h - 4.0 * row).clamp(3.0 * row, 260.0).min(need.max(3.0 * row));
     // a point selected elsewhere (a click in the view, a point just placed or renamed) is scrolled into the list's sight, again when
     // the list's height changes under it (its details just appeared below)
     let seen_key = egui::Id::new("ship3d list selection");
     let shown_sel = (view.selected.as_ref().map(|(k, l)| format!("{}: {l}", k.title())), list_h.round() as i32);
     let fresh = ui.data(|d| d.get_temp::<(Option<String>, i32)>(seen_key)) != Some(shown_sel.clone());
     ui.data_mut(|d| d.insert_temp(seen_key, shown_sel));
-    egui::ScrollArea::vertical().id_salt("ship3d_points").max_height(list_h).show(ui, |ui| {
-        for h in &points {
-            let selected = view.selected.as_ref().is_some_and(|(k, l)| *k == h.kind && *l == h.label);
-            let r = ui.selectable_label(selected, format!("{}: {}", h.kind.title(), h.label));
-            if selected && fresh {
-                r.scroll_to_me(None);
-            }
-            if r.clicked() {
-                view.selected = Some((h.kind, h.label.clone()));
-            }
+    let current = view.selected.as_ref().map(|(k, l)| point_id(*k, l));
+    let list = crate::picker::Picker::new(egui::Id::new("ship3d_points")).empty("No points: add one above, or show the kinds hidden.");
+    let clicked = list.list(ui, &items, &view.list_filter, current.as_deref(), crate::picker::Height::Fill(list_h), |item, r| {
+        if fresh && current.as_deref() == Some(item.id.as_str()) {
+            r.scroll_to_me(None);
         }
     });
+    if let Some(h) = clicked.and_then(|id| points.iter().find(|h| point_id(h.kind, &h.label) == id)) {
+        view.selected = Some((h.kind, h.label.clone()));
+    }
     if let Some(h) = selected {
         ui.separator();
         let top = ui.cursor().top();
@@ -190,7 +157,9 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
         let height = ui.cursor().top() - top;
         ui.data_mut(|d| d.insert_temp(details_key, height));
     }
-    fixed_guns(ui, view);
+    let fixed = super::guns::fixed_mounts(&view.ship, &view.guns);
+    let effect = "Drawn with the hull; their points are picked but not dragged.";
+    fixed_guns_section(ui, "ship-fixed-guns", &fixed, &mut view.show_fixed, effect, "Drag the mounts of the fixed guns too, like any other point");
     ui.checkbox(&mut view.show_damage, "Show damage variants")
         .on_hover_text("Damaged copies of sections (...Damage_...) are not part of the hull the engine uses; drawn faint, never pickable.");
     ui.separator();
@@ -211,11 +180,11 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
 /// is picked. Moving a mount only the model has takes them too (`place::move_point`).
 fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.label("A new mount gets:").on_hover_text("Used by \"Add gun\", and when a mount only the model has is moved (it becomes a whole mount in the ship's file).");
+        ui.label("A new mount gets:").on_hover_text("Used when \"Add\" places a gun, and when a mount only the model has is moved (it becomes a whole mount in the ship's file).");
         // a gun no longer in the table (deleted, or another mod's) reads as unpicked
         let picked = view.picked_gun().to_string();
         ui.horizontal(|ui| {
-            ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Pick one before \"Add gun\": the game refuses a mount without a gun.");
+            ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Pick one before adding a gun: the game refuses a mount without a gun.");
             if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &picked, &view.guns, &view.guns_base, &[]) {
                 view.new_gun = g;
             }
@@ -231,18 +200,93 @@ fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
     });
 }
 
-/// The mounts whose gun is part of the ship (a `Non-Selectable` mount type): listed apart; their points are picked but not dragged
-/// unless asked for. Their models are drawn either way.
-fn fixed_guns(ui: &mut egui::Ui, view: &mut ShipView) {
-    let fixed = super::guns::fixed_mounts(&view.ship, &view.guns);
+/// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch "Edit fixed guns": one
+/// component for the Ships form (`effect`: left out of Guns below) and the 3D view (drawn, not dragged). `salt` keeps the header's
+/// open state apart; `hover` says what the switch does there.
+pub fn fixed_guns_section(ui: &mut egui::Ui, salt: &str, fixed: &[(String, String)], edit: &mut bool, effect: &str, hover: &str) {
     if fixed.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(format!("Fixed guns ({})", fixed.len())).id_salt("ship-fixed-guns").default_open(false).show(ui, |ui| {
-        ui.weak("Part of the ship: their mount type is Non-Selectable, so players cannot change them in the game. Drawn with the hull.");
-        for (label, gun) in &fixed {
+    egui::CollapsingHeader::new(format!("Fixed guns ({})", fixed.len())).id_salt(salt).default_open(false).show(ui, |ui| {
+        ui.weak(format!("Part of the ship: their mount type is Non-Selectable, so players cannot change them in the game. {effect}"));
+        for (label, gun) in fixed {
             ui.label(format!("{label}: {gun}"));
         }
     });
-    ui.checkbox(&mut view.show_fixed, "Edit fixed guns").on_hover_text("Drag the mounts of the fixed guns too, like any other point");
+    ui.checkbox(edit, "Edit fixed guns").on_hover_text(hover);
+}
+
+/// "Add [kind]": one button that arms a click on the hull, and the kind it places beside it. The new point gets a free name (renamed
+/// afterwards in its details); picking another kind while armed arms that one.
+fn add_control(ui: &mut egui::Ui, view: &mut ShipView) {
+    ui.horizontal(|ui| {
+        let kind = view.add_kind;
+        let armed = view.armed.as_ref().is_some_and(|a| a.kind == kind);
+        let refusal = view.add_refusal(kind);
+        let hover = format!("Then click on the hull to place {} there (Esc stops)", kind.noun());
+        if crate::layout::add_unless(ui, refusal.as_deref(), egui::Button::selectable(armed, "Add")).on_hover_text(hover).clicked() {
+            view.arm((!armed).then_some(kind));
+        }
+        egui::ComboBox::from_id_salt("ship3d add kind").selected_text(kind.title()).show_ui(ui, |ui| {
+            for k in Kind::on_ships() {
+                ui.selectable_value(&mut view.add_kind, k, k.title()).on_hover_text(capital(&k.noun()));
+            }
+        });
+        // another kind picked while placing: that kind is placed instead, unless it cannot be added now
+        if view.add_kind != kind && view.armed.is_some() {
+            let next = view.add_kind;
+            view.arm(view.add_refusal(next).is_none().then_some(next));
+        }
+    });
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// Which kinds of point are drawn and listed: a box per kind the ship has, "Only <kind>" (the selected point's), "Show all", and
+/// "Hide labels".
+fn visibility(ui: &mut egui::Ui, view: &mut ShipView, all: &[Hardpoint]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for kind in Kind::on_ships().into_iter().filter(|k| all.iter().any(|h| h.kind == *k)) {
+            let mut on = !view.hidden.contains(&kind);
+            if ui.checkbox(&mut on, kind.title()).on_hover_text(format!("Draw and list {}s", kind.title())).changed() {
+                view.set_shown(kind, on);
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let only = view.selected.as_ref().map(|(k, _)| k.title());
+        let text = format!("Only {}", only.as_deref().unwrap_or("the selected kind"));
+        if ui.add_enabled(only.is_some(), egui::Button::new(text)).on_hover_text("Hide every kind but the selected point's").clicked() {
+            view.isolate_selected();
+        }
+        if ui.add_enabled(!view.hidden.is_empty(), egui::Button::new("Show all")).clicked() {
+            view.hidden.clear();
+        }
+        ui.checkbox(&mut view.hide_labels, "Hide labels").on_hover_text("Draw no names in the view: neither the arrows' nor the one of the point under the pointer");
+    });
+}
+
+/// The id of a point's row in the list: its kind and its name, as points of two kinds may share a name.
+fn point_id(kind: Kind, label: &str) -> String {
+    format!("{}: {label}", kind.title())
+}
+
+/// The point list's rows: each point (its name) under its kind's heading, a gun mount with its bank; the filter matches the kind and
+/// the name ([`point_id`]).
+fn point_items(view: &ShipView, points: &[Hardpoint]) -> Vec<crate::picker::Item> {
+    points
+        .iter()
+        .map(|h| {
+            let bank = (h.kind == Kind::Gun).then(|| view.bank_of(&h.label)).flatten();
+            let item = crate::picker::Item::new(point_id(h.kind, &h.label)).label(&h.label).group(h.kind.title()).keywords(&h.label);
+            match bank {
+                Some(b) => item.badge(format!("bank {b}")),
+                None => item,
+            }
+        })
+        .collect()
 }

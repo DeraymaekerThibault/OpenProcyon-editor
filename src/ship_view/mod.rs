@@ -17,8 +17,8 @@ pub mod scene;
 use crate::edit::{Edit, apply};
 use bevy::math::Vec2;
 use bevy::prelude::Resource;
-use openprocyon::authoring::{Facts, Layer, read_model};
-use points::{CrewKind, Hardpoint, Kind};
+use openprocyon::authoring::{Facts, GunBank, Layer, read_model};
+use points::{Hardpoint, Kind};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -92,6 +92,7 @@ impl ShipView {
                     _ => label,
                 };
                 self.status = format!("Added {} {label}", kind.title());
+                self.hidden.retain(|k| *k != kind);
                 self.selected = Some((kind, label));
                 self.armed = None;
             }
@@ -134,6 +135,9 @@ impl ShipView {
     }
 }
 
+/// What the banks were asked for: the guns table's number, the ship's id and its text.
+pub type BanksKey = (u64, String, Option<PathBuf>, Value);
+
 /// The ship being edited and what the view shows of it.
 #[derive(Resource)]
 pub struct ShipView {
@@ -165,7 +169,8 @@ pub struct ShipView {
     pub new_gun: String,
     /// The firing arc, in degrees, of the next mount placed with "Add gun" (set from the ship's last mount on load, then as typed).
     pub new_arc: f64,
-    pub crew_kind: CrewKind,
+    /// The kind the "Add" control places (its pick list).
+    pub add_kind: Kind,
     /// Bumped when a model is loaded; the scene rebuilds its meshes.
     pub generation: u64,
     pub input: ViewInput,
@@ -191,6 +196,21 @@ pub struct ShipView {
     pub guns_gen: u64,
     /// List, draw and edit the mounts of fixed guns too (part of the ship: off by default, [`guns::is_fixed_mount`]).
     pub show_fixed: bool,
+    /// The kinds of point not drawn and not listed (the panel's checklist).
+    pub hidden: Vec<Kind>,
+    /// Draw no names in the view: neither the handles' nor the hovered point's (what a drag reads out stays).
+    pub hide_labels: bool,
+    /// The point list's filter box.
+    pub list_filter: String,
+    /// A gun picked for a mount is fitted on every mount of its bank (the Arms screen swaps a whole bank); off: on that mount only.
+    pub whole_bank: bool,
+    /// The root the gun models are read from ([`ShipView::set_guns`]): the overlay or the import, where the engine reads the class
+    /// for its banks.
+    pub root: Option<PathBuf>,
+    /// The engine's findings about this ship's file from the last check of the mod (`check_mod`), as the Ships form shows them.
+    pub notes: Vec<crate::form::FieldNote>,
+    /// Each mount's bank as the engine gives it ([`ShipView::refresh_banks`]), and what it was made from.
+    pub bank_cache: (Option<BanksKey>, Result<Vec<GunBank>, String>),
 }
 
 impl Default for ShipView {
@@ -212,7 +232,7 @@ impl Default for ShipView {
             armed: None,
             new_gun: String::new(),
             new_arc: place::DEFAULT_ARC_DEG,
-            crew_kind: CrewKind::Walk,
+            add_kind: Kind::Gun,
             generation: 0,
             input: ViewInput::default(),
             hover_label: None,
@@ -225,6 +245,13 @@ impl Default for ShipView {
             guns_from: None,
             guns_gen: 0,
             show_fixed: false,
+            hidden: vec![],
+            hide_labels: false,
+            list_filter: String::new(),
+            whole_bank: true,
+            root: None,
+            notes: vec![],
+            bank_cache: (None, Ok(vec![])),
         }
     }
 }
@@ -233,6 +260,70 @@ impl ShipView {
     /// The ship's points as the loader will see them, the fixed guns' mounts included (listed and picked like any other).
     pub fn points(&self) -> Vec<Hardpoint> {
         points::hardpoints(&self.ship, self.facts.as_ref())
+    }
+
+    /// The points of the kinds shown ([`ShipView::hidden`]): what the view draws, picks and lists.
+    pub fn shown(&self) -> Vec<Hardpoint> {
+        self.points().into_iter().filter(|h| !self.hidden.contains(&h.kind)).collect()
+    }
+
+    /// Shows or hides the points of `kind`; a selected point of a kind hidden is let go.
+    pub fn set_shown(&mut self, kind: Kind, shown: bool) {
+        self.hidden.retain(|k| *k != kind);
+        if !shown {
+            self.hidden.push(kind);
+            if self.selected.as_ref().is_some_and(|(k, _)| *k == kind) {
+                self.selected = None;
+            }
+        }
+    }
+
+    /// Shows only the selected point's kind (nothing when no point is selected).
+    pub fn isolate_selected(&mut self) {
+        if let Some((kind, _)) = &self.selected {
+            self.hidden = Kind::on_ships().into_iter().filter(|k| k != kind).collect();
+        }
+    }
+
+    /// Asks the engine for each mount's bank again when the ship, the guns table or the root changed since the last time
+    /// (`authoring::effective_banks` on the ship as the view holds it, saved or not: it reads the class's model). The panel calls it
+    /// each frame; the scene reads what it left ([`ShipView::banks`]).
+    pub fn refresh_banks(&mut self) {
+        // compared in place, cloned only when it changed
+        if self.bank_cache.0.as_ref().is_some_and(|(g, id, root, ship)| (*g, id, root, ship) == (self.guns_gen, &self.ship_id, &self.root, &self.ship)) {
+            return;
+        }
+        let key = (self.guns_gen, self.ship_id.clone(), self.root.clone(), self.ship.clone());
+        let got = match &self.root {
+            Some(root) if !self.ship_id.is_empty() => openprocyon::authoring::effective_banks(root, &self.ship_id, &self.ship).map_err(|f| f.message),
+            _ => Err("no ship of a mod or of your game is loaded".into()),
+        };
+        self.bank_cache = (Some(key), got);
+    }
+
+    /// Each mount's bank as the engine gave it at the last [`ShipView::refresh_banks`], or why it could not tell.
+    pub fn banks(&self) -> Result<&[GunBank], &str> {
+        self.bank_cache.1.as_deref().map_err(String::as_str)
+    }
+
+    /// The bank of mount `label`, when known.
+    pub fn bank_of(&self, label: &str) -> Option<usize> {
+        self.banks().ok()?.iter().find(|b| b.name == label).map(|b| b.bank)
+    }
+
+    /// The mounts in mount `label`'s bank, in file order (`label` among them), when known.
+    pub fn bank_mates(&self, label: &str) -> Vec<String> {
+        let Some(bank) = self.bank_of(label) else { return vec![] };
+        self.banks().unwrap_or_default().iter().filter(|b| b.bank == bank).map(|b| b.name.clone()).collect()
+    }
+
+    /// What "whole bank" fits a gun on: [`ShipView::bank_mates`] that have an entry in the ship's `guns` (a mount only the model has
+    /// would need a whole entry, placed as a move places it) and are not locked fixed guns ([`ShipView::is_locked`]).
+    pub fn bank_fit(&self, label: &str) -> Vec<String> {
+        let points = self.points();
+        let locked = |m: &str| points.iter().find(|h| h.kind == Kind::Gun && h.label == m).is_some_and(|h| self.is_locked(h));
+        let in_file = |m: &str| self.ship.get("guns").and_then(|g| g.get(m)).is_some_and(Value::is_object);
+        self.bank_mates(label).into_iter().filter(|m| m == label || (in_file(m) && !locked(m))).collect()
     }
 
     /// Whether `h` is a fixed gun's mount that is not to be moved: those are part of the ship, so they are picked and shown but not
@@ -261,6 +352,7 @@ impl ShipView {
         static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.guns = guns;
         self.guns_gen = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.root = root.map(Path::to_path_buf);
         match root {
             Some(r) => self.gun_models.set_root(r),
             None => self.gun_models = Default::default(),
@@ -287,8 +379,9 @@ impl ShipView {
 
     /// Empties the view (another mod was opened); what the user switched on for display stays.
     pub fn clear(&mut self) {
-        let (generation, show_damage, show_fixed) = (self.generation + 1, self.show_damage, self.show_fixed);
-        *self = ShipView { generation, show_damage, show_fixed, ..ShipView::default() };
+        let (generation, show_damage, show_fixed, hide_labels, whole_bank) = (self.generation + 1, self.show_damage, self.show_fixed, self.hide_labels, self.whole_bank);
+        let hidden = std::mem::take(&mut self.hidden);
+        *self = ShipView { generation, show_damage, show_fixed, hide_labels, whole_bank, hidden, ..ShipView::default() };
     }
 
     /// Replaces the ship with `loaded` (the pending edits of the old one are dropped by the caller's choice: they belong to it).
@@ -303,6 +396,7 @@ impl ShipView {
         self.hovered_layer = None;
         self.hovered_point = None;
         self.armed = None;
+        self.notes.clear();
         self.new_arc = place::default_arc(&self.ship);
         self.pending.clear();
         self.generation += 1;
@@ -437,6 +531,36 @@ mod tests {
         assert!(locked(&view).is_empty());
         view.clear();
         assert!(view.show_fixed && view.guns.is_null(), "the switch outlives the ship, the guns table does not");
+    }
+
+    #[test]
+    fn kinds_hidden_leave_the_shown_points_and_a_point_placed_shows_its_kind_again() {
+        let mut v = ShipView { ship: json!({"homing": [0, 0, 1], "tow": {"tower": [0, 1, 0]}}), selected: Some((Kind::Homing, "homing".into())), ..ShipView::default() };
+        v.isolate_selected();
+        assert_eq!(v.shown().iter().map(|h| h.kind).collect::<Vec<_>>(), [Kind::Homing]);
+        v.set_shown(Kind::Homing, false);
+        assert!(v.shown().is_empty() && v.selected.is_none(), "the selected point's kind hidden: let go");
+        v.set_shown(Kind::TowTower, true);
+        assert_eq!(v.shown().len(), 1);
+        v.place_at(Kind::Homing, [1.0, 1.0, 1.0]);
+        assert!(!v.hidden.contains(&Kind::Homing), "the kind just placed is shown");
+        v.clear();
+        assert!(!v.hidden.is_empty(), "the checklist outlives the ship");
+    }
+
+    #[test]
+    fn a_whole_bank_fit_leaves_out_mounts_only_the_model_has_and_locked_fixed_guns() {
+        let facts = Facts { layers: vec![], points: vec![points::fixtures::point("GunPlacement", "Node_Mount", [0.0; 3], 0.0)] };
+        let ship = json!({"guns": {"A": {"gun": "G", "pos": [0, 0, 0]}, "Ram": {"gun": "R", "pos": [0, 1, 0]}, "Other": {"gun": "G", "pos": [0, 2, 0]}}});
+        let mut v = ShipView { ship, facts: Some(facts), ..ShipView::default() };
+        v.set_guns(json!({"G": {"Mount Type": "Medium Mount"}, "R": {"Mount Type": "Non-Selectable Special Mount"}}), None);
+        let bank = |name: &str, bank: usize| GunBank { name: name.into(), bank };
+        v.bank_cache = (None, Ok(vec![bank("A", 2), bank("Ram", 2), bank("Node_Mount", 2), bank("Other", 3)]));
+        assert_eq!(v.bank_mates("A"), ["A", "Ram", "Node_Mount"]);
+        assert_eq!(v.bank_fit("A"), ["A"], "no bare entry for a model's mount, no change to a locked fixed gun");
+        v.show_fixed = true;
+        assert_eq!(v.bank_fit("A"), ["A", "Ram"]);
+        assert_eq!(v.bank_of("Other"), Some(3));
     }
 
     #[test]

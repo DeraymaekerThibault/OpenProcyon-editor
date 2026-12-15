@@ -194,6 +194,13 @@ pub fn kind_color(kind: Kind) -> [f32; 3] {
     }
 }
 
+/// The colour of weapon bank `bank` (sRGB): the banks' hues spread around the circle, bright, so mounts of one bank share a colour
+/// and neighbouring banks differ. Gun mounts whose bank the engine gives are drawn in it, and the details name the bank in it.
+pub fn bank_color(bank: usize) -> [f32; 3] {
+    let c = Color::hsl((30.0 + bank as f32 * 137.5) % 360.0, 0.85, 0.6).to_srgba();
+    [c.red, c.green, c.blue]
+}
+
 /// `n + 1` points of a flat arc in the horizontal plane around `centre`, from `facing - arc/2` to `facing + arc/2` (Bevy axes;
 /// `facing` is a horizontal-projected direction; positive angles turn to port, as a heading does).
 pub fn arc_points(centre: Vec3, facing: Vec3, arc_deg: f32, radius: f32, n: usize) -> Vec<Vec3> {
@@ -318,7 +325,7 @@ fn camera(view: Res<ShipView>, mut orbit: ResMut<Orbit>, mut cam: Single<(&mut C
 
 /// Points as drawn: the dragged one at its preview place and turn.
 fn shown_points(view: &ShipView, drag: &Dragging) -> Vec<Hardpoint> {
-    let mut pts = view.points();
+    let mut pts = view.shown();
     if let Some(d) = &drag.0
         && let Some(h) = pts.iter_mut().find(|h| h.kind == d.hp.kind && h.label == d.hp.label)
     {
@@ -410,10 +417,10 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
     let mut on_handle = None;
     if let Some(h) = &selected {
         let anchor = to_bevy(h.pos);
-        for (i, name) in AXIS_NAMES.iter().enumerate() {
+        for (i, name) in AXIS_NAMES.iter().enumerate().filter(|_| !view.hide_labels) {
             view.handle_labels.push((project(anchor + axes[i] * handle_len * 1.08), name.to_string(), axis_color(i)));
         }
-        if has_ring(h) {
+        if has_ring(h) && !view.hide_labels {
             view.handle_labels.push((project(anchor + Vec3::new(ring_r, 0.0, ring_r) * std::f32::consts::FRAC_1_SQRT_2), "turn".into(), RING_RGB));
         }
         on_handle = cursor.and_then(|c| pick_handle(c, project, anchor, axes, handle_len, has_ring(h).then_some(ring_r)));
@@ -424,7 +431,7 @@ fn interact(mut view: ResMut<ShipView>, mut drag: ResMut<Dragging>, orbit: Res<O
         let (origin, dir) = (ray.origin, *ray.direction);
         view.hovered_point = pick_point(origin, dir, &positions, orbit.dist * 0.015);
         view.hovered_layer = view.facts.as_ref().and_then(|f| ray_hit_in_front(origin, dir, &f.layers, &view.backdrop)).map(|(i, _)| i);
-        if let Some(c) = cursor {
+        if let Some(c) = cursor.filter(|_| !view.hide_labels) {
             match (on_handle, view.hovered_point) {
                 (Some(Grip::Axis(a)), _) => {
                     let what = ["port or starboard", "forward or aft", "up or down (above or below the hull)"][a];
@@ -480,7 +487,8 @@ fn draw(mut gizmos: Gizmos, mut handles: Gizmos<HandleGizmos>, view: Res<ShipVie
     let selected = view.selected.as_ref();
     for (i, h) in pts.iter().enumerate() {
         let p = to_bevy(h.pos);
-        let [r, g, b] = kind_color(h.kind);
+        let bank = (h.kind == Kind::Gun).then(|| view.bank_of(&h.label)).flatten();
+        let [r, g, b] = bank.map_or_else(|| kind_color(h.kind), bank_color);
         let mut color = Color::srgb(r, g, b);
         let is_selected = selected.is_some_and(|(k, l)| *k == h.kind && *l == h.label);
         if view.hovered_point == Some(i) || is_selected {
@@ -581,6 +589,14 @@ mod tests {
             assert!(seen.insert(kind_color(Kind::Crew(c)).map(f32::to_bits)), "{c:?}");
         }
         assert_eq!(kind_color(Kind::TowTower), kind_color(Kind::TowTowee));
+    }
+
+    #[test]
+    fn neighbouring_banks_have_different_colours() {
+        for b in 0..12 {
+            assert_ne!(bank_color(b).map(f32::to_bits), bank_color(b + 1).map(f32::to_bits), "{b}");
+            assert!(bank_color(b).iter().all(|c| (0.0..=1.0).contains(c)));
+        }
     }
 
     #[test]
