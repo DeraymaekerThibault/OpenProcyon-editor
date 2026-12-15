@@ -735,7 +735,8 @@ fn a_gun_mount_is_renamed_in_one_step_and_a_taken_name_or_a_model_points_name_is
     let mut rig = details_rig();
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "Mount type: Medium Mount (Medium)"), "{t:?}");
-    assert!(t.iter().any(|x| x == "Can be swapped for another Medium Mount gun on the Arms screen."), "{t:?}");
+    // the test's gun entries hold only a Mount Type, which the engine's loader refuses: the swap line says so
+    assert!(t.iter().any(|x| x == "The game cannot read this gun's entry (see the problems list), so the Arms screen cannot offer it."), "{t:?}");
     // the legend of the arrows, in the colours of the position boxes
     let color_of = |text: &str| rig.texts().into_iter().find(|d| d.text == text).unwrap_or_else(|| panic!("no {text}")).color;
     for (legend, label) in [("starboard", "Starboard"), ("forward", "Forward"), ("up", "Up")] {
@@ -778,7 +779,11 @@ fn a_gun_is_picked_and_the_position_heading_and_delete_of_the_details_edit_the_m
     rig.click_text("Gun_H (added)");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["gun"], "Gun_H");
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Mount type: Heavy Mount (Heavy)") && t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
+    assert!(
+        t.iter().any(|x| x == "Mount type: Heavy Mount (Heavy)")
+            && t.iter().any(|x| x == "The game cannot read this gun's entry (see the problems list), so the Arms screen cannot offer it."),
+        "{t:?}"
+    );
     // the position in ship terms and the heading in degrees
     type_number(&mut rig, "Up", "2.5");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["pos"], json!([0.0, 0.0, 2.5]));
@@ -982,7 +987,7 @@ fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
     let t = texts_of(&rig);
     assert!(t.iter().any(|x| x == "45"), "the arc of the last mount: {t:?}");
     assert!(t.iter().any(|x| x == "Click the hull to place a gun mount with Gun_H (named Mount_2, rename it after). Esc stops."), "{t:?}");
-    assert!(t.iter().any(|x| x == "Can be swapped for another Heavy Mount gun on the Arms screen."), "{t:?}");
+    assert!(t.iter().any(|x| x == "The game cannot read this gun's entry (see the problems list), so the Arms screen cannot offer it."), "{t:?}");
     // what a click on the hull does (the 3D scene calls this with the point it hit)
     rig.state_mut().place_at(Kind::Gun, [1.0, 2.0, 3.0]);
     rig.settle();
