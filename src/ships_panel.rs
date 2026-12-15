@@ -212,16 +212,8 @@ pub fn retail_file(import: &Path, rel: &str) -> Result<std::rc::Rc<Value>, Strin
 /// The guns table, relative to the mod folder.
 const GUNS_REL: &str = "data/weapons/guns.json";
 
-/// The pointer shape of a gun mount's `gun` field.
-const GUN_FIELD: &str = "/guns/*/gun";
-
 /// The form's maps that have no "Add" row: a gun mount made in the form would lack its gun and arc, which the game refuses.
 pub const ADD_ELSEWHERE: &[(&str, &str)] = &[("/guns", "Add gun mounts in the 3D ship view (\"Add gun\"): a mount is placed there complete, with its gun and firing arc.")];
-
-/// The names in a guns table (its entries; keys that start with `$` are not guns).
-pub fn gun_names(table: &Value) -> Vec<String> {
-    table.as_object().map(|m| m.keys().filter(|k| !k.starts_with('$')).cloned().collect()).unwrap_or_default()
-}
 
 /// The rows of the ship list, sorted by id and filtered by `filter` (case-insensitive part of the id). `listing` is the ids found
 /// in the overlay root (or the import alone), `entry` what the engine says the mod does, `unsaved` the relative paths of documents
@@ -1028,18 +1020,17 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         match retail_file(root, &rel) {
             Ok(v) => {
                 let v = &*v;
-                let guns = gun_names(retail_file(root, GUNS_REL).as_deref().unwrap_or(&Value::Null));
                 project_panel::read_only_bar(ui, ps, "the game's own ship");
                 scroll("ship-detail-retail").show(ui, |ui| {
                     ui.strong(&id);
                     // no mod: the retail file is both the base and what is shown, so every field reads "inherited"
-                    let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
+                    let refs = |kind: &str| crate::refs::of_import(root, kind);
                     let ctx = crate::form::FormCtx {
                         base: Some(v),
                         findings: &[],
                         focus: None,
                         hidden: &[],
-                        choices: &choices,
+                        refs: Some(&refs),
                         add_elsewhere: &[],
                         read_only: true,
                         removes_inherited: false,
@@ -1062,9 +1053,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
             return;
         }
     };
-    // the guns a mount can name: the mod's guns table as edited (the import's guns and the mod's own)
     let guns_doc = project.open_doc(GUNS_REL).ok();
-    let guns = guns_doc.map(|g| gun_names(&project.docs[g].edited)).unwrap_or_default();
     // mounts whose gun is part of the ship: listed apart, out of the editable form unless asked for
     let fixed = guns_doc.map(|_| crate::ship_view::guns::fixed_mounts(&project.docs[i].edited, &project_guns(project))).unwrap_or_default();
     let ids = project_ship_ids(project);
@@ -1112,13 +1101,13 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                 .collect(),
         };
         let inherited = (!doc.base.is_null()).then_some(&doc.base);
-        let choices = [crate::form::Choice { pattern: GUN_FIELD, options: &guns }];
+        let refs = |kind: &str| crate::refs::of_project(project, kind);
         let ctx = crate::form::FormCtx {
             base: inherited,
             findings: &notes,
             focus: pointer.as_deref(),
             hidden: &hidden,
-            choices: &choices,
+            refs: Some(&refs),
             add_elsewhere: ADD_ELSEWHERE,
             read_only: false,
             removes_inherited: doc.kind == crate::project::DocKind::Extends,
@@ -1462,12 +1451,6 @@ mod tests {
         let err = loaded_from(&[&assets], "Base_X", &ship).err().expect("the engine's error");
         assert!(err.starts_with("Base_X: "), "{err}");
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn gun_names_skip_the_schema_key() {
-        assert_eq!(gun_names(&json!({"$schema": "x", "G1": {}, "G2": {}})), ["G1", "G2"]);
-        assert!(gun_names(&Value::Null).is_empty());
     }
 
     #[test]

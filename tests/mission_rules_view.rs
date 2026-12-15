@@ -95,6 +95,13 @@ impl Rig {
         self.0.type_into(id, text);
     }
 
+    /// A player's name given in its picker: typed in the filter box, taken with Enter (#84).
+    fn name_player(&mut self, id: egui::Id, name: &str) {
+        self.0.click(id.with("btn"));
+        self.0.type_text(name);
+        self.0.key(egui::Key::Enter);
+    }
+
     /// Select all of the focused box (Ctrl+A) and type `text` over it.
     fn replace_text(&mut self, text: &str) {
         self.0.event(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
@@ -121,7 +128,7 @@ impl Rig {
     fn open_mission(&mut self) {
         self.settle();
         self.type_text(wid("new-id"), ID);
-        self.type_text(wid("new-human"), "Navy");
+        self.name_player(wid("new-human"), "Navy");
         let t = mproject::endings()[0];
         self.click(wid(("new-ending", t.id.as_str())));
         // the first group to sink is an enemy, any other group the human's own (two boxes never name one group)
@@ -134,7 +141,11 @@ impl Rig {
             } else {
                 "Navy"
             };
-            self.type_text(wid(("new-param", p.name.as_str())), v);
+            if p.kind == "group" {
+                self.name_player(wid(("new-param", p.name.as_str())), v);
+            } else {
+                self.type_text(wid(("new-param", p.name.as_str())), v);
+            }
         }
         self.click(wid("new-mission"));
         assert_eq!(self.st.mission.as_deref(), Some(ID), "status: {}", self.st.status);

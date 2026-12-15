@@ -233,15 +233,14 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project) {
         ui.colored_label(crate::theme::WARNING, "No task is required, so the mission never ends this way.");
     }
     for (key, label) in [(mdoc::KEY_VICTORY_MESSAGE, "Victory message"), (mdoc::KEY_DEFEAT_MESSAGE, "Defeat message")] {
-        let current = mission.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        let mut text = current.clone();
+        let current = mission.get(key).and_then(Value::as_str).unwrap_or("");
         ui.horizontal(|ui| {
-            ui.label(label);
-            ui.add(egui::TextEdit::singleline(&mut text).hint_text("message id").desired_width(200.0)).on_hover_text("An id of the messages table in the mission's media.json");
+            ui.label(label).on_hover_text("An id of the messages table in the mission's media.json (the Words tab)");
+            // the mission's own messages (`x-ref: message`), or a name typed for one still to write
+            if let Some(m) = crate::form::widgets::reference(ui, root.with(key), current, names.of("message"), true) {
+                actions.push(Action::Message(key, Some(m)));
+            }
         });
-        if text != current {
-            actions.push(Action::Message(key, Some(text)));
-        }
     }
 
     for a in actions {

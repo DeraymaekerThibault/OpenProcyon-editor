@@ -712,7 +712,6 @@ The line at the bottom of the window shows the last message, cut short when long
 Some things the editor cannot do yet:
 
 - The Maps tab cannot place ships on a map; missions place ships on "Ships and players".
-- A sound for a speech line is copied in by typing its path; there is no file picker for it.
 
 ### Where the editor keeps its settings
 

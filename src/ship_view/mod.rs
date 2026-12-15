@@ -3,7 +3,7 @@
 //! GLB (docs/roadmap.md principle 7).
 //!
 //! `coords`, `points`, `place` and `pick` are pure and tested headless; `scene` (Bevy) and `panel` (egui) are thin. The project
-//! (P3/P4) feeds [`ShipView`] and drains [`ShipView::pending`] into the undo stack; until then the panel has a path field.
+//! (P3/P4) feeds [`ShipView`] and drains [`ShipView::pending`] into the undo stack; the panel loads a ship by its id or a path.
 
 pub mod coords;
 pub mod details;
@@ -155,9 +155,9 @@ pub struct ShipView {
     /// project): the details block's badges and Reset compare with it, and what it has cannot be renamed or deleted (a mod cannot
     /// take a key away).
     pub base: Value,
-    /// The text field of the path to a ship folder, `ship.json` or `model.glb`.
-    pub path: String,
-    /// A ship id typed in the load box ([`looks_like_id`]); the caller that has the project looks it up and fills the view.
+    /// The ships the load picker offers (`x-ref: ship_class`, [`crate::refs`]), set by the caller that has the project or import.
+    pub ship_ids: crate::refs::Ids,
+    /// A ship id picked or typed in the load picker ([`looks_like_id`]); the caller that has the project looks it up and fills the view.
     pub load_id: Option<String>,
     pub status: String,
     pub armed: Option<Armed>,
@@ -206,7 +206,7 @@ impl Default for ShipView {
             hovered_point: None,
             pending: vec![],
             base: Value::Null,
-            path: String::new(),
+            ship_ids: Default::default(),
             load_id: None,
             status: String::new(),
             armed: None,

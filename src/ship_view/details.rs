@@ -214,7 +214,7 @@ fn mount_form(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
         findings: &notes,
         focus: None,
         hidden: &hidden,
-        choices: &[],
+        refs: None,
         add_elsewhere: &[],
         read_only: false,
         removes_inherited: false,

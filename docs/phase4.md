@@ -142,7 +142,8 @@ and remove points; `cloud` / `storm` / `meteors` by form. **Linked pieces** (roa
 agree: `map.json` `nebulae[]`, `mission.json` `environment.nebulae[]` and a `volumes` polygon with the same name
 (`docs/missions.md` section 8). "New nebula" writes all three with one name as ONE undo step; a rename and a polygon drag keep
 them equal. In a skirmish only `map.json` is needed (occlusion needs the mission side; PROVISIONAL, check against the game).
-`mines[]` `{type, id, pos}`: `type` from the `Bullet_StarMine_*` names of `bullets.json` (read through `read_merged`); retail
+`mines[]` `{type, id, pos}`: `type` is a bullet (`x-ref: bullet`), picked from every bullet the engine lists (`authoring::ref_ids`, a mod's own
+included; the engine has no list of mine bullets yet) or typed; retail
 missions' mines are never read, custom missions' and skirmish maps' are.
 Engine needs: 2; a nebula agreement check (5): none exists today (`rules/check.rs` has no such check).
 Before freeze: polygon editing, the three-record writer behind one function. After freeze: the entry's keys.

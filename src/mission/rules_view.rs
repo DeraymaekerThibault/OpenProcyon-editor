@@ -374,9 +374,25 @@ fn new_mission_form(ui: &mut egui::Ui, st: &mut State, project: &Project) -> boo
             st.new_map = Some(m).filter(|m| !m.is_empty());
         }
     });
+    // the players a new mission has are the names given here: "Your player" and the `group` parameters; each picker offers them and
+    // the playable races' names, and takes a new name typed
+    let template = st.new_ask.template();
+    let mut players: Vec<String> = crate::refs::of_project(project, "race").map(|r| r.to_vec()).unwrap_or_default();
+    players.push(st.new_ask.human.trim().to_string());
+    players.extend(template.iter().flat_map(|t| &t.parameters).filter(|p| p.kind == "group").filter_map(|p| st.new_ask.params.get(&p.name)).map(|v| v.trim().to_string()));
+    players.retain(|p| !p.is_empty());
+    players.sort();
+    players.dedup();
+    let player = |ui: &mut egui::Ui, id: egui::Id, current: &mut String| {
+        let text = if current.is_empty() { "(name a player)" } else { current.as_str() };
+        let picker = crate::picker::Picker::new(id).width(160.0).typed("new player").hint("type a name");
+        if let (_, Some(p)) = picker.show(ui, text, current, || players.iter().map(crate::picker::Item::new).collect()) {
+            *current = p;
+        }
+    };
     ui.horizontal(|ui| {
-        ui.label("Your player");
-        ui.add(egui::TextEdit::singleline(&mut st.new_ask.human).id(wid("new-human")).hint_text("the human's side, for example Navy").desired_width(160.0));
+        ui.label("Your player").on_hover_text("The name of the human's side, for example Navy");
+        player(ui, wid("new-human"), &mut st.new_ask.human);
     });
     ui.horizontal_wrapped(|ui| {
         ui.label("Ending");
@@ -388,17 +404,18 @@ fn new_mission_form(ui: &mut egui::Ui, st: &mut State, project: &Project) -> boo
             }
         }
     });
-    if let Some(t) = st.new_ask.template() {
+    if let Some(t) = template {
         for p in &t.parameters {
             ui.horizontal(|ui| {
                 ui.label(if p.default.is_some() { p.label.clone() } else { format!("{} *", p.label) });
                 let v = st.new_ask.params.entry(p.name.clone()).or_default();
-                let hint = match (p.kind.as_str(), &p.default) {
-                    ("group", _) => "a player's name (a new one is added to the players)".to_string(),
-                    (_, Some(d)) => d.clone(),
-                    _ => String::new(),
-                };
-                ui.add(egui::TextEdit::singleline(v).id(wid(("new-param", p.name.as_str()))).hint_text(hint).desired_width(200.0));
+                if p.kind == "group" {
+                    player(ui, wid(("new-param", p.name.as_str())), v);
+                    ui.weak("a player's name: a new one is added to the players");
+                } else {
+                    let hint = p.default.clone().unwrap_or_default();
+                    ui.add(egui::TextEdit::singleline(v).id(wid(("new-param", p.name.as_str()))).hint_text(hint).desired_width(200.0));
+                }
             });
         }
     }

@@ -84,7 +84,7 @@ fn a_new_gun_and_bullet_and_a_duplicate_of_an_original_save_as_extends_and_pass_
     let (e, warnings) = w::based_on_form_edits(&raw, &view.shown, "Gun_A", view.base.as_ref().unwrap(), &[Edit::set("/MuzzleSpeed", json!(7))]).unwrap();
     assert!(warnings.is_empty());
     w::edit_entry(&mut p, Table::Guns, "Gun_N", e).unwrap();
-    p.do_step(Table::Guns.rel(), "bullet", vec![w::bullet_pick_edit("Gun_N", "BulletTypeName_Primary", "B_N")]).unwrap();
+    p.do_step(Table::Guns.rel(), "bullet", vec![Edit::set("/Gun_N/BulletTypeName_Primary", json!("B_N"))]).unwrap();
     p.save();
     assert_eq!(saved(&m, Table::Guns)["Gun_N"], json!({"extends": "Gun_A", "MuzzleSpeed": 7, "BulletTypeName_Primary": "B_N"}), "plus only what was changed");
     assert_eq!(new_errors(&m, &base, &baseline), Vec::<String>::new());

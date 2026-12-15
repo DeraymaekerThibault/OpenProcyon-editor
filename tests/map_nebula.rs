@@ -306,9 +306,9 @@ fn mines_are_offered_from_the_bullet_table_placed_moved_and_deleted() {
     let (_root, assets, m) = setup("mines");
     let mut p = Project::open(&m, Some(assets.clone())).unwrap();
     open_map(&mut p, "red").unwrap();
-    // the engine's bullets of the import, and the types the map's own mines use
-    assert_eq!(mines::types(&p, "red"), ["Bullet_StarMine_Big", "Bullet_StarMine_Med", "Bullet_StarMine_Small"]);
-    assert!(mines::is_known(&p, "red", "Bullet_StarMine_Med") && !mines::is_known(&p, "red", "Bullet_Lancer"));
+    // every bullet the engine lists (it has no list of mine bullets), and the types the map's own mines use
+    assert_eq!(mines::types(&p, "red"), ["Bullet_Lancer", "Bullet_StarMine_Big", "Bullet_StarMine_Med", "Bullet_StarMine_Small"]);
+    assert!(mines::is_known(&p, "red", "Bullet_StarMine_Med") && !mines::is_known(&p, "red", "Bullet_Nowhere"));
     let at = mines::place(&mut p, "red", "Bullet_StarMine_Med", [12.5, -30.0]).unwrap();
     assert_eq!(at, 1);
     let e = doc::mines(merged_view(&p, "red").unwrap())[1].clone();

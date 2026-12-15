@@ -115,6 +115,13 @@ fn new_mission_refuses_without_a_player_or_an_ending_and_changes_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A player's name given in its picker: typed in the filter box, taken with Enter (#84).
+fn name_player<S>(r: &mut common::Rig<'_, S>, id: bevy_egui::egui::Id, name: &str) {
+    r.click(id.with("btn"));
+    r.type_text(name);
+    r.key(bevy_egui::egui::Key::Enter);
+}
+
 #[test]
 fn the_form_greys_out_create_until_the_player_and_the_ending_are_given() {
     let (root, _assets, m) = setup("form");
@@ -130,13 +137,14 @@ fn the_form_greys_out_create_until_the_player_and_the_ending_are_given() {
     r.type_into(wid("new-id"), "gates");
     r.click(wid("new-mission"));
     assert!(r.state().st.mission.is_none() && r.state().project.dirty_rels().is_empty(), "no player, no ending: nothing made");
-    r.type_into(wid("new-human"), "Navy");
+    name_player(&mut r, wid("new-human"), "Navy");
     r.click(wid("new-mission"));
     assert!(r.state().st.mission.is_none(), "no ending yet");
     let t = mp::endings()[0];
     r.click(wid(("new-ending", t.id.as_str())));
     for p in t.parameters.iter().filter(|p| p.default.is_none()) {
-        r.type_into(wid(("new-param", p.name.as_str())), &param_value(t, &p.name, "Navy"));
+        let (id, v) = (wid(("new-param", p.name.as_str())), param_value(t, &p.name, "Navy"));
+        if p.kind == "group" { name_player(&mut r, id, &v) } else { r.type_into(id, &v) }
     }
     r.click(wid("new-mission"));
     assert_eq!(r.state().st.mission.as_deref(), Some("gates"), "status: {}", r.state().st.status);

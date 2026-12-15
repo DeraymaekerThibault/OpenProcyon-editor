@@ -91,17 +91,18 @@ pub fn controls(ui: &mut egui::Ui, view: &mut ShipView) {
 /// [`controls`] inside its scroll area; `full` is the panel's height.
 fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
     ui.heading("3D ship");
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 60.0).max(40.0);
-        ui.add(egui::TextEdit::singleline(&mut view.path).hint_text("ship id or file to load").desired_width(width))
-            .on_hover_text("A ship id (from the open mod or the import), a ship folder (ship.json and model.glb), a ship.json or a .glb");
-        if ui.button("Load").clicked() {
-            if super::looks_like_id(&view.path) {
-                // Looked up in the open mod and the import by the caller, which has the project.
-                view.load_id = Some(view.path.trim().to_string());
-                return;
-            }
-            match load(Path::new(view.path.trim())) {
+    // a ship of the project or the import, or the path of a ship folder, a ship.json or a .glb typed in the filter box
+    let text = if view.ship_id.is_empty() { "Load a ship...".to_string() } else { view.ship_id.clone() };
+    let picker = crate::picker::Picker::new(egui::Id::new("ship3d-load")).width(ui.available_width().max(40.0)).hint("ship id, or a file path").typed("load this");
+    let ids = view.ship_ids.clone();
+    let (r, picked) = picker.show(ui, &text, &view.ship_id.clone(), || ids.iter().map(crate::picker::Item::new).collect());
+    r.on_hover_text("Load a ship: one of the open mod or the import, or type the path of a ship folder (ship.json and model.glb), a ship.json or a .glb");
+    if let Some(p) = picked {
+        if super::looks_like_id(&p) {
+            // looked up in the open mod and the import by the caller, which has the project
+            view.load_id = Some(p.trim().to_string());
+        } else {
+            match load(Path::new(p.trim())) {
                 Ok(l) => {
                     view.status = format!("Loaded {} ({})", l.ship_id, super::layers_summary(l.facts.as_ref(), &l.backdrop));
                     view.set(l);
@@ -109,7 +110,7 @@ fn controls_body(ui: &mut egui::Ui, view: &mut ShipView, full: f32) {
                 Err(e) => view.status = e,
             }
         }
-    });
+    }
     // A fixed-height area: the text may wrap to any number of lines without moving the controls below it.
     egui::ScrollArea::vertical().id_salt("ship3d_status").max_height(STATUS_HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
         if let Some(line) = view.mode_line() {
