@@ -170,9 +170,10 @@ fn deleting_a_mission_keeps_its_map_and_unlists_it() {
     assert_eq!(campaign::order(&p), ["other"]);
     assert!(p.save().errors.is_empty());
     assert_eq!(read(&m, "mod.json")["missions"], json!(["other"]), "nothing points at the deleted mission");
-    // the map left without its mission is no campaign map any more, so the skirmish lobby lists it (engine #967) and finds it has
-    // no players. Whether the editor marks it `"campaign": true` is #103's next step; until then that one lobby error is expected.
-    let errs: Vec<String> = errors(&m, &assets).into_iter().filter(|e| !e.contains("the map has no players")).collect();
+    // the map left without its mission is still marked a campaign map (the new mission wrote `"campaign": true`), so the skirmish
+    // lobby does not list it and finds nothing wrong with it (engine #967)
+    assert_eq!(read(&m, "maps/gates/map.json")["campaign"], json!(true));
+    let errs = errors(&m, &assets);
     assert!(errs.is_empty(), "check_mod: {errs:?}");
     assert!(mp::delete_mission(&mut p, "gates").is_err(), "gone");
     let _ = std::fs::remove_dir_all(&root);

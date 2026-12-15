@@ -128,11 +128,11 @@ enum Action {
 ///   map gives each player the ships it places for that player (`menu/skirmish.rs` `new_slots`, `ships_of`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MapKind {
-    /// A skirmish map whose players assemble their fleets (`"assemble": true`).
+    /// A skirmish map (no campaign map) whose players assemble their fleets (`"assemble": true`).
     Open,
     /// A skirmish map with its own fleets: the lobby gives each player the ships the map places.
     Fleets,
-    /// Neither a skirmish map nor a mission: playable straight, not through the lobby.
+    /// A campaign map without a mission file: playable straight, not through the lobby.
     Other,
     /// A map folder with a mission file.
     Mission,
@@ -152,12 +152,12 @@ impl MapKind {
     /// How the kind was found, for the hover text of [`MapKind::label`].
     pub fn how(self) -> &'static str {
         match self {
-            MapKind::Open => "Its map.json has \"skirmish\": true and \"assemble\": true, and the folder has no mission.json.",
+            MapKind::Open => "Its map.json has \"assemble\": true and no \"campaign\": true, and the folder has no mission.json.",
             MapKind::Fleets => {
-                "Its map.json has \"skirmish\": true but not \"assemble\": true, and the folder has no mission.json: in the skirmish lobby each player gets the ships the map places for it."
+                "Its map.json has no \"campaign\": true and no \"assemble\": true, and the folder has no mission.json: in the skirmish lobby each player gets the ships the map places for it."
             }
             MapKind::Other => {
-                "Its folder has no mission.json and its map.json no \"skirmish\": true: the game plays a battle on it straight, but the skirmish lobby does not list it."
+                "Its folder has no mission.json and its map.json has \"campaign\": true: the game plays a battle on it straight, but the skirmish lobby does not list it."
             }
             MapKind::Mission => "Its folder has a mission.json (in your game or in this mod): the game plays it as a mission.",
         }
@@ -165,14 +165,16 @@ impl MapKind {
 }
 
 /// The kind of the map `map` (its merged `map.json`) whose folder has a mission file when `mission`: a mission first (the game
-/// checks that first), then the map's `skirmish` and `assemble` keys ([`crate::map::doc::skirmish`], [`crate::map::doc::assemble`]).
+/// checks that first), then whether the skirmish lobby lists it (the engine's `authoring::lobby_check`: no campaign map), then its
+/// `assemble` key ([`crate::map::doc::assemble`]).
 pub fn map_kind(map: &serde_json::Value, mission: bool) -> MapKind {
-    use crate::map::doc;
     match () {
         _ if mission => MapKind::Mission,
-        _ if doc::skirmish(map) && doc::assemble(map) => MapKind::Open,
-        _ if doc::skirmish(map) => MapKind::Fleets,
-        _ => MapKind::Other,
+        // a map.json that cannot be read: the lobby's list skips it
+        _ if !map.is_object() => MapKind::Other,
+        _ if !openprocyon::authoring::lobby_check(map).listed => MapKind::Other,
+        _ if crate::map::doc::assemble(map) => MapKind::Open,
+        _ => MapKind::Fleets,
     }
 }
 
@@ -1364,14 +1366,16 @@ mod tests {
     }
 
     #[test]
-    fn a_maps_kind_comes_from_its_mission_file_then_its_skirmish_and_assemble_keys() {
+    fn a_maps_kind_comes_from_its_mission_file_then_its_campaign_and_assemble_keys() {
         use serde_json::json;
-        assert_eq!(map_kind(&json!({"skirmish": true, "assemble": true}), true), MapKind::Mission, "a mission file wins, as in the game");
-        assert_eq!(map_kind(&json!({"skirmish": true, "assemble": true}), false), MapKind::Open);
-        assert_eq!(map_kind(&json!({"skirmish": true}), false), MapKind::Fleets);
-        assert_eq!(map_kind(&json!({"skirmish": true, "assemble": false}), false), MapKind::Fleets);
-        assert_eq!(map_kind(&json!({"assemble": true}), false), MapKind::Other);
-        assert_eq!(map_kind(&serde_json::Value::Null, false), MapKind::Other);
+        assert_eq!(map_kind(&json!({"assemble": true}), true), MapKind::Mission, "a mission file wins, as in the game");
+        assert_eq!(map_kind(&json!({"campaign": false}), true), MapKind::Mission);
+        assert_eq!(map_kind(&json!({"assemble": true}), false), MapKind::Open);
+        assert_eq!(map_kind(&json!({}), false), MapKind::Fleets);
+        assert_eq!(map_kind(&json!({"assemble": false, "campaign": false}), false), MapKind::Fleets);
+        assert_eq!(map_kind(&json!({"assemble": true, "campaign": true}), false), MapKind::Other);
+        assert_eq!(map_kind(&json!({"skirmish": true, "campaign": true}), false), MapKind::Other, "`skirmish` is no longer read");
+        assert_eq!(map_kind(&serde_json::Value::Null, false), MapKind::Other, "an unreadable map.json is not listed");
     }
 
     /// The arguments of the tab's own Play-test for the map of `kind` (and the lobby ticked when `lobby`), with Ship_X chosen.

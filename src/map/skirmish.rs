@@ -1,28 +1,22 @@
-//! The skirmish part of the Maps tab (docs/phase4.md P8, work item T10): what makes a map list in the skirmish lobby, who decides how
-//! the game ends, the map's own `script.json` rules and `media.json` words, and the shortcut that plays the map through the lobby.
+//! The skirmish part of the Maps tab (docs/phase4.md P8, work item T10): what makes a map list in the skirmish lobby, how the game
+//! ends, the map's own `script.json` rules and `media.json` words, and the shortcut that plays the map through the lobby.
 //!
 //! Everything here is an edit of a project document, one undo step each, so a map that extends a retail one is saved as a diff and a
 //! new `script.json` or `media.json` is created in the mod when it is first used (never before: opening the section writes nothing).
 //! Names the map keys through [`super::doc`] only; the rule vocabulary is the engine's (`authoring::rule_schema`, through
 //! [`crate::schema_form`]), nothing about a Type or a field is written down here.
 //!
-//! **What the engine needs for a map to list in the lobby** (engine `f91542f`, `game/src/menu/skirmish.rs`):
-//! - the list is every `maps/<id>/map.json` of the overlay with `"skirmish": true` (`skirmish_maps` at line 985, `skirmish_entry` at
-//!   line 1000); nothing else is read for the row. The row's player count is the number of `players` with `playable: true`
-//!   (`MapDoc::playable_players`, `data/maps.rs` line 169).
-//! - to play, the lobby's rows are those playable players (`new_slots`, line 653; the first is the human) and it refuses to start
-//!   without a live opponent: another playable player not on the human's team (`launch_error` line 891, `hostile` line 906).
-//! - PROVISIONAL (read in the engine, not played here): a historical map (`assemble` false) takes each player's fleet from the
-//!   `ships` that name that player (`ships_of`); an open map (`assemble` true) lets the players pick fleets.
+//! **What the engine needs for a map to list in the lobby** (engine #939, `menu::skirmish_maps`): every map of the overlay that is no
+//! campaign map (`"campaign"`, `MapDoc::is_campaign`) and whose folder has no `mission.json`. Whether a map lists, the lobby's rows
+//! and why it cannot start are the engine's `authoring::lobby_check`; the checklist ([`checklist`]) shows them, plus a few lines of
+//! the editor's help that never block.
 //!
-//! The checklist ([`checklist`]) is the engine's `authoring::lobby_check` (the lobby's own rules), plus a few lines of the editor's
-//! help that never block.
+//! **How the game ends**: through the rules of the map's script, on every map (engine #939). `map.json` `victory` is no longer read;
+//! the editor does not write it.
 
 use bevy::prelude::Resource;
 use bevy_egui::egui;
-use openprocyon::authoring::Equivalence;
-use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use serde_json::{Value, json};
 
 use super::doc;
 use super::project as maps;
@@ -31,9 +25,8 @@ use crate::edit::{Edit, pointer};
 use crate::launch::{Launch, Lobby};
 use crate::mission::doc as mdoc;
 use crate::mission::media;
-use crate::mission::rules::{self, Target, unique_name};
+use crate::mission::rules::{self, Target};
 use crate::project::Project;
-use crate::schema_form;
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // documents
@@ -84,7 +77,7 @@ pub fn media_of<'a>(project: &'a Project, id: &str) -> Option<&'a Value> {
     view(project, &media_rel(id).ok()?)
 }
 
-/// What a new `script.json` starts as: no rules, and the map's own end rules decide (no `victory` key).
+/// What a new `script.json` starts as: no rules.
 pub fn new_script() -> Value {
     json!({"rules": []})
 }
@@ -120,17 +113,13 @@ fn map_step(project: &mut Project, id: &str, label: &str, edits: Vec<Edit>) -> R
     project.do_step(&rel, label, edits)
 }
 
-/// Typing in one field joins the step before it (same label, same pointer); anything else is a step of its own.
-fn form_step(project: &mut Project, rel: &str, label: &str, edits: Vec<Edit>, typing: bool) -> Result<(), String> {
-    project.apply_form(rel, label, edits, typing)
-}
-
 // ---------------------------------------------------------------------------------------------------------------------------------
 // the flag, the checklist
 
-/// Turns the map on or off in the skirmish list (`skirmish`).
-pub fn set_skirmish(project: &mut Project, id: &str, on: bool) -> Result<(), String> {
-    map_step(project, id, if on { "List in the skirmish lobby" } else { "Unlist from the skirmish lobby" }, vec![Edit::set(pointer(&[doc::KEY_SKIRMISH]), json!(on))])
+/// Makes the map a campaign map or not (`campaign`, written either way: without the key a map with a `mission.json` counts as one).
+/// The skirmish lobby lists only maps that are not.
+pub fn set_campaign(project: &mut Project, id: &str, on: bool) -> Result<(), String> {
+    map_step(project, id, if on { "Campaign map" } else { "Not a campaign map" }, vec![Edit::set(pointer(&[doc::KEY_CAMPAIGN]), json!(on))])
 }
 
 /// An open map (`assemble`): the players assemble their fleets in the lobby. Off: a historical map with pre-placed `ships`.
@@ -154,18 +143,34 @@ fn check(ok: bool, blocking: bool, text: impl Into<String>, hint: &str) -> Check
     Check { ok, blocking, text: text.into(), hint: if ok { String::new() } else { hint.to_string() } }
 }
 
-/// The lobby checklist of `map`: what makes it list and start. Whether it lists and why it cannot start are the engine's own
-/// answer (`authoring::lobby_check`, its messages as they are); the lines marked "the editor's help" below are no rule of the
+/// The lobby checklist of `map`, whose folder has a `mission.json` when `mission`: what makes it list and start. Whether it lists and
+/// why it cannot start are the engine's own answer (`authoring::lobby_check`, its messages as they are; a folder with a
+/// `mission.json` is never listed, as in `menu::skirmish_maps`); the lines marked "the editor's help" below are no rule of the
 /// engine's and never block.
-pub fn checklist(map: &Value) -> Vec<Check> {
-    let listed = openprocyon::authoring::lobby_check(map).listed;
+pub fn checklist(map: &Value, mission: bool) -> Vec<Check> {
+    // PROVISIONAL (a copy of the engine's `menu::skirmish_entry`, until `lobby_check` takes the folder's mission flag): a folder with
+    // a mission.json is never listed
+    let listed = !mission && openprocyon::authoring::lobby_check(map).listed;
     // what would stop it once listed is said up front too: the engine answers that only for a listed map, so ask it about one
     let mut as_listed = map.clone();
     if let Some(m) = as_listed.as_object_mut() {
-        m.insert("skirmish".into(), Value::Bool(true));
+        m.insert(doc::KEY_CAMPAIGN.into(), Value::Bool(false));
     }
     let lobby = openprocyon::authoring::lobby_check(&as_listed);
-    let mut out = vec![check(listed, true, "\"skirmish\" is on", "turn on \"Skirmish map\" above: the lobby lists only maps with it")];
+    let hint = if mission {
+        "the folder has a mission.json: the game plays the map as a mission, and the lobby never lists it"
+    } else {
+        "turn off \"Campaign map\" above: the lobby lists every map that is not one"
+    };
+    let mut out = vec![check(listed, true, "not a campaign map (the lobby lists it)", hint)];
+    if mission {
+        // a mission's map: nothing of the lobby applies
+        return out;
+    }
+    // the editor's help: an old `"skirmish": false` no longer keeps the map out
+    if listed && doc::old_skirmish_off(map) {
+        out.push(check(false, false, "\"skirmish\": false is no longer read: the lobby lists this map", "tick \"Campaign map\" above to keep it out of the lobby"));
+    }
     if listed && lobby.problems.is_empty() {
         out.push(check(true, true, format!("the lobby can start it ({} playable, an opponent)", lobby.rows.len()), ""));
     }
@@ -190,256 +195,12 @@ pub fn checklist(map: &Value) -> Vec<Check> {
 }
 
 /// Every blocking item holds.
-pub fn lists_and_starts(map: &Value) -> bool {
-    checklist(map).iter().all(|c| c.ok || !c.blocking)
-}
-
-// ---------------------------------------------------------------------------------------------------------------------------------
-// the map's own end rules (`victory`)
-
-/// What a victory condition's field holds, which decides the widget.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VField {
-    /// `objects`: world object ids and script group names.
-    Objects,
-    /// `Team Name`: a `teams` `name_id`.
-    Team,
-    /// `Points`: a whole number.
-    Points,
-    /// `Exists?`: `"TRUE"` or `"FALSE"`.
-    Exists,
-    /// `polygon`: the corners, game x/y (at least 3).
-    Polygon,
-    /// `Equivalence` (the engine's `Equivalence::NAMES`: "Greater Than", "Less Than", "Equal To") and `Damage Percent`.
-    Damage,
-}
-
-/// A condition `Type` the engine's skirmish end rules read, and the fields it reads.
-pub struct VType {
-    pub name: &'static str,
-    pub fields: &'static [VField],
-}
-
-/// The condition Types `victory.rs` reads (`game/src/victory.rs` `condition`, line 220 to 262). PROVISIONAL: a copy, held to the engine's
-/// rule schema (each is a condition there) by `tests/map_skirmish.rs`; the engine has no list to ask. A Type outside it makes the
-/// map's whole `victory` list unusable (`MapDoc`'s doc), which is why the form offers only these.
-pub const VICTORY_TYPES: &[VType] = &[
-    VType { name: "Skirmish Game Complete", fields: &[] },
-    VType { name: "Team Game Complete", fields: &[] },
-    VType { name: "No Team Has Ships", fields: &[] },
-    VType { name: "No Human Controlled Ships Remain", fields: &[] },
-    VType { name: "Team X has no ships", fields: &[VField::Team] },
-    VType { name: "Team has X points", fields: &[VField::Team, VField::Points] },
-    VType { name: "Group Destroyed", fields: &[VField::Objects] },
-    VType { name: "Team has captured a ship from Group/Unit", fields: &[VField::Objects] },
-    VType { name: "Team has destroyed a ship from Group/Unit", fields: &[VField::Objects] },
-    VType { name: "Does Group Contain Unit Name", fields: &[VField::Objects, VField::Exists] },
-    VType { name: "Enter Volume", fields: &[VField::Objects, VField::Polygon] },
-    VType { name: "Group/Unit Vital Section has >,<,= X damage", fields: &[VField::Objects, VField::Damage] },
-];
-
-/// The victory Type `name`.
-pub fn victory_type(name: &str) -> Option<&'static VType> {
-    VICTORY_TYPES.iter().find(|t| t.name == name)
-}
-
-/// The key a field is written under.
-fn field_keys(f: VField) -> &'static [&'static str] {
-    match f {
-        VField::Objects => &["objects"],
-        VField::Team => &["Team Name"],
-        VField::Points => &["Points"],
-        VField::Exists => &["Exists?"],
-        VField::Polygon => &["polygon"],
-        VField::Damage => &["Equivalence", "Damage Percent"],
-    }
-}
-
-/// A fresh condition of Type `kind`, with a value for every field its reader needs (a missing one makes the whole `victory` list
-/// unusable). Teams come from `map`.
-pub fn new_condition(kind: &str, map: &Value) -> Value {
-    let mut c = Map::new();
-    c.insert("Type".into(), kind.into());
-    for f in victory_type(kind).map_or(&[][..], |t| t.fields) {
-        match f {
-            VField::Objects => c.insert("objects".into(), json!([])),
-            VField::Team => c.insert("Team Name".into(), doc::team_ids(map).first().copied().unwrap_or("").into()),
-            VField::Points => c.insert("Points".into(), json!(100)),
-            VField::Exists => c.insert("Exists?".into(), schema_form::bool_value(true)),
-            VField::Polygon => c.insert("polygon".into(), json!([[-100.0, -100.0], [100.0, -100.0], [0.0, 100.0]])),
-            VField::Damage => {
-                c.insert("Equivalence".into(), Equivalence::NAMES[0].into());
-                c.insert("Damage Percent".into(), json!(0.5))
-            }
-        };
-    }
-    Value::Object(c)
-}
-
-fn victory_edit(project: &mut Project, id: &str, label: &str, edits: Vec<Edit>) -> Result<(), String> {
-    map_step(project, id, label, edits)
-}
-
-fn current_map<'a>(project: &'a Project, id: &str) -> Result<&'a Value, String> {
-    maps::merged_view(project, id).ok_or_else(|| format!("map '{id}' is not open"))
-}
-
-/// Adds an end rule (first of "Victory N" names free) holding one condition, "Skirmish Game Complete" (the survivors are one team);
-/// returns its index. An empty `if` is a rule that always holds, so a rule never starts empty.
-pub fn add_victory_rule(project: &mut Project, id: &str) -> Result<usize, String> {
-    let map = current_map(project, id)?;
-    let names: Vec<&str> = doc::victory_rules(map).iter().filter_map(doc::victory_name).collect();
-    let at = doc::victory_rules(map).len();
-    let rule = json!({"name": unique_name(&names, "Victory"), "if": [new_condition("Skirmish Game Complete", map)]});
-    let edit = if map.get(doc::KEY_VICTORY).is_some_and(Value::is_array) {
-        Edit::set(pointer(&[doc::KEY_VICTORY, &at.to_string()]), rule)
-    } else {
-        Edit::set(pointer(&[doc::KEY_VICTORY]), json!([rule]))
-    };
-    victory_edit(project, id, "Add end rule", vec![edit])?;
-    Ok(at)
-}
-
-/// Deletes end rule `index`.
-pub fn delete_victory_rule(project: &mut Project, id: &str, index: usize) -> Result<(), String> {
-    let n = doc::victory_rules(current_map(project, id)?).len();
-    if index >= n {
-        return Err(format!("no end rule {index}"));
-    }
-    victory_edit(project, id, "Delete end rule", vec![Edit::remove(pointer(&[doc::KEY_VICTORY, &index.to_string()]))])
-}
-
-/// The rule's name (informational).
-pub fn set_victory_name(project: &mut Project, id: &str, rule: usize, name: &str) -> Result<(), String> {
-    let rel = maps::map_rel(id)?;
-    maps::open_map(project, id)?;
-    form_step(project, &rel, "Rename end rule", vec![Edit::set(pointer(&[doc::KEY_VICTORY, &rule.to_string(), "name"]), json!(name))], true)
-}
-
-/// The winning team (`winner`, a team `name_id`); `None` removes it: the survivors win when they are one team.
-pub fn set_victory_winner(project: &mut Project, id: &str, rule: usize, team: Option<&str>) -> Result<(), String> {
-    let at = pointer(&[doc::KEY_VICTORY, &rule.to_string(), "winner"]);
-    victory_edit(project, id, "End rule winner", vec![team.map_or_else(|| Edit::remove(at.clone()), |t| Edit::set(at.clone(), json!(t)))])
-}
-
-/// The end messages (`end.winner` and `end.loser`, string ids such as `IDGS_...`; empty text leaves it out).
-pub fn set_victory_end(project: &mut Project, id: &str, rule: usize, winners: bool, text: &str) -> Result<(), String> {
-    let map = current_map(project, id)?;
-    let r = doc::victory_rules(map).get(rule).ok_or_else(|| format!("no end rule {rule}"))?;
-    let mut end = r.get("end").and_then(Value::as_object).cloned().unwrap_or_default();
-    let key = if winners { "winner" } else { "loser" };
-    if text.trim().is_empty() {
-        end.remove(key);
-    } else {
-        end.insert(key.into(), text.into());
-    }
-    let at = pointer(&[doc::KEY_VICTORY, &rule.to_string(), "end"]);
-    let edit = if end.is_empty() { Edit::remove(at) } else { Edit::set(at, Value::Object(end)) };
-    let rel = maps::map_rel(id)?;
-    form_step(project, &rel, "End rule message", vec![edit], true)
-}
-
-/// Adds a condition of Type `kind` to end rule `rule`; returns its index.
-pub fn add_condition(project: &mut Project, id: &str, rule: usize, kind: &str) -> Result<usize, String> {
-    if victory_type(kind).is_none() {
-        return Err(format!("'{kind}' is not a condition the skirmish end rules read"));
-    }
-    let map = current_map(project, id)?;
-    let r = doc::victory_rules(map).get(rule).ok_or_else(|| format!("no end rule {rule}"))?;
-    let at = doc::victory_conditions(r).len();
-    let new = new_condition(kind, map);
-    let edit = if r.get("if").is_some_and(Value::is_array) {
-        Edit::set(pointer(&[doc::KEY_VICTORY, &rule.to_string(), "if", &at.to_string()]), new)
-    } else {
-        Edit::set(pointer(&[doc::KEY_VICTORY, &rule.to_string(), "if"]), json!([new]))
-    };
-    victory_edit(project, id, "Add end condition", vec![edit])?;
-    Ok(at)
-}
-
-/// Removes condition `cond` of end rule `rule`.
-pub fn delete_condition(project: &mut Project, id: &str, rule: usize, cond: usize) -> Result<(), String> {
-    victory_edit(project, id, "Delete end condition", vec![Edit::remove(pointer(&[doc::KEY_VICTORY, &rule.to_string(), "if", &cond.to_string()]))])
-}
-
-/// Changes a condition's Type: the condition is made new (its old fields would not mean the same).
-pub fn set_condition_kind(project: &mut Project, id: &str, rule: usize, cond: usize, kind: &str) -> Result<(), String> {
-    if victory_type(kind).is_none() {
-        return Err(format!("'{kind}' is not a condition the skirmish end rules read"));
-    }
-    let new = new_condition(kind, current_map(project, id)?);
-    victory_edit(project, id, "End condition type", vec![Edit::set(pointer(&[doc::KEY_VICTORY, &rule.to_string(), "if", &cond.to_string()]), new)])
-}
-
-/// Writes one field of a condition (`None` removes it). Typing in one field is one undo step.
-pub fn set_condition_field(project: &mut Project, id: &str, rule: usize, cond: usize, key: &str, value: Option<Value>) -> Result<(), String> {
-    let rel = maps::map_rel(id)?;
-    maps::open_map(project, id)?;
-    let at = pointer(&[doc::KEY_VICTORY, &rule.to_string(), "if", &cond.to_string(), key]);
-    form_step(project, &rel, &format!("End condition {key}"), vec![value.map_or_else(|| Edit::remove(at.clone()), |v| Edit::set(at.clone(), v))], true)
-}
-
-// ---- the text forms of list-valued fields ----
-
-/// `1, 2, Convoy` to `[1, 2, "Convoy"]`: whole numbers are object ids, the rest are the script's group names.
-pub fn parse_objects(text: &str) -> Value {
-    Value::Array(text.split(',').map(str::trim).filter(|t| !t.is_empty()).map(|t| t.parse::<i64>().map_or_else(|_| Value::from(t), Value::from)).collect())
-}
-
-/// [`parse_objects`] the other way.
-pub fn format_objects(v: &Value) -> String {
-    v.as_array().map_or(String::new(), |a| a.iter().map(|o| o.as_i64().map_or_else(|| o.as_str().unwrap_or("?").to_string(), |i| i.to_string())).collect::<Vec<_>>().join(", "))
-}
-
-/// `-100,-100; 100,-100; 0,100` to the corner list; `None` when a corner is not two numbers.
-pub fn parse_polygon(text: &str) -> Option<Value> {
-    let mut out = vec![];
-    for corner in text.split(';').map(str::trim).filter(|c| !c.is_empty()) {
-        let (x, y) = corner.split_once(',')?;
-        out.push(json!([x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?]));
-    }
-    Some(Value::Array(out))
-}
-
-/// [`parse_polygon`] the other way.
-pub fn format_polygon(v: &Value) -> String {
-    let n = |x: &Value| x.as_f64().map_or("?".to_string(), |f| if f.fract() == 0.0 { format!("{}", f as i64) } else { f.to_string() });
-    v.as_array().map_or(String::new(), |a| a.iter().map(|p| format!("{},{}", n(&p[0]), n(&p[1]))).collect::<Vec<_>>().join("; "))
-}
-
-// ---------------------------------------------------------------------------------------------------------------------------------
-// who decides: the script's `victory`
-
-/// Lets the script's own end rules decide (`"victory": "script"` at the top of `script.json`, creating the file when it is first
-/// needed), or hands the end back to the map's `victory` rules (the key is removed; a script nobody else uses stays as it is).
-pub fn set_script_decides(project: &mut Project, id: &str, on: bool) -> Result<(), String> {
-    if !on && script_of(project, id).is_none_or(|s| s.get(mdoc::SCRIPT_KEY_VICTORY).is_none()) {
-        return Ok(());
-    }
-    let rel = ensure_script(project, id)?;
-    let at = pointer(&[mdoc::SCRIPT_KEY_VICTORY]);
-    let edit = if on { Edit::set(at, json!(mdoc::SCRIPT_DECIDES)) } else { Edit::remove(at) };
-    project.do_step(&rel, if on { "Script decides the end" } else { "Map rules decide the end" }, vec![edit])
+pub fn lists_and_starts(map: &Value, mission: bool) -> bool {
+    checklist(map, mission).iter().all(|c| c.ok || !c.blocking)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // script.json rules
-
-/// The rule Types the skirmish captain AI does not carry out yet: the engine stores them and nothing steers (docs/modding.md "Skirmish
-/// map scripts": attack and ram orders, border zones, and `OP Follow Group`). PROVISIONAL (engine doc): a copy, held to the rule
-/// schema by `tests/map_skirmish.rs`.
-pub const STORED_ONLY: &[&str] = &["GroupA to attack GroupB", "GroupA to Ram GroupB", "Set Group/Unit Border Zone", "Set Group/Unit Border Zone Return Point", "OP Follow Group"];
-
-/// The names of the rule Types a skirmish script cannot use (`campaign_only` in the engine's rule schema).
-pub fn campaign_only_types() -> BTreeSet<String> {
-    openprocyon::authoring::rule_schema()["types"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| t["campaign_only"] == true)
-        .filter_map(|t| t["name"].as_str().map(str::to_string))
-        .collect()
-}
 
 /// Adds a rule to the script (creating `script.json` in the mod on first use); returns its index. A new rule is active, runs once and
 /// has nothing in it.
@@ -495,7 +256,7 @@ pub fn replace_item(project: &mut Project, id: &str, index: usize, is_condition:
     rules::replace_item(project, &Target::script(&rel), index, is_condition, item, new, typing)
 }
 
-/// The engine's `--check-mission` of map `id`'s script, as a skirmish script (a campaign-only Type is an error there), with its
+/// The engine's `--check-mission` of map `id`'s script, as a skirmish script, with its
 /// ships, sounds and pictures looked up in `project` ([`crate::checks::run_in`], as the Missions tab does).
 pub fn check_script(project: &Project, id: &str, script: &Value, map: &Value, media: &Value) -> Vec<Finding> {
     crate::checks::run_in(project, id, script, map, media, true)
@@ -558,10 +319,6 @@ pub fn lobby_launch(dir: &std::path::Path, id: &str, lobby: &Lobby) -> Launch {
 /// The section's own state: nothing the document holds.
 #[derive(Resource, Default)]
 pub struct Panel {
-    /// The victory rule being edited.
-    vrule: usize,
-    /// Text being typed in a list-valued field, by field: kept so a half-typed `1, ` is not rewritten under the cursor.
-    buffers: HashMap<String, String>,
     new_key: String,
     lobby: Lobby,
     info: String,
@@ -573,8 +330,6 @@ pub struct Panel {
 impl Panel {
     /// Forgets what belongs to the map shown (another map was opened).
     pub fn reset(&mut self) {
-        self.vrule = 0;
-        self.buffers.clear();
         self.new_key.clear();
         self.info.clear();
         self.error = None;
@@ -611,20 +366,6 @@ impl Panel {
 
 const RED: egui::Color32 = crate::theme::DANGER;
 
-/// A text box for a list-valued field: shows what is typed, writes what it parses to (`None` from `parse` is not written and shown
-/// red). Returns the new value when it changed.
-fn parsed_text(ui: &mut egui::Ui, buffers: &mut HashMap<String, String>, key: &str, current: &Value, fmt: fn(&Value) -> String, parse: fn(&str) -> Option<Value>) -> Option<Value> {
-    let canonical = fmt(current);
-    let buf = buffers.entry(key.to_string()).or_insert_with(|| canonical.clone());
-    // The document moved on without this box (undo, another map): show it again.
-    if parse(buf).as_ref().map(fmt).as_deref() != Some(canonical.as_str()) && !ui.memory(|m| m.has_focus(egui::Id::new(key))) {
-        *buf = canonical;
-    }
-    let ok = parse(buf).is_some();
-    let r = ui.add(egui::TextEdit::singleline(buf).id(egui::Id::new(key)).desired_width(220.0).text_color_opt((!ok).then_some(RED)));
-    if r.changed() { parse(buf) } else { None }
-}
-
 /// The section's contents. `id` is the map shown (open in `project`). Everything it changes is a step of the project; nothing is
 /// written to disk (Save does that; "Play in lobby" plays through the Play-test tab, which saves first when it is set to).
 pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) {
@@ -634,15 +375,16 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) 
     let script = script_of(project, id).cloned().unwrap_or(Value::Null);
     let media = media_of(project, id).cloned().unwrap_or(Value::Null);
 
-    lobby_listing(ui, st, project, id, &map);
+    let mission = crate::mission::project::has_mission(project, id);
+    lobby_listing(ui, st, project, id, &map, mission);
     ui.separator();
-    victory_section(ui, st, project, id, &map, &script);
+    end_section(ui, &map);
     ui.separator();
     script_section(ui, st, project, id, &map, &script, &media);
     ui.separator();
     media_section(ui, st, project, id, &media);
     ui.separator();
-    play_section(ui, st, id, &map);
+    play_section(ui, st, id, &map, mission);
     if let Some(e) = &st.error {
         ui.colored_label(RED, e);
     } else if !st.info.is_empty() {
@@ -650,11 +392,15 @@ pub fn show(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str) 
     }
 }
 
-fn lobby_listing(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value) {
+fn lobby_listing(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value, mission: bool) {
     ui.strong("Lobby listing");
-    let mut on = doc::skirmish(map);
-    if ui.checkbox(&mut on, "Skirmish map").on_hover_text("\"skirmish\": the skirmish lobby lists the map. An original campaign map never gets it.").changed() {
-        let r = set_skirmish(project, id, on);
+    // PROVISIONAL (a copy of the engine's `MapDoc::is_campaign`, which the editor cannot call on a map value): without the key, a
+    // map with a mission.json is a campaign map
+    let mut on = doc::campaign(map).unwrap_or(mission);
+    let hover =
+        "\"campaign\": a campaign map, which the skirmish lobby does not list (the original missions and tutorials are). Without the key, a map with a mission.json is one.";
+    if ui.checkbox(&mut on, "Campaign map").on_hover_text(hover).changed() {
+        let r = set_campaign(project, id, on);
         st.run(r);
     }
     let mut open = doc::assemble(map);
@@ -662,7 +408,7 @@ fn lobby_listing(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
         let r = set_assemble(project, id, open);
         st.run(r);
     }
-    for c in checklist(map) {
+    for c in checklist(map, mission) {
         let (mark, colour) = if c.ok {
             ("[x]", ui.visuals().text_color())
         } else if c.blocking {
@@ -677,206 +423,19 @@ fn lobby_listing(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
     }
 }
 
-fn victory_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, map: &Value, script: &Value) {
+/// How the game ends: the script's rules, edited in the Missions tab like the rest of the script. A `victory` list left in `map.json`
+/// (the importer writes it) is said to be unread.
+fn end_section(ui: &mut egui::Ui, map: &Value) {
     ui.strong("How the game ends");
-    let decides = mdoc::script_decides(script);
     ui.label(
-        "The map's own end rules (below) decide, as in the original maps, unless \"Script decides\" is picked. Then the script's \
-         Team X Wins, Remaining Team Wins and End Game actions (and its tasks with a team) decide, and the map's rules are still tested first.",
-    )
-    .on_hover_text("\"Script decides\" writes \"victory\": \"script\" in the script");
-    ui.horizontal(|ui| {
-        if ui.radio(!decides, "Map rules decide").clicked() && decides {
-            let r = set_script_decides(project, id, false);
-            st.run(r);
-        }
-        if ui.radio(decides, "Script decides").clicked() && !decides {
-            let r = set_script_decides(project, id, true);
-            st.run(r);
-        }
-    });
-    let rules = doc::victory_rules(map);
-    if rules.is_empty() {
-        ui.label("The map has no end rules: the game ends when no enemy ships are left (the engine's plain rule).");
+        "The script's rules end the game: a rule with an end condition (such as Skirmish Game Complete or No Human Controlled Ships \
+         Remain) whose actions name the winners (Team X Wins, Remaining Team Wins) and end it (End Game, with its messages). Add them \
+         with the Missions tab button under \"Script rules\" below. A map without a script ends when no enemy ship is left.",
+    );
+    let old = doc::victory_rules(map).len();
+    if old > 0 {
+        ui.weak(format!("map.json still lists {old} end rule{} under \"victory\": the game no longer reads them.", if old == 1 { "" } else { "s" }));
     }
-    st.vrule = st.vrule.min(rules.len().saturating_sub(1));
-    let names: Vec<String> = rules.iter().enumerate().map(|(i, r)| format!("{}. {}", i + 1, doc::victory_name(r).unwrap_or("(unnamed)"))).collect();
-    ui.horizontal(|ui| {
-        if !names.is_empty() {
-            egui::ComboBox::from_id_salt("t10-vrule").selected_text(&names[st.vrule]).show_ui(ui, |ui| {
-                for (i, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut st.vrule, i, n);
-                }
-            });
-        }
-        if ui.button("Add end rule").clicked()
-            && let Some(at) = st.run(add_victory_rule(project, id))
-        {
-            st.vrule = at;
-        }
-        if crate::layout::add_if(ui, !names.is_empty(), "No end rule to delete yet.", egui::Button::new("Delete end rule")).clicked() {
-            let r = delete_victory_rule(project, id, st.vrule);
-            st.run(r);
-        }
-    });
-    let Some(rule) = rules.get(st.vrule) else { return };
-    let ri = st.vrule;
-    let teams = doc::team_ids(map);
-    ui.horizontal(|ui| {
-        ui.label("Name");
-        let mut n = doc::victory_name(rule).unwrap_or_default().to_string();
-        if ui.text_edit_singleline(&mut n).changed() {
-            let r = set_victory_name(project, id, ri, &n);
-            st.run(r);
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label("Winner");
-        let cur = doc::victory_winner(rule);
-        egui::ComboBox::from_id_salt("t10-winner").selected_text(cur.unwrap_or("the survivors, when they are one team")).show_ui(ui, |ui| {
-            if ui.selectable_label(cur.is_none(), "the survivors, when they are one team").clicked() {
-                let r = set_victory_winner(project, id, ri, None);
-                st.run(r);
-            }
-            for t in teams.iter().filter(|t| !t.is_empty()) {
-                if ui.selectable_label(cur == Some(*t), *t).clicked() {
-                    let r = set_victory_winner(project, id, ri, Some(t));
-                    st.run(r);
-                }
-            }
-        });
-    });
-    for (winners, label) in [(true, "Winners' message"), (false, "Losers' message")] {
-        ui.horizontal(|ui| {
-            ui.label(label);
-            let mut t = doc::victory_end(rule, winners).unwrap_or_default().to_string();
-            if ui.add(egui::TextEdit::singleline(&mut t).hint_text("IDGS_... (empty: the default line)")).changed() {
-                let r = set_victory_end(project, id, ri, winners, &t);
-                st.run(r);
-            }
-        });
-    }
-    ui.label("Conditions (all must hold)");
-    let mut remove = None;
-    for (ci, cond) in doc::victory_conditions(rule).iter().enumerate() {
-        let kind = doc::condition_kind(cond).unwrap_or("?");
-        egui::CollapsingHeader::new(format!("{}. {kind}", ci + 1)).id_salt(("t10-cond", id, ri, ci)).default_open(true).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Type");
-                egui::ComboBox::from_id_salt(("t10-ckind", ri, ci)).selected_text(kind).width(300.0).show_ui(ui, |ui| {
-                    for t in VICTORY_TYPES {
-                        if ui.selectable_label(t.name == kind, t.name).clicked() && t.name != kind {
-                            let r = set_condition_kind(project, id, ri, ci, t.name);
-                            st.run(r);
-                        }
-                    }
-                });
-            });
-            let Some(def) = victory_type(kind) else {
-                ui.colored_label(RED, format!("'{kind}' is not a condition the end rules read: the whole victory list of the map is unusable until it is changed."));
-                if ui.small_button("Remove").clicked() {
-                    remove = Some(ci);
-                }
-                return;
-            };
-            for f in def.fields {
-                victory_field(ui, st, project, id, (ri, ci), cond, *f, &teams);
-            }
-            if ui.small_button("Remove").clicked() {
-                remove = Some(ci);
-            }
-        });
-    }
-    if let Some(ci) = remove {
-        let r = delete_condition(project, id, ri, ci);
-        st.run(r);
-    }
-    ui.horizontal(|ui| {
-        ui.label("Add condition");
-        egui::ComboBox::from_id_salt("t10-cadd").selected_text("choose a Type").width(300.0).show_ui(ui, |ui| {
-            for t in VICTORY_TYPES {
-                if ui.selectable_label(false, t.name).clicked() {
-                    let r = add_condition(project, id, ri, t.name);
-                    st.run(r);
-                }
-            }
-        });
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn victory_field(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &str, at: (usize, usize), cond: &Value, f: VField, teams: &[&str]) {
-    let (ri, ci) = at;
-    let key = field_keys(f)[0];
-    let set = |st: &mut Panel, project: &mut Project, key: &str, v: Value| {
-        let r = set_condition_field(project, id, ri, ci, key, Some(v));
-        st.run(r);
-    };
-    ui.horizontal(|ui| match f {
-        VField::Objects => {
-            ui.label("Objects").on_hover_text("World object ids, and groups of the map's script, separated by commas: 12, 14, Convoy");
-            let cur = cond.get(key).cloned().unwrap_or_else(|| json!([]));
-            let bk = format!("t10-{id}-{ri}-{ci}-objects");
-            if let Some(v) = parsed_text(ui, &mut st.buffers, &bk, &cur, format_objects, |t| Some(parse_objects(t))) {
-                set(st, project, key, v);
-            }
-        }
-        VField::Team => {
-            ui.label("Team");
-            let cur = cond.get(key).and_then(Value::as_str).unwrap_or_default();
-            egui::ComboBox::from_id_salt(("t10-team", ri, ci)).selected_text(cur).show_ui(ui, |ui| {
-                for t in teams.iter().filter(|t| !t.is_empty()) {
-                    if ui.selectable_label(cur == *t, *t).clicked() {
-                        set(st, project, key, json!(t));
-                    }
-                }
-            });
-            if teams.iter().all(|t| t.is_empty()) {
-                ui.colored_label(RED, "the map has no team yet");
-            }
-        }
-        VField::Points => {
-            ui.label("Points");
-            let mut n = cond.get(key).and_then(Value::as_i64).unwrap_or(0);
-            if ui.add(egui::DragValue::new(&mut n).update_while_editing(false).range(0..=1_000_000)).changed() {
-                set(st, project, key, json!(n));
-            }
-        }
-        VField::Exists => {
-            ui.label("Exists?");
-            let mut on = schema_form::is_true(cond.get(key).unwrap_or(&Value::Null));
-            if ui.checkbox(&mut on, "the unit is there").changed() {
-                set(st, project, key, schema_form::bool_value(on));
-            }
-        }
-        VField::Polygon => {
-            ui.label("Corners").on_hover_text("Game x,y of each corner, at least three, separated by semicolons: -100,-100; 100,-100; 0,100");
-            let cur = cond.get(key).cloned().unwrap_or_else(|| json!([]));
-            let bk = format!("t10-{id}-{ri}-{ci}-polygon");
-            if let Some(v) = parsed_text(ui, &mut st.buffers, &bk, &cur, format_polygon, parse_polygon) {
-                set(st, project, key, v);
-            }
-        }
-        VField::Damage => {
-            ui.label("Damage is");
-            let cur = cond.get("Equivalence").and_then(Value::as_str).unwrap_or(Equivalence::NAMES[0]);
-            egui::ComboBox::from_id_salt(("t10-eq", ri, ci)).selected_text(cur).width(110.0).show_ui(ui, |ui| {
-                for e in Equivalence::NAMES {
-                    if ui.selectable_label(cur == e, e).clicked() {
-                        set(st, project, "Equivalence", json!(e));
-                    }
-                }
-            });
-            let mut x = cond.get("Damage Percent").and_then(Value::as_f64).unwrap_or(0.0);
-            if ui
-                .add(egui::DragValue::new(&mut x).update_while_editing(false).speed(0.01).range(0.0..=1.0))
-                .on_hover_text("A fraction, 0 to 1 (PROVISIONAL: the engine compares the base's damage fraction with it)")
-                .changed()
-            {
-                set(st, project, "Damage Percent", json!(x));
-            }
-        }
-    });
 }
 
 /// The map's script rules, summed up: they are edited in the Missions tab, which edits a script as it does a mission (rules,
@@ -976,7 +535,7 @@ fn media_section(ui: &mut egui::Ui, st: &mut Panel, project: &mut Project, id: &
     }
 }
 
-fn play_section(ui: &mut egui::Ui, st: &mut Panel, id: &str, map: &Value) {
+fn play_section(ui: &mut egui::Ui, st: &mut Panel, id: &str, map: &Value, mission: bool) {
     ui.strong("Play");
     ui.horizontal_wrapped(|ui| {
         ui.label("Computers");
@@ -986,7 +545,7 @@ fn play_section(ui: &mut egui::Ui, st: &mut Panel, id: &str, map: &Value) {
         ui.label("Fleet limit");
         ui.add(egui::DragValue::new(&mut st.lobby.limit).update_while_editing(false).range(1..=100));
     });
-    let ready = lists_and_starts(map);
+    let ready = lists_and_starts(map, mission);
     let tip = if ready {
         "Opens the Play-test tab and plays this map there through the lobby with these settings (the lobby screen itself is skipped); the outcome shows there"
     } else {

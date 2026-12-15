@@ -412,10 +412,14 @@ fn assert_is_the_gate(dir: &Path) {
         got_mod.as_object_mut().unwrap().remove(k);
     }
 
+    // `"campaign": true` is written by the editor on a new mission's map (#103); the example leaves it out, which means the same for
+    // a folder with a mission.json (`MapDoc::is_campaign`): left out of the comparison.
+    let mut got_map_compared = got_map.clone();
+    assert_eq!(got_map_compared.as_object_mut().unwrap().remove("campaign"), Some(Value::Bool(true)));
     let mut found: Vec<String> = vec![];
     for (file, want, got) in [
         ("mod.json", fixture("mod.json"), got_mod),
-        ("map.json", want_map.clone(), got_map.clone()),
+        ("map.json", want_map.clone(), got_map_compared),
         ("mission.json", want_m.clone(), got_m.clone()),
         ("media.json", want_media.clone(), got_media.clone()),
     ] {

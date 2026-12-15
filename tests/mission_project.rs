@@ -178,6 +178,7 @@ fn a_new_mission_is_one_undo_step_and_saves_whole_with_its_missions_entry() {
     assert_eq!(file, json!({"players": [], "ships": [], "rules": [{"name": "Start", "Type": "On Start", "actions": []}]}));
     assert_eq!(read(&m, "maps/gates/media.json"), json!({"speech": {}, "messages": {}, "ship_names": {}}));
     assert_eq!(read(&m, "maps/gates/map.json")["name"], "gates");
+    assert_eq!(read(&m, "maps/gates/map.json")["campaign"], true, "a mission's map is a campaign map to whatever reads only the map");
     assert_eq!(read(&m, "mod.json"), json!({"id": "t", "name": "T", "format": 1, "game_version": ENGINE_VERSION, "missions": ["gates"]}));
     assert_eq!(&read_merged(&p.root, "maps/gates/mission.json").unwrap(), merged_mission(&p, "gates").unwrap());
 
@@ -205,14 +206,18 @@ fn a_new_mission_on_an_existing_map_extends_it_or_keeps_the_mods_own() {
     // the mod's own map of the same id is kept, not replaced
     new_mission(&mut p, "mine", None).unwrap();
     assert_eq!(map_name(merged_map(&p, "mine").unwrap()), Some("Mine"));
+    // marking it a campaign map is an unsaved change of it: a mission on it waits for the save
+    assert!(new_mission(&mut p, "other", Some("mine")).unwrap_err().contains("unsaved"));
+    assert!(p.save().errors.is_empty());
     assert!(new_mission(&mut p, "other", Some("mine")).is_ok());
     assert!(new_mission(&mut p, "again", Some("again")).is_err());
     assert_eq!(p.undo_label(), Some("New mission other"));
     let r = p.save();
     assert!(r.errors.is_empty(), "{r:?}");
-    assert_eq!(read(&m, "maps/raid/map.json"), json!({"extends": "skirm", "id": "raid", "name": "raid"}));
+    assert_eq!(read(&m, "maps/raid/map.json"), json!({"extends": "skirm", "id": "raid", "name": "raid", "campaign": true}));
+    // `campaign` comes from `mine`, marked when its own mission was made: the diff does not restate it
     assert_eq!(read(&m, "maps/other/map.json"), json!({"extends": "mine", "id": "other", "name": "other"}));
-    assert_eq!(read(&m, "maps/mine/map.json")["name"], "Mine", "left alone");
+    assert_eq!(read(&m, "maps/mine/map.json"), json!({"name": "Mine", "objects": [{"id": 1}], "campaign": true}), "kept, marked a campaign map");
     assert_eq!(read(&m, "mod.json")["missions"], json!(["x", "mine", "raid", "other"]), "an id already listed is not repeated");
     let raid = read_merged(&p.root, "maps/raid/map.json").unwrap();
     assert_eq!((raid["name"].as_str(), raid["objects"].as_array().map(Vec::len)), (Some("raid"), Some(0)), "the retail map's own keys come through the overlay");

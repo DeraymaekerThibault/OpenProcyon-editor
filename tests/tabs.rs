@@ -24,7 +24,7 @@ fn world(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let _ = std::fs::remove_dir_all(&root);
     let (assets, m) = (root.join("assets"), root.join("mod"));
     for id in ["red", "blue"] {
-        put(&assets, &format!("maps/{id}/map.json"), &json!({"name": id, "world_half": 1500.0, "skirmish": true, "objects": [{"type": "Isle_A", "id": 1, "pos": [0, 0, 0]}]}));
+        put(&assets, &format!("maps/{id}/map.json"), &json!({"name": id, "world_half": 1500.0, "objects": [{"type": "Isle_A", "id": 1, "pos": [0, 0, 0]}]}));
     }
     put(&assets, "ships/Ship_Retail/ship.json", &json!({"name": "Retail", "race": "Navy", "points": 10}));
     put(&m, "mod.json", &json!({"id": "t", "name": "T", "format": 1}));
@@ -75,7 +75,6 @@ fn the_side_column_scrolls_on_its_own_and_never_moves_the_canvas_toolbar() {
     rig.click_text("Skirmish");
     rig.click_text("Map settings");
     let p = rig.state_mut().ps.project.as_mut().unwrap();
-    sk::set_script_decides(p, "red", true).unwrap();
     for _ in 0..60 {
         sk::add_rule(p, "red").unwrap();
     }
@@ -1000,7 +999,7 @@ fn a_mount_placed_with_a_gun_chosen_while_placing_is_created_complete() {
 fn playtest_tab(name: &str, setup: impl FnOnce(&Path, &Path)) -> (Rig<'static, openprocyon_editor::playtest_panel::State>, PathBuf, PathBuf) {
     use openprocyon_editor::playtest_panel;
     let (root, assets, m) = world(name);
-    put(&m, "maps/mine/map.json", &json!({"name": "Mine", "world_half": 1000.0, "objects": []}));
+    put(&m, "maps/mine/map.json", &json!({"name": "Mine", "world_half": 1000.0, "campaign": true, "objects": []}));
     put(&m, "ships/Ship_Mine/ship.json", &json!({"name": "Mine", "race": "Navy", "points": 5}));
     put(&m, "ships/Ship_Retail/ship.json", &json!({"extends": "Ship_Retail", "points": 12}));
     setup(&assets, &m);
@@ -1051,7 +1050,7 @@ fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with
 fn maps_are_grouped_by_kind_and_a_mission_takes_the_ship_and_greys_out_the_lobby_with_the_reason_in_sight() {
     use openprocyon_editor::playtest_panel::{self, LOBBY_ONLY_SKIRMISH, NO_MAP, SHIP_MISSION};
     let (mut rig, root, m) = playtest_tab("kinds", |assets, _| {
-        put(assets, "maps/open_sea/map.json", &json!({"name": "Open", "world_half": 1500.0, "skirmish": true, "assemble": true, "objects": []}));
+        put(assets, "maps/open_sea/map.json", &json!({"name": "Open", "world_half": 1500.0, "assemble": true, "objects": []}));
         put(assets, "maps/mission01/map.json", &json!({"name": "M1", "world_half": 1500.0, "objects": []}));
         put(assets, "maps/mission01/mission.json", &json!({"ships": [], "rules": []}));
     });

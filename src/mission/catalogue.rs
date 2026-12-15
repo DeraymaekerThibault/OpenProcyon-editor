@@ -1,5 +1,5 @@
 //! The add-menu catalogue of rule Types (docs/phase5.md, T4): every condition and action `Type` of the engine's rule schema with its
-//! area, origin (retail or engine) and `campaign_only` flag, a search over them, and a small searchable egui menu grouped by area.
+//! area and origin (retail or engine), a search over them, and a small searchable egui menu grouped by area.
 //!
 //! The Types, their roles, origins and field names come from the engine (`openprocyon::authoring::rule_schema()`, what
 //! `--dump-rule-schema` prints); nothing about them is written here except the area of each Type.
@@ -267,7 +267,6 @@ pub struct Entry {
     pub area: &'static str,
     /// `origin` of the schema is `"engine"` (an `OP ...` extension); otherwise retail.
     pub engine: bool,
-    pub campaign_only: bool,
     /// Field names, searchable.
     pub fields: Vec<String>,
 }
@@ -278,13 +277,11 @@ pub struct Query {
     pub text: String,
     pub role: Role,
     pub origin: OriginFilter,
-    /// `false` hides `campaign_only` Types (a `script.json` cannot use them).
-    pub campaign_only: bool,
 }
 
 impl Query {
     pub fn new(role: Role) -> Query {
-        Query { text: String::new(), role, origin: OriginFilter::Any, campaign_only: true }
+        Query { text: String::new(), role, origin: OriginFilter::Any }
     }
 }
 
@@ -312,7 +309,7 @@ impl Catalogue {
         Catalogue::from_json(&openprocyon::authoring::rule_schema())
     }
 
-    /// From a rule schema value (`{"types": [{name, role, origin, campaign_only, fields: [{name}]}]}`), schema order kept.
+    /// From a rule schema value (`{"types": [{name, role, origin, fields: [{name}]}]}`), schema order kept.
     pub fn from_json(v: &Value) -> Catalogue {
         let entries = v["types"]
             .as_array()
@@ -324,7 +321,6 @@ impl Catalogue {
                     area: area_of(&name),
                     role: if t["role"] == "condition" { Role::Condition } else { Role::Action },
                     engine: t["origin"] == "engine",
-                    campaign_only: t["campaign_only"].as_bool().unwrap_or(false),
                     fields: t["fields"].as_array().into_iter().flatten().filter_map(|f| f["name"].as_str()).map(String::from).collect(),
                     name,
                 }
@@ -349,7 +345,7 @@ impl Catalogue {
         let tokens: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
         let mut hits: Vec<(u8, &Entry)> = Vec::new();
         for e in &self.entries {
-            if e.role != q.role || (!q.campaign_only && e.campaign_only) || (q.origin == OriginFilter::Retail && e.engine) || (q.origin == OriginFilter::Engine && !e.engine) {
+            if e.role != q.role || (q.origin == OriginFilter::Retail && e.engine) || (q.origin == OriginFilter::Engine && !e.engine) {
                 continue;
             }
             let name = e.name.to_lowercase();
@@ -388,16 +384,10 @@ impl MenuState {
     pub fn new(role: Role) -> MenuState {
         MenuState { query: Query::new(role), fresh: true }
     }
-
-    /// The menu for a skirmish `script.json` (`script` true): campaign-only Types are not listed until the filter's checkbox is ticked.
-    pub fn without_campaign_only(mut self, script: bool) -> MenuState {
-        self.query.campaign_only = !script;
-        self
-    }
 }
 
-/// The searchable add menu: a search box, origin and campaign filters, then the matching Types grouped by area (collapsible; all
-/// open while a query is typed), each with an `OP` badge for engine Types and a `campaign` badge. Returns the picked Type name.
+/// The searchable add menu: a search box, the origin filter, then the matching Types grouped by area (collapsible; all
+/// open while a query is typed), each with an `OP` badge for engine Types. Returns the picked Type name.
 pub fn show_menu(ui: &mut egui::Ui, cat: &Catalogue, st: &mut MenuState) -> Option<String> {
     let mut picked = None;
     ui.horizontal(|ui| {
@@ -416,7 +406,6 @@ pub fn show_menu(ui: &mut egui::Ui, cat: &Catalogue, st: &mut MenuState) -> Opti
                 ui.selectable_value(&mut st.query.origin, OriginFilter::Retail, "Original");
                 ui.selectable_value(&mut st.query.origin, OriginFilter::Engine, "Engine (OP)");
             });
-        ui.checkbox(&mut st.query.campaign_only, "Campaign-only");
     });
     let hits = cat.search(&st.query);
     if hits.is_empty() {
@@ -438,9 +427,6 @@ pub fn show_menu(ui: &mut egui::Ui, cat: &Catalogue, st: &mut MenuState) -> Opti
                         }
                         if e.engine {
                             ui.weak("OP");
-                        }
-                        if e.campaign_only {
-                            ui.weak("campaign");
                         }
                     });
                 }

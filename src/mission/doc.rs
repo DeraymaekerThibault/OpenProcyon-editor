@@ -35,6 +35,8 @@ pub const KEY_VICTORY_MESSAGE: &str = "victory_message";
 pub const KEY_DEFEAT_MESSAGE: &str = "defeat_message";
 /// `victory`'s value that hands the ending to the tasks.
 pub const VICTORY_OBJECTIVES: &str = "objectives";
+/// The old value a skirmish script's "Script decides" wrote: the engine reads it as [`VICTORY_OBJECTIVES`] (#939); never written now.
+pub const VICTORY_SCRIPT: &str = "script";
 
 /// Keys inside `environment`.
 pub const ENV_POINT_SETS: &str = "point_sets";
@@ -514,15 +516,9 @@ pub fn mission_mentions(mission: &Value, name: &str, skip: Option<usize>) -> boo
 /// A map's optional script (engine extension, `docs/modding.md` "Skirmish map scripts") and its words.
 pub const SCRIPT_FILE: &str = "script.json";
 pub const MEDIA_FILE: &str = "media.json";
-/// `script.json`'s top-level key that lets the script end the game, and the value that does it.
+/// `script.json`'s top-level `victory`: as a mission's (`"objectives"`, the required tasks end the game; the Tasks page writes it in a
+/// script too). The script's rules end the game on every map (engine #939); the old value `"script"` means the same as `"objectives"`.
 pub const SCRIPT_KEY_VICTORY: &str = "victory";
-pub const SCRIPT_DECIDES: &str = "script";
-
-/// `true` when a `script.json` lets its own rules end the game (`"victory": "script"`; the engine also takes `"objectives"`, the name the
-/// campaign gives its task-driven endings: `rules/skirmish.rs` `script_decides`).
-pub fn script_decides(script: &Value) -> bool {
-    matches!(script.get(SCRIPT_KEY_VICTORY).and_then(Value::as_str), Some(SCRIPT_DECIDES | "objectives"))
-}
 
 /// The rules of a `script.json` (empty when missing).
 pub fn script_rules(script: &Value) -> &[Value] {
@@ -1102,8 +1098,6 @@ mod tests {
 
     #[test]
     fn script_keys() {
-        assert!(script_decides(&json!({"victory": "script"})) && script_decides(&json!({"victory": "objectives"})));
-        assert!(!script_decides(&json!({})));
         assert_eq!(script_rules(&json!({"rules": [{}, {}]})).len(), 2);
         assert_eq!((MISSION_FILE, MEDIA_FILE, SCRIPT_FILE), ("mission.json", "media.json", "script.json"));
     }

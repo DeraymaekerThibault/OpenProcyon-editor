@@ -346,7 +346,7 @@ does now; the line under it shows the last message, or in red why something was 
 
 1. Open or make a mod, then click the "Maps" tab.
 2. Under the list, type an id in "new map id", for example `my_skirmish`, and click "New map". The plan opens on a map that plays at once:
-   "Skirmish map" and "Open map" are ticked, and it has two playable players ("Player 1" and "Player 2") on two teams ("Team 1",
+   it is no campaign map (so the skirmish lobby lists it), "Open map" is ticked, and it has two playable players ("Player 1" and "Player 2") on two teams ("Team 1",
    Navy, and "Team 2", Pirate), their starts on either side of the centre, facing each other (PROVISIONAL: halfway to the edge, a
    plain starting value). You can play-test it straight away, then change what you like.
 3. On the right, open "Map settings". Set the "Name" (the lobby shows it), a "Description" and a "Sky".
@@ -466,15 +466,18 @@ here: a mission's ships are in the Missions tab.
 ### End rules and the lobby
 
 1. On the right, open "Skirmish".
-2. "Skirmish map" (the lobby lists only maps with it) and "Open map (the players assemble their fleets)" are ticked on a new map;
-   on an original map, tick them. Leave "Open map" ticked to let the players pick their fleets in the lobby, or untick it for set
+2. "Campaign map" is unticked on a new map: the lobby lists every map that is not a campaign map and has no mission. A new
+   mission's map is ticked. "Open map (the players assemble their fleets)" is ticked on a new map. Leave "Open map" ticked to let the players pick their fleets in the lobby, or untick it for set
    fleets: then each playable player gets the ships you place for it (see "Set fleets" above).
 3. Read the checklist under them. A red `[ ]` line must be fixed before the map can be played in the lobby; a yellow one should
    be. Each says what to do. The red lines are the game's own lobby check (the same one the game runs when it lists the map and
    starts it): no players, no playable player, no opponent, a set-fleet player without ships, a team without a race on an open
    map. The yellow lines (a player without a start, a map without a name) are the editor's advice.
-4. Under "How the game ends", keep "Map rules decide". With no end rule the game ends when no enemy ships are left. To add one,
-   click "Add end rule", give it a "Name", choose the "Winner", and add conditions with "Add condition".
+4. "How the game ends": the map's script decides, with its rules. A map without a script ends when no enemy ships are left. To
+   choose the end, click "Make a script and edit it in the Missions tab" under "Script rules" and add a rule there: an end
+   condition (such as "Skirmish Game Complete" or "No Human Controlled Ships Remain"), then actions that name the winners ("Team X
+   Wins" or "Remaining Team Wins") and end the game ("End Game", with the winners' and losers' messages and "Show Stats Screen").
+   Original maps keep end rules in `map.json` under `victory`: the game no longer reads them, and the section says so.
 5. Under "Play", set "Computers", "Points" and "Fleet limit", then click "Save" at the top left.
 6. Click "Play in lobby". The editor switches to the Play-test tab and plays the map through the lobby with those settings (the
    lobby screen itself is skipped).
@@ -514,7 +517,8 @@ otherwise the editor makes a bare one. To give a mission scenery, make the map f
      pick an existing map from the list the Maps tab shows, for example one of your game's: the mission's own map then builds on
      it (it `extends` it), so the map you picked is not changed. Save a map you made or changed before you pick it: Create
      stays greyed out until it is saved. When the mod already has a map with the mission's id, the box shows "its map" and the
-     mission is played on that map.
+     mission is played on that map. The mission's map is marked a campaign map ("Campaign map" under "Skirmish" in the Maps tab),
+     so the skirmish lobby does not list it, even if the mission is deleted later.
    - "Your player": the name of the side you fly, for example `Navy`. It becomes the mission's first player and the human's
      start.
    - "Ending": how the mission ends, one of the game's ending templates that a mission without areas or points yet can use:
@@ -610,7 +614,7 @@ the tab says what is saved and what cannot be changed that way.
   used: type it and click "Use "..." (not in the list)" (or press Enter); a warning then says the game may not find it. The tab
   keeps the map and ship of each mod you open until you close the editor.
 - The Map list is grouped by what the game does with the map (PROVISIONAL: read in the engine's source, not yet played):
-  "Skirmish maps: your ship is used", "Other maps: your ship is used" (maps the skirmish lobby does not list), and "Missions:
+  "Skirmish maps: your ship is used", "Other maps: your ship is used" (campaign maps without a mission, which the skirmish lobby does not list), and "Missions:
   your ship replaces the one you command" (a map whose folder has a `mission.json`). The mod's own maps come first in each group. Beside the chosen map its kind is named: "Skirmish map, open: players bring their fleets", "Skirmish map with
   its own fleets", "Not a skirmish map" or "Mission".
 - A line under the pickers says what will happen (PROVISIONAL, as above). On a skirmish or other map: "A battle straight on <map>: <ship> is your ship,

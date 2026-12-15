@@ -38,13 +38,11 @@ fn every_catalogue_entry_exists_in_the_schema_and_in_one_area() {
 }
 
 #[test]
-fn origin_and_campaign_flags_follow_the_schema() {
+fn the_origin_flag_follows_the_schema() {
     let cat = Catalogue::engine();
     for e in &cat.entries {
         assert_eq!(e.engine, e.name.starts_with("OP "), "{}", e.name);
     }
-    // every Type runs on every map: the schema marks none campaign-only (engine #948; the editor's filter goes with #103)
-    assert!(cat.entries.iter().all(|e| !e.campaign_only));
     let mut q = Query::new(Role::Action);
     q.origin = OriginFilter::Engine;
     assert!(cat.search(&q).iter().all(|e| e.engine));

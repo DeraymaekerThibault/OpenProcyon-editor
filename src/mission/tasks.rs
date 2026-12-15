@@ -130,9 +130,10 @@ pub fn apply_condition_edits(project: &mut Project, id: &str, index: usize, key:
     project.apply_form(&rel, "Edit task condition", edits, typing)
 }
 
-/// Whether the required tasks end the mission (`victory` is `"objectives"`).
+/// Whether the required tasks end the mission (`victory` is `"objectives"`, or the old `"script"`, which means the same to the engine
+/// since #939).
 pub fn victory_on(mission: &Value) -> bool {
-    mdoc::victory(mission) == Some(mdoc::VICTORY_OBJECTIVES)
+    matches!(mdoc::victory(mission), Some(v) if v == mdoc::VICTORY_OBJECTIVES || v == mdoc::VICTORY_SCRIPT)
 }
 
 /// Turns `"victory": "objectives"` on or off as one undo step.
