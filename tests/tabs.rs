@@ -775,7 +775,7 @@ fn a_gun_is_picked_and_the_position_heading_and_delete_of_the_details_edit_the_m
     rig.click_text("(pick a gun)");
     rig.type_text("heavy");
     let t = texts_of(&rig);
-    assert!(t.iter().any(|x| x == "Heavy Mount") && t.iter().any(|x| x == "Gun_H (added)") && !t.iter().any(|x| x == "Gun_M"), "the filter and the groups: {t:?}");
+    assert!(t.iter().any(|x| x == "Heavy Mount (1)") && t.iter().any(|x| x == "Gun_H (added)") && !t.iter().any(|x| x == "Gun_M"), "the filter and the groups: {t:?}");
     rig.click_text("Gun_H (added)");
     assert_eq!(rig.state().ship["guns"]["Mount_2"]["gun"], "Gun_H");
     let t = texts_of(&rig);
@@ -1061,7 +1061,8 @@ fn maps_are_grouped_by_kind_and_a_mission_takes_the_ship_and_greys_out_the_lobby
     });
     rig.click_text(NO_MAP);
     let t = texts_of(&rig);
-    let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
+    // a heading reads with its count: "Missions: ... (1)"
+    let at = |s: &str| t.iter().position(|x| x == s || x.starts_with(&format!("{s} ("))).unwrap_or_else(|| panic!("no {s:?} in {t:?}"));
     // the maps where your ship is used first; the missions last
     assert!(at("Skirmish maps: your ship is used") < at("open_sea") && at("open_sea") < at("red"), "{t:?}");
     assert!(at("red") < at("Other maps: your ship is used") && at("Other maps: your ship is used") < at("mine (added)"), "{t:?}");

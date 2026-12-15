@@ -264,7 +264,7 @@ pub fn picker_with(ui: &mut egui::Ui, project: &mut Project, st: &mut State) {
     let list: Vec<crate::entity_list::Row> =
         rows.iter().map(|(id, tag, unsaved)| crate::entity_list::Row { id, tag, unsaved: *unsaved, deletable: mproject::can_delete_mission(project, id) }).collect();
     let menu = crate::entity_list::Menu { duplicate: None, delete: Some("Delete mission...") };
-    match crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), (list.len().max(1) as f32 * 22.0).min(140.0), menu) {
+    match crate::entity_list::show(ui, "mission-list", &list, &mut st.list_filter, st.mission.as_deref(), crate::entity_list::Height::Resizable(200.0), menu) {
         Some(crate::entity_list::Act::Select(id)) => acts.push(Act::Open(id)),
         Some(crate::entity_list::Act::Delete(id)) => acts.push(Act::DeleteMission(id)),
         _ => {}
@@ -359,21 +359,13 @@ fn new_mission_form(ui: &mut egui::Ui, st: &mut State, project: &Project) -> boo
         ui.label("On map").on_hover_text("The map the mission is played on: a new blank map, or an existing map (the Maps tab's list) that the mission's own map extends");
         let shown = st.new_map.clone().unwrap_or_else(|| own.clone());
         let mut open = false;
-        let (_, picked) = crate::layout::search_combo(ui, wid("new-map"), shown, 200.0, "type to filter maps", |ui, f, enter| {
+        let current = st.new_map.clone().unwrap_or_default();
+        let picker = crate::picker::Picker::new(wid("new-map")).width(200.0).hint("type to filter maps").none(&own);
+        let (_, picked) = picker.show(ui, &shown, &current, || {
             open = true;
-            if f.trim().is_empty() && ui.selectable_label(st.new_map.is_none(), &own).clicked() {
-                return Some(String::new());
-            }
             // the ids are listed once while the list is open, not read again every frame
             let maps = st.new_maps.get_or_insert_with(|| crate::map::project::list_maps(project).into_iter().map(|m| m.id).collect());
-            let f = f.trim().to_lowercase();
-            let mut chosen = None;
-            for (n, m) in maps.iter().filter(|m| **m != id && m.to_lowercase().contains(&f)).enumerate() {
-                if ui.selectable_label(st.new_map.as_deref() == Some(m.as_str()), m).clicked() || (enter && n == 0) {
-                    chosen = Some(m.clone());
-                }
-            }
-            chosen
+            maps.iter().filter(|m| **m != id).map(crate::picker::Item::new).collect()
         });
         if !open {
             st.new_maps = None;

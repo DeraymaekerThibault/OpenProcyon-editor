@@ -214,7 +214,7 @@ fn new_mount(ui: &mut egui::Ui, view: &mut ShipView) {
         let picked = view.picked_gun().to_string();
         ui.horizontal(|ui| {
             ui.label("Gun").on_hover_text("The gun fitted on the new mount (key: gun). Pick one before \"Add gun\": the game refuses a mount without a gun.");
-            if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &picked, &view.guns, &view.guns_base) {
+            if let Some(g) = super::details::gun_picker(ui, egui::Id::new("ship3d new mount gun"), &picked, &view.guns, &view.guns_base, &[]) {
                 view.new_gun = g;
             }
         });

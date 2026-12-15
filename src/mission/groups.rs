@@ -22,6 +22,7 @@ use super::refs;
 use crate::edit::Edit;
 use crate::form::model::{map_remove, rename_key};
 use crate::map::doc as mapdoc;
+use crate::picker::{Item, Picker};
 use crate::project::Project;
 
 /// What a group member is.
@@ -289,13 +290,13 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project, id: &str, error: &mut Opti
                     }
                 });
             }
-            egui::ComboBox::from_id_salt(("group_add", index)).selected_text("Add member...").show_ui(ui, |ui| {
-                for c in cands.iter().filter(|c| !ids.contains(&c.id)) {
-                    if ui.selectable_label(false, format!("{}  {:?}  {}", c.id, c.kind, c.label)).clicked() {
-                        ops.push(Op::Add(name.clone(), c.id));
-                    }
-                }
-            });
+            let free =
+                || cands.iter().filter(|c| !ids.contains(&c.id)).map(|c| Item::new(c.id.to_string()).badge(format!("{:?}  {}", c.kind, c.label)).keywords(&c.label)).collect();
+            if let (_, Some(m)) = Picker::new(egui::Id::new(("group_add", index))).hint("filter by id or name").show(ui, "Add member...", "", free)
+                && let Ok(m) = m.parse()
+            {
+                ops.push(Op::Add(name.clone(), m));
+            }
         });
     }
     if ui.button("Add group").clicked() {

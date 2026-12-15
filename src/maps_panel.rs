@@ -235,7 +235,7 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
     let id = id.clone();
     st.confirm = None;
     let Some(project) = ps.project.as_mut().filter(|_| answer == crate::delete::Answer::Delete) else { return };
-    let shown: Vec<String> = st.maps.iter().map(|m| m.id.clone()).filter(|id| crate::entity_list::passes(&st.list_filter, id)).collect();
+    let shown: Vec<String> = st.maps.iter().map(|m| m.id.clone()).filter(|id| crate::picker::passes(&st.list_filter, id)).collect();
     match maps::delete_map(project, &id) {
         Ok(files) => {
             st.maps_stale = true;
@@ -427,7 +427,7 @@ fn body(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
                     .on_hover_text("Whose ship: a player of the map (written as ships[].player)");
             });
             let ty = st.ship_type.clone().unwrap_or_default();
-            if let Some(t) = crate::mission::ships::type_picker_fixed(ui, egui::Id::new("map-ship-type"), &ty, &ship_types, 110.0) {
+            if let Some(t) = crate::mission::ships::type_picker(ui, egui::Id::new("map-ship-type"), &ty, &ship_types, Some(110.0)) {
                 st.ship_type = Some(t);
             }
             let r = crate::layout::add_unless(ui, ship_refusal.as_deref(), egui::Button::new("Ship").selected(st.ship_armed)).on_hover_text(
@@ -918,7 +918,7 @@ fn map_list(ui: &mut egui::Ui, st: &mut State, project: &mut Project) {
     // room under the list: its right-click hint (two lines when a map can be deleted), New map, Refresh and the map's line
     let height = (ui.available_height() - if list.iter().any(|r| r.deletable) { 150.0 } else { 110.0 }).max(100.0);
     let menu = crate::entity_list::Menu { duplicate: None, delete: Some("Delete map...") };
-    match crate::entity_list::show(ui, "map-list", &list, &mut st.list_filter, st.map.as_deref(), height, menu) {
+    match crate::entity_list::show(ui, "map-list", &list, &mut st.list_filter, st.map.as_deref(), crate::entity_list::Height::Fill(height), menu) {
         Some(crate::entity_list::Act::Select(id)) => st.show_map(project, &id),
         Some(crate::entity_list::Act::Delete(id)) => st.confirm = Some((id.clone(), maps::map_delete_confirm(project, &id))),
         Some(crate::entity_list::Act::Duplicate(_)) | None => {}

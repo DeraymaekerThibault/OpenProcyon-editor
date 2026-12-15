@@ -160,8 +160,8 @@ fn spec_helpers_split_and_join_the_group_unit_composite() {
     assert_eq!(sf::split_spec("Raiders, Raider One"), ("Raiders", Some("Raider One")));
     assert_eq!(sf::join_spec("Raiders", Some("Raider One")), "Raiders,Raider One");
     assert_eq!(sf::join_spec("Raiders", None), "Raiders");
-    let pool: Vec<String> = ["Gate Area", "Far Gate", "Other"].map(String::from).to_vec();
-    let hits = sf::matches(&pool, "gate", 10);
+    let pool = ["Gate Area", "Far Gate", "Other"].map(openprocyon_editor::picker::Item::new);
+    let hits: Vec<&str> = openprocyon_editor::picker::filter(&pool, "gate").iter().map(|i| i.id.as_str()).collect();
     assert_eq!(hits, ["Gate Area", "Far Gate"], "prefix matches first, case-insensitive");
 }
 
@@ -203,7 +203,7 @@ fn path_player_task_and_point_fields_offer_their_own_names() {
 }
 
 #[test]
-fn a_flag_is_free_text_with_suggestions_and_new_names_are_allowed() {
+fn a_flag_is_picked_from_the_defined_ones_and_new_names_are_allowed() {
     let mut m = mission();
     m["rules"] =
         json!([{"name": "r", "Run Once": true, "Is Active": true, "conditions": [], "actions": [{"Type": "Set Flag Action", "Flag Name": "gate open", "Boolean Value": "TRUE"}]}]);
@@ -211,15 +211,15 @@ fn a_flag_is_free_text_with_suggestions_and_new_names_are_allowed() {
     let (ty, field) = type_with(&s, true, "flag");
     let mut rig = Rig::new(json!({"Type": ty}), true, &m);
     rig.settle();
-    assert!(rig.shown(fid(&field).with("text")), "a text box, not a closed list");
-    rig.type_text(fid(&field).with("text"), "gat");
-    assert_eq!(rig.item[&field], "gat");
-    assert!(rig.shown(fid(&field).with(("sug", "gate open"))), "the defined flag is suggested while typing");
-    rig.click(fid(&field).with(("sug", "gate open")));
+    rig.click(fid(&field).with("btn"));
+    rig.0.type_text("gat");
+    assert!(rig.shown(fid(&field).with(("opt", "gate open"))), "the defined flag is offered while typing");
+    rig.click(fid(&field).with(("opt", "gate open")));
     assert_eq!(rig.item[&field], "gate open");
-    // A name nobody sets is fine: it is the author's new flag.
-    rig.click(fid(&field).with("text"));
-    rig.replace_text("brand new");
+    // A name nobody sets is fine: it is the author's new flag, typed in the filter box.
+    rig.click(fid(&field).with("btn"));
+    rig.0.type_text("brand new");
+    rig.click(fid(&field).with("typed"));
     assert_eq!(rig.item[&field], "brand new");
 }
 
@@ -232,8 +232,10 @@ fn timers_and_counters_are_free_text_too() {
         let (ty, field) = type_with(&s, c, kind);
         let mut rig = Rig::new(json!({"Type": ty}), c, &m);
         rig.settle();
-        rig.type_text(fid(&field).with("text"), "t1");
-        assert_eq!(rig.item[&field], "t1", "{kind}");
+        rig.click(fid(&field).with("btn"));
+        rig.0.type_text("t1");
+        rig.0.key(egui::Key::Enter);
+        assert_eq!(rig.item[&field], "t1", "{kind}: Enter takes a new name");
     }
 }
 
