@@ -71,6 +71,12 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind a ship has, in the order the view lists them (crew places by crew kind, the kinds a ship's crew reads).
+    pub fn on_ships() -> Vec<Kind> {
+        let fixed = [Kind::Gun, Kind::Engine, Kind::Wake, Kind::Flag, Kind::TowTower, Kind::TowTowee, Kind::Homing, Kind::Boarding];
+        fixed.into_iter().chain(CrewKind::ALL.into_iter().filter(|k| k.on_ships()).map(Kind::Crew)).collect()
+    }
+
     /// The name shown on buttons and labels.
     pub fn title(self) -> String {
         match self {
@@ -380,6 +386,15 @@ mod tests {
         assert_eq!(CrewKind::of_name("Crew_Count_3"), Some(CrewKind::Count));
         assert_eq!(CrewKind::of_name("Crew_Climb"), Some(CrewKind::Climb));
         assert_eq!(CrewKind::of_name("Gun_Crew"), None);
+    }
+
+    #[test]
+    fn the_kinds_on_ships_are_each_kind_once_and_no_race_place() {
+        let all = Kind::on_ships();
+        assert_eq!(all.len(), 14);
+        assert!(!all.contains(&Kind::Crew(CrewKind::Race)));
+        let titles: std::collections::HashSet<String> = all.iter().map(|k| k.title()).collect();
+        assert_eq!(titles.len(), all.len(), "the titles tell the kinds apart (the point list's headings)");
     }
 
     #[test]

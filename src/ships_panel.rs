@@ -213,7 +213,8 @@ pub fn retail_file(import: &Path, rel: &str) -> Result<std::rc::Rc<Value>, Strin
 const GUNS_REL: &str = "data/weapons/guns.json";
 
 /// The form's maps that have no "Add" row: a gun mount made in the form would lack its gun and arc, which the game refuses.
-pub const ADD_ELSEWHERE: &[(&str, &str)] = &[("/guns", "Add gun mounts in the 3D ship view (\"Add gun\"): a mount is placed there complete, with its gun and firing arc.")];
+pub const ADD_ELSEWHERE: &[(&str, &str)] =
+    &[("/guns", "Add gun mounts in the 3D ship view (\"Add\", with \"gun\" chosen beside it): a mount is placed there complete, with its gun and firing arc.")];
 
 /// The rows of the ship list, sorted by id and filtered by `filter` (case-insensitive part of the id). `listing` is the ids found
 /// in the overlay root (or the import alone), `entry` what the engine says the mod does, `unsaved` the relative paths of documents
@@ -747,7 +748,17 @@ pub fn sync_system(mut ps: ResMut<project_panel::State>, mut view: ResMut<ShipVi
     if link.rel.is_none() {
         return;
     }
+    let ps = &mut *ps;
     let Some(project) = &mut ps.project else { return };
+    // the last check's findings about the ship's file: the details show them by their mount (a bank of mixed guns, a bank written "3")
+    if let Some(rel) = link.rel.as_deref()
+        && ship_id_of(rel) == Some(view.ship_id.as_str())
+    {
+        let notes = project_panel::notes_for(&ps.findings, rel);
+        if view.notes != notes {
+            view.notes = notes;
+        }
+    }
     if let Some(e) = sync_view(project, &mut view, &link) {
         view.status = e;
     }
@@ -1090,7 +1101,8 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
         name_commit = name_ui(ui, st, &id, name.as_deref(), &shown);
         egui::CollapsingHeader::new("Compare").default_open(false).show(ui, |ui| compare_ui(ui, st, project, doc, &id, &ids));
         let pointer = st.focus.take();
-        fixed_guns_section(ui, &fixed, &mut st.edit_fixed);
+        let hover = "Show the fixed guns' mounts in Guns below, to change them like any other mount";
+        crate::ship_view::panel::fixed_guns_section(ui, "ship-form-fixed-guns", &fixed, &mut st.edit_fixed, "Left out of Guns below.", hover);
         // a problem that points into a fixed mount shows that mount
         let hidden: Vec<String> = match st.edit_fixed {
             true => vec![],
@@ -1173,20 +1185,6 @@ fn name_box_step(edit: &mut Option<(String, String)>, id: &str, text: String, fo
         return None;
     }
     (!escape).then(|| (id.to_string(), text))
-}
-
-/// The ship's fixed guns (mounts whose gun has a `Non-Selectable` mount type), read-only, and the switch that puts them back in the form.
-fn fixed_guns_section(ui: &mut egui::Ui, fixed: &[(String, String)], edit: &mut bool) {
-    if fixed.is_empty() {
-        return;
-    }
-    egui::CollapsingHeader::new(format!("Fixed guns ({})", fixed.len())).id_salt("ship-form-fixed-guns").default_open(false).show(ui, |ui| {
-        ui.weak("Part of the ship: their mount type is Non-Selectable, so players cannot change them in the game. Left out of Guns below.");
-        for (label, gun) in fixed {
-            ui.label(format!("{label}: {gun}"));
-        }
-    });
-    ui.checkbox(edit, "Edit fixed guns").on_hover_text("Show the fixed guns' mounts in Guns below, to change them like any other mount");
 }
 
 fn compare_ui(ui: &mut egui::Ui, st: &mut State, project: &Project, doc: &Doc, id: &str, ids: &[String]) {

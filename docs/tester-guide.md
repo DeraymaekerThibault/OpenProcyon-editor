@@ -68,16 +68,16 @@ Place the points in 3D:
 
 1. On the Ships & bases tab, with your ship selected, click "3D view" in the "Form | 3D view" switch at the top. The tab shows your hull.
 2. Orbit with right or middle drag, zoom with the wheel. Hover a layer to see its section.
-3. Click "Add gun", "Add engine", "Add wake", "Add flag", "Add tow tower", "Add tow towee" or "Add homing" (no name to type
-   first). The panel reads "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." or similar; click on
-   the hull (Esc, or the button again, stops). The point gets that free name. "Add crew place" places a crew place of the kind
-   picked in the "crew ..." list beside it, named `Crew_<kind>_1` and so on. Select a point in the list (or click it): three
+3. Choose a kind in the list beside "Add" ("gun", "engine", "wake", "flag", "tow (tower)", "tow (towee)", "homing", "boarding" or a
+   crew kind) and click "Add" (no name to type first). The panel reads "Click the hull to place a gun mount (named Mount_1, rename it after). Esc stops." or similar; click on
+   the hull (Esc, or "Add" again, stops). The point gets that free name. A crew kind ("crew walk"...) places a crew place named
+   `Crew_<kind>_1` and so on. Select a point in the list (or click it): three
    thick arrows stand out of it, labelled "starboard" (red), "forward" (green) and "up" (blue) at their tips, and the panel's
    "Arrows:" line uses the same colours as the "Starboard", "Forward" and "Up" boxes. Hover an arrow (a hand cursor and "Drag to
    move it ..."), drag it: a label shows the distance. Drag "up" to lift the point above the hull and drop it: it stays there
    (nothing pulls it back to the hull). A gun mount has a yellow "turn" ring: drag around it and the mount and its arc turn
    ("Heading" follows).
-4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. "Add gun" is greyed out (hover: "Pick
+4. Add at least two guns, an engine, a wake and a flag; the second gun is named `Mount_2`. With "gun" chosen, "Add" is greyed out (hover: "Pick
    the new mount's gun first ...") until a gun is chosen in the "Gun" list under "A new mount gets:". Before your own
    guns exist (section 3) that list has only your game's guns: pick one for now (section 4 swaps it for yours). The mount gets
    that gun, a position, a rotation and the "Firing arc (degrees)" from that box (it starts at the arc of the ship's last mount,
@@ -87,7 +87,11 @@ Place the points in 3D:
 6. Save again.
 
 Moving an engine, wake, flag or boarding point that only the model has writes the model's list of them into the ship's file, with
-the moved one at its new place. "Add boarding point" adds one to the ship's `boarding` list.
+the moved one at its new place. "Add" with "boarding" adds one to the ship's `boarding` list.
+
+The list of points is grouped by kind ("gun (2)", "engine (1)"...): fold a heading, or type in the box above the list. Untick a
+kind in the boxes above it: its points leave the view and the list. Select a point, click "Only gun" (its kind): only that kind is
+left; "Show all" brings the rest back. "Hide labels" removes the names drawn in the view (the arrows' and the hovered point's).
 
 ## 3. New bullet, then new gun
 
@@ -110,11 +114,15 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
 3. Open the "Gun" list, type part of your gun's name in its box, click your gun (it reads "(added)"). Under it: "Mount type: ..."
    and "The Arms screen offers in its place: ..." (the guns the engine offers on this ship's race), or "Fixed: cannot be swapped on
    the Arms screen." for a Non-Selectable mount type. Type another arc in "Firing arc (degrees)".
+   Above "Gun": "Bank N" in the colour the mount is drawn in, and "Same bank: ..." when other mounts share it. Give two mounts the
+   same "Weapon bank" (`Bank02`): both read "bank 2" in the list and share a colour. With "Fit on: whole bank" (the default), a
+   gun picked on one is fitted on both, as one Undo step "Fit <gun> on bank 2"; with "this mount", on that one only. Save: the
+   problems drawer warns that bank 2 mixes guns (PROVISIONAL), and the mount's details show the same warning.
 4. Rename the mount: type a new name in the "Name" box, click "Rename". Type the name of another mount instead: the panel says it
    is taken and "Rename" stays greyed out. A mount the original ship has, or one named after a point of the model, shows its
    name with the reason it cannot change. One Undo takes a rename back.
 5. Type a number in "Up" and press Enter: the point moves up. "Heading" turns the mount (its arc turns in the view).
-6. Under "A new mount gets:" choose your gun and an arc, click "Add gun", then click the hull. The new mount has its gun and arc
+6. Under "A new mount gets:" choose your gun and an arc, click "Add" (with "gun" chosen), then click the hull. The new mount has its gun and arc
    at once ("Required" lines do not show). Then click "Delete point": it goes, one Undo brings it back.
 7. The Form view's "Guns" (the key `guns`) shows the same values. It has no "Add" for mounts: in its place a line says to add gun
    mounts in the 3D ship view.
@@ -171,7 +179,7 @@ the moved one at its new place. "Add boarding point" adds one to the ship's `boa
 
 1. Ships & bases tab, "New base...": type `Fort` and check both buttons are greyed out with "not a base's name" on hover. Type
    `Base_Fort`, pick a race, click "New base from your own model (.glb)..." and pick a `.glb` you made. `Base_Fort` is selected.
-2. "3D view": your model is drawn. Pick a gun, "Add gun", click the model; "Add boarding point", click the model. Save.
+2. "3D view": your model is drawn. Pick a gun, "Add" with "gun", click the model; "Add" with "boarding", click the model. Save.
 3. Maps tab: a new map, one player ("Player" in the Add group). "Scenery...", click `Base_Fort`; click the plan without choosing
    "Belongs to" first ("nobody"): refused, nothing placed. Choose the player in "Belongs to", click the plan: placed, with an id.
    (A base with no guns may be placed for nobody: the problems list then shows the game's warning about it.)

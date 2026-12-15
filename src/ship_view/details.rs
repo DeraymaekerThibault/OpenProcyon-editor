@@ -130,22 +130,70 @@ fn name_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     }
 }
 
-/// Gun: the picker, then the chosen gun's mount type and what the Arms screen lets a player do with it.
+/// The mount's bank as the engine gives it, in the bank's colour in the view, and the other mounts of the bank; or why the engine
+/// cannot tell.
+fn bank_line(ui: &mut egui::Ui, view: &ShipView, h: &Hardpoint) {
+    let stated = view.ship.pointer(&format!("/guns/{}/bank", escape(&h.label))).is_some_and(|b| !b.is_null());
+    match view.banks() {
+        Ok(_) => {
+            let Some(bank) = view.bank_of(&h.label) else { return };
+            let mates: Vec<String> = view.bank_mates(&h.label).into_iter().filter(|m| *m != h.label).collect();
+            let how = if stated { "as the game reads it" } else { "no bank given: the weapon-panel slot the game picks" };
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(rgb(super::scene::bank_color(bank)), format!("Bank {bank}"))
+                    .on_hover_text("The mount's bank as the engine's loader gives it (authoring::effective_banks). Its gun spheres in the view have this colour.");
+                ui.weak(format!("({how})"));
+            });
+            if !mates.is_empty() {
+                ui.label(format!("Same bank: {}", mates.join(", ")));
+            }
+        }
+        Err(why) => {
+            ui.weak(format!("Bank unknown: {why}"));
+        }
+    }
+}
+
+/// The findings of the last mod check at `pointer` of the ship, in their level's colour.
+fn notes_at(ui: &mut egui::Ui, view: &ShipView, pointer: &str) {
+    for n in view.notes.iter().filter(|n| n.pointer == pointer) {
+        let colour = if n.level == openprocyon::authoring::Level::Error { crate::theme::DANGER } else { crate::theme::WARNING };
+        ui.colored_label(colour, &n.message);
+    }
+}
+
+/// Gun: the picker, fitting the gun on this mount or on its whole bank, then the chosen gun's mount type and what the Arms screen lets
+/// a player do with it.
 fn gun_row(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     let current = mount_gun(&view.ship, &h.label).unwrap_or("").to_string();
+    bank_line(ui, view, h);
+    let mates = view.bank_mates(&h.label);
+    let whole = view.whole_bank && mates.len() > 1;
     ui.horizontal(|ui| {
         let label = if current.is_empty() { egui::RichText::new("Gun *").color(crate::theme::WARNING) } else { egui::RichText::new("Gun") };
         ui.label(label).on_hover_text("The gun fitted on this mount, from the guns table (your game's and the mod's). Key: gun");
         let fits = if current.is_empty() { vec![] } else { view.swap_candidates(&current) };
         if let Some(g) = gun_picker(ui, egui::Id::new(("ship3d gun", &h.label)), &current, &view.guns, &view.guns_base, &fits) {
-            commit(view, format!("Fit {g} on {}", h.label), vec![set_gun(&h.label, &g)], false);
+            let (undo, edits) = match (whole, view.bank_of(&h.label)) {
+                (true, Some(bank)) => (format!("Fit {g} on bank {bank}"), mates.iter().map(|m| set_gun(m, &g)).collect()),
+                _ => (format!("Fit {g} on {}", h.label), vec![set_gun(&h.label, &g)]),
+            };
+            commit(view, undo, edits, false);
         }
     });
+    if mates.len() > 1 {
+        ui.horizontal(|ui| {
+            ui.label("Fit on").on_hover_text("The Arms screen swaps the gun of a whole bank at once");
+            ui.radio_value(&mut view.whole_bank, true, format!("whole bank ({} mounts)", mates.len()));
+            ui.radio_value(&mut view.whole_bank, false, "this mount");
+        });
+    }
     if current.is_empty() {
         ui.colored_label(crate::theme::WARNING, "Required: pick the gun this mount carries.");
     } else {
         gun_lines(ui, view, &current);
     }
+    notes_at(ui, view, &format!("/guns/{}/gun", escape(&h.label)));
 }
 
 /// The mount type and the swap line of `gun` on the view's ship, or that the guns table has no such gun.
@@ -201,7 +249,13 @@ fn mount_form(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
     let entry = view.ship.pointer(&ptr).cloned().unwrap_or_else(|| json!({}));
     let base = view.base.pointer(&ptr).cloned();
     let hidden: Vec<String> = DRAWN_HERE.iter().map(|s| s.to_string()).collect();
-    let mut notes = vec![];
+    // the last check's findings about the mount's own fields (a bank written "3"), under the field they name
+    let mut notes: Vec<crate::form::FieldNote> = view
+        .notes
+        .iter()
+        .filter_map(|n| Some(crate::form::FieldNote { pointer: n.pointer.strip_prefix(&ptr)?.to_string(), ..n.clone() }))
+        .filter(|n| n.pointer.starts_with('/') && n.pointer != "/gun")
+        .collect();
     if entry.get("arc_deg").is_none() && base.as_ref().and_then(|b| b.get("arc_deg")).is_none() {
         notes.push(crate::form::FieldNote {
             pointer: "/arc_deg".into(),
