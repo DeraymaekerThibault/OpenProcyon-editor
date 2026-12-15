@@ -210,11 +210,15 @@ fn pick(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String], kind
     Picker::new(id).empty(&empty).show(ui, text, current, || options.iter().map(Item::new).collect()).1
 }
 
-/// A [`Picker`] over `options` that takes a name not listed too (typed in its filter box), marked "new" beside it. Returns the
-/// name when it changed.
+/// A [`Picker`] over `options` that takes a name not listed too (typed in its filter box), marked "new" beside it; "(none)"
+/// empties it. Returns the name when it changed.
 fn free(ui: &mut egui::Ui, id: egui::Id, current: &str, options: &[String]) -> Option<String> {
     let text = if current.is_empty() { "(none)" } else { current };
-    let picked = Picker::new(id).typed("new").hint("type a name").show(ui, text, current, || options.iter().map(Item::new).collect()).1;
+    let mut picker = Picker::new(id).typed("new").hint("type a name");
+    if !current.is_empty() {
+        picker = picker.none("(none)");
+    }
+    let picked = picker.show(ui, text, current, || options.iter().map(Item::new).collect()).1;
     if !current.is_empty() && !options.iter().any(|o| o == current) {
         ui.weak("new");
     }

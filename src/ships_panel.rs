@@ -915,7 +915,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         });
     });
     // the list as it is on screen, filter included: the next selection must be one the user sees
-    let shown: Vec<String> = rows.into_iter().map(|r| r.id).filter(|id| crate::picker::passes(&st.filter, id)).collect();
+    let shown = crate::picker::filter_ids(rows.into_iter().map(|r| r.id), &st.filter);
     delete_window(ui.ctx(), st, ps, &shown);
 }
 

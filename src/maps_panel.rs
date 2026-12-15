@@ -235,7 +235,7 @@ fn delete_window(ctx: &egui::Context, st: &mut State, ps: &mut project_panel::St
     let id = id.clone();
     st.confirm = None;
     let Some(project) = ps.project.as_mut().filter(|_| answer == crate::delete::Answer::Delete) else { return };
-    let shown: Vec<String> = st.maps.iter().map(|m| m.id.clone()).filter(|id| crate::picker::passes(&st.list_filter, id)).collect();
+    let shown = crate::picker::filter_ids(st.maps.iter().map(|m| m.id.clone()), &st.list_filter);
     match maps::delete_map(project, &id) {
         Ok(files) => {
             st.maps_stale = true;

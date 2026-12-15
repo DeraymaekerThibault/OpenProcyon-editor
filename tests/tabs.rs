@@ -1043,9 +1043,9 @@ fn the_map_and_ship_pickers_filter_mark_the_mods_own_and_take_an_unknown_id_with
     assert!(t.iter().any(|x| x == "\"Ship_Scripted\" is not a ship of your game or of this mod, so the game may not find it."), "{t:?}");
     let args = playtest_panel::planned_launch(rig.state(), &m).args();
     assert!(args.windows(2).any(|w| w[0] == "--ship" && w[1] == "Ship_Scripted") && args.windows(2).any(|w| w[0] == "--map" && w[1] == "mine"), "{args:?}");
-    // Enter in the filter box takes the only match
+    // Enter in the filter box takes the id that is the typed text (case ignored), else the text as typed
     rig.click_text("Ship_Scripted");
-    rig.type_text("retail");
+    rig.type_text("ship_retail");
     rig.key(egui::Key::Enter);
     assert_eq!(rig.state().ship, "Ship_Retail");
     let _ = std::fs::remove_dir_all(&root);

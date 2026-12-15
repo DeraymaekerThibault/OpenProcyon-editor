@@ -290,8 +290,13 @@ pub fn show(ui: &mut egui::Ui, project: &mut Project, id: &str, error: &mut Opti
                     }
                 });
             }
-            let free =
-                || cands.iter().filter(|c| !ids.contains(&c.id)).map(|c| Item::new(c.id.to_string()).badge(format!("{:?}  {}", c.kind, c.label)).keywords(&c.label)).collect();
+            let free = || {
+                cands
+                    .iter()
+                    .filter(|c| !ids.contains(&c.id))
+                    .map(|c| Item::new(c.id.to_string()).badge(format!("{:?}  {}", c.kind, c.label)).keywords(format!("{:?} {}", c.kind, c.label)))
+                    .collect()
+            };
             if let (_, Some(m)) = Picker::new(egui::Id::new(("group_add", index))).hint("filter by id or name").show(ui, "Add member...", "", free)
                 && let Ok(m) = m.parse()
             {

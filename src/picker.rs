@@ -17,7 +17,7 @@ use bevy_egui::egui::{self, Color32};
 pub struct Item {
     /// What a pick returns.
     pub id: String,
-    /// The row's text: the id, with its tag in brackets ([`Item::tagged`]) or the caller's own.
+    /// The row's text: the id, with its tag in brackets ([`Item::tagged`]) or the caller's own. The filter does not match it.
     pub label: String,
     /// The heading the row is listed under; empty: no heading. Headings come in the order they first appear in the items.
     pub group: String,
@@ -81,14 +81,16 @@ pub fn rank(needle: &str, text: &str) -> Option<u8> {
     }
 }
 
-/// Whether `text` passes the filter `needle` ([`rank`]).
-pub fn passes(needle: &str, text: &str) -> bool {
-    rank(needle, text).is_some()
+/// The rank of an item: by its id, else (one step lower) by its keywords. The label is not matched: its tag ("[original]") would
+/// keep every row for a short filter.
+fn item_rank(needle: &str, item: &Item) -> Option<u8> {
+    rank(needle, &item.id).or_else(|| rank(needle, &item.keywords).filter(|_| !item.keywords.is_empty()).map(|r| r + 3))
 }
 
-/// The rank of an item: by its id, else (one step lower) by its label or keywords.
-fn item_rank(needle: &str, item: &Item) -> Option<u8> {
-    rank(needle, &item.id).or_else(|| rank(needle, &format!("{} {}", item.label, item.keywords)).map(|r| r + 3))
+/// The ids of `ids` that pass `needle`, in the order a [`Picker`] lists them (best first).
+pub fn filter_ids(ids: impl IntoIterator<Item = String>, needle: &str) -> Vec<String> {
+    let items: Vec<Item> = ids.into_iter().map(Item::new).collect();
+    filter(&items, needle).into_iter().map(|i| i.id.clone()).collect()
 }
 
 /// The items that match `needle`, best first (the order of `items` kept among equals).
@@ -177,7 +179,7 @@ impl<'a> Picker<'a> {
 
     /// A button reading `text` (weak when `current` is empty); a click opens the filter box and the rows `items` gives (asked only
     /// while open) in a popup, which a pick, Escape or a click outside closes. Enter takes the id equal to the typed text (case
-    /// ignored), else the only match, else the typed text when [`Picker::typed`]. Returns the button (for hover text) and the pick.
+    /// ignored), else the typed text when [`Picker::typed`], else the best match. Returns the button (for hover text) and the pick.
     pub fn show(self, ui: &mut egui::Ui, text: &str, current: &str, items: impl FnOnce() -> Vec<Item>) -> (egui::Response, Option<String>) {
         let id = self.id;
         let btn = button(ui, id.with("btn"), text, self.width, current.is_empty());
@@ -201,14 +203,17 @@ impl<'a> Picker<'a> {
             let typed = needle.trim();
             if crate::layout::entered(ui, &r) && !typed.is_empty() {
                 let found = filter(&items, typed);
-                out = match (found.iter().find(|i| i.id.eq_ignore_ascii_case(typed)), found.as_slice()) {
-                    (Some(i), _) | (None, [i]) => Some(i.id.clone()),
-                    _ => self.typed.map(|_| typed.to_string()),
+                // a picker that takes typed names takes the text unless an id is exactly that (a new timer "t1" is not "t10");
+                // another takes the best match
+                out = match (found.iter().find(|i| i.id.eq_ignore_ascii_case(typed)), found.first()) {
+                    (Some(i), _) => Some(i.id.clone()),
+                    _ if self.typed.is_some() => Some(typed.to_string()),
+                    (None, best) => best.map(|i| i.id.clone()),
                 };
             }
             if let Some(note) = self.typed
                 && !typed.is_empty()
-                && !items.iter().any(|i| i.id == typed)
+                && !items.iter().any(|i| i.id.eq_ignore_ascii_case(typed))
                 && row(ui, id.with("typed"), &format!("Use \"{typed}\" ({note})"), "", false).on_hover_text("A name the list does not have").clicked()
             {
                 out = Some(typed.to_string());
@@ -277,7 +282,9 @@ impl<'a> Picker<'a> {
                     let picked = if g.is_empty() {
                         all(ui)
                     } else {
-                        let header = egui::CollapsingHeader::new(format!("{g} ({})", rows.len())).id_salt(id.with(("group", g.as_str()))).default_open(true);
+                        // open while searching, under ids of their own: the headings the user folded stay folded after the search
+                        let salt = id.with(("group", g.as_str(), searching));
+                        let header = egui::CollapsingHeader::new(format!("{g} ({})", rows.len())).id_salt(salt).default_open(true);
                         header.open(searching.then_some(true)).show(ui, all).body_returned.flatten()
                     };
                     out = picked.or(out.take());
@@ -382,15 +389,16 @@ mod tests {
         assert_eq!(names(&filter(&items, "gate")), ["Gate Area", "Far Gate"]);
         assert_eq!(names(&filter(&items, "test ship")), ["Ship_Test"], "every word, in any order");
         assert_eq!(filter(&items, "").len(), 4);
-        assert!(passes("TEST", "Ship_Test") && !passes("ship frigate", "Ship_Test"));
+        assert!(rank("TEST", "Ship_Test").is_some() && rank("ship frigate", "Ship_Test").is_none());
     }
 
     #[test]
-    fn keywords_and_labels_match_after_the_id() {
+    fn keywords_match_after_the_id_and_labels_not_at_all() {
         let items = [Item::tagged("Gun_H", "added").keywords("Heavy Mount"), Item::new("Heavy_Gun")];
         assert_eq!(items[0].label, "Gun_H (added)");
         assert_eq!(names(&filter(&items, "heavy")), ["Heavy_Gun", "Gun_H"]);
-        assert_eq!(names(&filter(&items, "added")), ["Gun_H"]);
+        assert!(filter(&items, "added").is_empty(), "the label's tag is not matched");
+        assert_eq!(filter_ids(["Big_Gun".to_string(), "Gun_A".to_string()], "gun"), ["Gun_A", "Big_Gun"], "as the list shows them");
     }
 
     #[test]
@@ -457,6 +465,13 @@ mod tests {
         h.run();
         h.get_by_label("Use \"brand\" (new)").click();
         h.run();
-        assert_eq!(h.state(), &["Beta".to_string(), String::new(), "brand".to_string()]);
+        // Enter takes the typed text, not the one name it is the start of
+        h.get_by_label("(pick)").click();
+        h.run();
+        h.get_by_role(egui::accesskit::Role::TextInput).type_text("Alp");
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state(), &["Beta".to_string(), String::new(), "brand".to_string(), "Alp".to_string()]);
     }
 }
