@@ -1044,9 +1044,9 @@ pub struct SetupCheck {
 /// The setup line of the imported assets in `dir` (`None`: the system has no per-user folder), whose state is `status`. The
 /// editor never imports or writes to the import: the engine's first run does the import. `env_missing`: a `PROCYON_ASSETS` that
 /// names no folder; the game uses it all the same and finds no import, so the line is an error whatever `status` says.
-pub fn import_check(dir: Option<&Path>, status: &openprocyon::setup::Imported, env_missing: Option<&Path>) -> SetupCheck {
+pub fn import_check(dir: Option<&Path>, status: &openprocyon::authoring::Imported, env_missing: Option<&Path>) -> SetupCheck {
     use openprocyon::authoring::ENGINE_VERSION;
-    use openprocyon::setup::Imported;
+    use openprocyon::authoring::Imported;
     if let Some(v) = env_missing {
         return SetupCheck {
             ok: false,

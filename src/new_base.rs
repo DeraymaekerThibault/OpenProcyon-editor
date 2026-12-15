@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(facts.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Hull_Fort"]);
         assert!(loaded.backdrop.iter().all(|l| l.name != "Hull_Fort"));
         // ...but the model's own nodes are no points of it: they are its ship.json's
-        assert!(facts.points.is_empty() && !openprocyon::data::derive::read(&std::fs::read(&scenery).unwrap()).unwrap().points.is_empty(), "the test model has nodes");
+        assert!(facts.points.is_empty() && !openprocyon::authoring::read_model(&std::fs::read(&scenery).unwrap()).unwrap().points.is_empty(), "the test model has nodes");
         let hp = crate::ship_view::points::hardpoints(&loaded.ship, loaded.facts.as_ref());
         assert_eq!(hp.iter().map(|h| (h.label.as_str(), h.pos)).collect::<Vec<_>>(), [("Tower_1", [1.0, 2.0, 3.0])], "{hp:?}");
         // a mod with its own copy of the scenery model (but not the game's geometry.json) gives it no points either

@@ -236,8 +236,8 @@ This closes engine requirement 12.
   (`assemble` false) taking its fleets from `ships[].player`, and what a missing `start` does, are read, not played.
 - **Who decides the end:** the map's `victory` list, or `"victory": "script"` in `script.json` (a radio; the engine also reads
   `"objectives"`). The end-rule form offers the 12 condition Types `victory.rs` reads and their fields (`objects`, `Team Name`,
-  `Points`, `Exists?`, `polygon`, `Equivalence` and `Damage Percent`); the list is a copy held to the engine by a test that feeds each
-  fresh condition to `victory::Victory::from_map`. `Equivalence` is the engine's words (`Greater Than`, ...), not `>`.
+  `Points`, `Exists?`, `polygon`, `Equivalence` and `Damage Percent`); the list is a copy held to the rule schema by a test. The engine
+  no longer reads `map.json` `victory` (engine #949: end rules live in the script); the form's move to script end rules is #103. `Equivalence` is the engine's words (`Greater Than`, ...), not `>`.
 - **`script.json` and `media.json`** are opened when the mod or the import has them and created, whole, by the first edit; looking
   writes nothing. The Maps tab sums the script's rules up (count, the engine's skirmish `--check-mission` errors and warnings) and
   edits them in the Missions tab (below; UI wave 3 removed the Maps tab's own rule editor, so there is one). Not carried over yet:

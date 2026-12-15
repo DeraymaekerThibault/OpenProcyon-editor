@@ -32,7 +32,7 @@ fn a_lobby_launch_has_the_spec_and_no_map_flag() {
 #[test]
 fn only_mod_follows_the_mod_and_is_on_by_default() {
     let mut l = Launch::new(&abs("m/gates"), "gate_ambush");
-    assert_eq!(openprocyon::modding::ONLY_MOD, "--only-mod", "the engine's flag string");
+    assert_eq!(openprocyon::authoring::ONLY_MOD, "--only-mod", "the engine's flag string");
     assert_eq!(l.args(), os(&["--mod", "/m/gates", "--only-mod", "--map", "gate_ambush"]));
     l.only_mod = false;
     assert!(!l.args().contains(&"--only-mod".into()));

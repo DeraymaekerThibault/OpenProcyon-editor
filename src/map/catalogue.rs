@@ -15,7 +15,6 @@
 //!   suffix dropped (the engine drops it too);
 //! - files that do not parse, for the problems list (the engine's list skips them quietly).
 
-use super::doc;
 use openprocyon::authoring::ClassKind;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -85,17 +84,13 @@ pub fn sky_name(s: &str) -> &str {
 /// Scans `root` (an overlay folder: `maps/`, `models/`, `data/` below it). A missing folder or file is not an error: the catalogue is
 /// just smaller.
 pub fn scan(root: &Path) -> Catalogue {
-    let mut problems = Vec::new();
-    for map_dir in sorted_entries(&root.join("maps")).into_iter().filter(|p| p.is_dir()) {
-        read_json(root, &map_dir.join(doc::MAP_FILE), &mut problems);
-    }
-    for rel in openprocyon::authoring::class_tables() {
-        read_json(root, &root.join(rel), &mut problems);
-    }
+    // the engine reads every map.json, class table and ship class for the types; what does not read is a problem
+    let (types, findings) = openprocyon::authoring::scenery_types(root);
+    let mut problems: Vec<String> = findings.into_iter().map(problem).collect();
     let keys = |rel: &str, problems: &mut Vec<String>| -> BTreeSet<String> {
         read_json(root, &root.join(rel), problems).and_then(|v| v.as_object().map(|o| o.keys().cloned().collect())).unwrap_or_default()
     };
-    let mut scenery: Vec<SceneryType> = openprocyon::authoring::scenery_types(root)
+    let mut scenery: Vec<SceneryType> = types
         .into_iter()
         .map(|t| SceneryType {
             class_kind: Some(t.class_kind),
@@ -168,6 +163,11 @@ fn glb_under_scenery(dir: &Path, inside: bool, out: &mut BTreeSet<String>) {
 }
 
 /// A missing file is `None` without a problem; a file that does not parse is `None` with one.
+/// A finding of the engine's scan as a line of [`Catalogue::problems`]: the file (relative) and the loader's reason.
+fn problem(f: openprocyon::authoring::Finding) -> String {
+    if f.file.is_empty() { f.message } else { format!("{}: {}", f.file, f.message) }
+}
+
 fn read_json(root: &Path, file: &Path, problems: &mut Vec<String>) -> Option<Value> {
     let text = std::fs::read_to_string(file).ok()?;
     match serde_json::from_str(&text) {

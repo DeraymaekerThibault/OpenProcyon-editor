@@ -76,7 +76,7 @@ pub struct Launch {
     pub shot: Option<Shot>,
     /// Play the map through the skirmish lobby (`--lobby`) instead of straight into the battle (`--map`).
     pub lobby: Option<Lobby>,
-    /// `--only-mod` (the engine's `modding::ONLY_MOD`): the game loads this mod and none of the player's installed mods, so a run is
+    /// `--only-mod` (the engine's `authoring::ONLY_MOD`): the game loads this mod and none of the player's installed mods, so a run is
     /// of this mod alone. On by default.
     pub only_mod: bool,
     /// Campaign mission N (`--mission N`, which the engine turns into the map `missionNN`, `lib.rs:282`); replaces `--map`. Not with a lobby.
@@ -124,7 +124,7 @@ impl Launch {
     pub fn args(&self) -> Vec<OsString> {
         let mut a: Vec<OsString> = vec!["--mod".into(), self.mod_dir.clone().into()];
         if self.only_mod {
-            a.push(openprocyon::modding::ONLY_MOD.into());
+            a.push(openprocyon::authoring::ONLY_MOD.into());
         }
         if let Some(lobby) = &self.lobby {
             a.extend(["--lobby".into(), lobby.spec(&self.map, self.ship.as_deref()).into()]);

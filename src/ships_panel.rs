@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::{ResMut, Resource};
 use bevy_egui::egui;
-use openprocyon::authoring::{ClassRole, ModEntry, SceneryKind, read_merged, read_resolved};
-use openprocyon::data::derive;
+use openprocyon::authoring::{ClassRole, Facts, ModEntry, SceneryKind, read_merged, read_model, read_resolved};
 use serde_json::{Value, json};
 
 use crate::compare;
@@ -202,7 +201,7 @@ pub fn retail_file(import: &Path, rel: &str) -> Result<std::rc::Rc<Value>, Strin
         match f.get(&key) {
             Some((t, v)) if *t == stamp => v.clone(),
             _ => {
-                let v = read_merged(import, rel).map(std::rc::Rc::new).map_err(|e| e.to_string());
+                let v = read_merged(import, rel).map(std::rc::Rc::new).map_err(String::from);
                 f.insert(key, (stamp, v.clone()));
                 v
             }
@@ -321,7 +320,7 @@ pub fn new_ship_from_glb(project: &mut Project, id: &str, glb: &Path, race: &str
         return Err(why.into());
     }
     let bytes = std::fs::read(glb).map_err(|e| format!("{}: {e}", glb.display()))?;
-    if derive::read(&bytes).is_none() {
+    if read_model(&bytes).is_none() {
         return Err(format!("{}: not a readable binary glTF", glb.display()));
     }
     if let Some(import) = &project.import
@@ -368,7 +367,7 @@ pub(crate) fn with_loader_core_hp(id: &str, model: &[u8], model_rel: &str, mut s
         // the error names the scratch folder, which the player never chose: show the path from it, `ships/<id>/...`
         .and_then(|()| {
             openprocyon::authoring::resolved_ship(&dir, id).map_err(|e| {
-                let e = e.to_string().replace(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), "");
+                let e = e.message.replace(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), "");
                 format!("the game cannot load your model as a ship: {e}")
             })
         });
@@ -577,9 +576,9 @@ pub fn loaded_from_project(project: &Project, id: &str) -> Result<Loaded, String
 /// the class), the view falls back to the drawn model's parts as layers, so there is still something to look at. A geometry the
 /// class has (its `geometry` names one, or its folder holds a `geometry.json`) that the engine cannot read is the engine's error.
 fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String> {
-    let read = |p: &PathBuf| -> Result<derive::Facts, String> {
+    let read = |p: &PathBuf| -> Result<Facts, String> {
         let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        derive::read(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))
+        read_model(&bytes).ok_or_else(|| format!("{}: not a readable binary glTF", p.display()))
     };
     let (drawn, points) = model_files(roots, id, ship);
     let same = points.is_some() && points == drawn;
@@ -593,7 +592,7 @@ fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String
     };
     let mut engine = Err(String::new());
     for r in roots {
-        engine = openprocyon::authoring::class_geometry(r, id, ship);
+        engine = openprocyon::authoring::class_geometry(r, id, ship).map_err(String::from);
         if engine.is_ok() {
             break;
         }
@@ -606,9 +605,9 @@ fn loaded_from(roots: &[&Path], id: &str, ship: &Value) -> Result<Loaded, String
     let (facts, backdrop) = match (engine, model_layers) {
         (Some(g), drawn) => {
             let backdrop = drawn.unwrap_or_default().into_iter().filter(|m| !g.layers.iter().any(|l| l.name == m.name)).collect();
-            (Some(derive::Facts { layers: g.layers, points: model_points }), backdrop)
+            (Some(Facts { layers: g.layers, points: model_points }), backdrop)
         }
-        (None, Some(layers)) => (Some(derive::Facts { layers, points: model_points }), vec![]),
+        (None, Some(layers)) => (Some(Facts { layers, points: model_points }), vec![]),
         (None, None) => (None, vec![]),
     };
     Ok(Loaded { ship_id: id.to_string(), ship: ship.clone(), glb: drawn.or(points), facts, backdrop })
@@ -710,7 +709,7 @@ pub fn load_by_id(project: Option<&mut Project>, import: Option<&Path>, id: &str
         }
         None => {
             let import = import.filter(|i| i.join(ship_rel(id)).is_file()).ok_or_else(|| format!("no ship '{id}' in the import (open a mod to look in it too)"))?;
-            let ship = read_merged(import, &ship_rel(id)).map_err(|e| e.to_string())?;
+            let ship = read_merged(import, &ship_rel(id)).map_err(String::from)?;
             let loaded = loaded_from(&[import], id, &ship)?;
             view.status = format!("{id} from your game ({})", crate::ship_view::layers_summary(loaded.facts.as_ref(), &loaded.backdrop));
             view.set(loaded);

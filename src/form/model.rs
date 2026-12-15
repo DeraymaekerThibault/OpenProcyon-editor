@@ -581,7 +581,8 @@ mod tests {
         let damage = bullets.at("/B/damage").unwrap();
         assert!(matches!(&damage.kind, Kind::Map { value, .. } if matches!(&value.kind, Kind::Array { items: Some(i), .. } if matches!(i.kind, Kind::Number(_)))));
         assert!(matches!(&bullets.at("/B/impact_snd").unwrap().kind, Kind::Map { .. }));
-        assert!(matches!(bullets.at("/B/blast").unwrap().kind, Kind::Any), "a schema with no type is raw JSON");
+        assert!(bullets.at("/B/blast").is_some());
+        assert!(matches!(Node::from_schema(&json!({"description": "anything"})).kind, Kind::Any), "a schema with no type is raw JSON");
         let crew = node("crew_nodes.schema.json");
         assert!(matches!(&crew.kind, Kind::Map { value, .. } if array_of_objects(value)));
         let m = node("mod.schema.json");

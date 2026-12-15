@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use openprocyon::authoring::{ENGINE_VERSION, ModEntry, ModReport, read_merged, to_json_string};
-use openprocyon::modding::{MOD_FORMAT, parse_version};
+use openprocyon::authoring::{MOD_FORMAT, parse_version};
 use serde_json::{Value, json};
 
 use crate::edit::{self, Edit};
@@ -399,7 +399,7 @@ impl Project {
     }
 
     /// `mod.json` `game_version` newer than this editor's engine, or `format` higher than the engine reads (the engine's
-    /// `modding::parse_version` and `MOD_FORMAT`, read as leniently as the engine: a wrong type counts as absent). `None`: neither.
+    /// `authoring::parse_version` and `MOD_FORMAT`, read as leniently as the engine: a wrong type counts as absent). `None`: neither.
     pub fn too_new(&self) -> Option<TooNew> {
         let meta = &self.doc("mod.json")?.edited;
         let made = meta.get("game_version").and_then(Value::as_str).filter(|v| matches!((parse_version(v), parse_version(ENGINE_VERSION)), (Some(m), Some(e)) if m > e));
@@ -548,7 +548,7 @@ impl Project {
             return Err(format!("{rel}: exists already"));
         }
         let base = match parent {
-            Some(p) => below_extends(&self.root, rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {e}"))?, &Value::Null),
+            Some(p) => below_extends(&self.root, rel, p, read_merged(&self.root, &parent_rel(rel, p)).map_err(|e| format!("{rel}: parent '{p}': {}", e.message))?, &Value::Null),
             None => Value::Null,
         };
         let edited = if parent.is_some() { base.clone() } else { initial };

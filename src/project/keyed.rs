@@ -184,7 +184,7 @@ fn entry_diff(base: &Map<String, Value>, edited: &Map<String, Value>, path: &mut
 /// never merges itself. For maps and scripts only: the engine reads the asset tree only for a ship class's folder files, so none is
 /// given (a folder that does not exist).
 pub fn engine_extend(rel: &str, parent: &Value, diff: &Value) -> Result<(Value, Vec<String>), String> {
-    openprocyon::authoring::extend(std::path::Path::new("/nonexistent"), rel, parent.clone(), diff)
+    openprocyon::authoring::extend(std::path::Path::new("/nonexistent"), rel, parent.clone(), diff).map_err(String::from)
 }
 
 /// The pointer of the list `key` at the top of a file (`objects` is `/objects`).

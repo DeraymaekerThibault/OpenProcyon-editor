@@ -8,7 +8,7 @@ pub const MAX: usize = 8;
 
 /// The list's file, when the system has a per-user folder.
 pub fn file() -> Option<PathBuf> {
-    openprocyon::campaign::user_dir().map(|d| d.join("editor").join("recent.json"))
+    openprocyon::authoring::user_dir().map(|d| d.join("editor").join("recent.json"))
 }
 
 /// The folders in `file`, newest first; empty when it is missing or unreadable (the list is a convenience, never an error).

@@ -142,7 +142,7 @@ fn scenario_a_new_mortar_on_a_duplicated_armed_asteroid_placed_with_an_owner_loa
     let map = read_map(&game, "scenario").unwrap();
     let object = &map["objects"][placed];
     assert_eq!((object["type"].as_str(), object["player"].as_i64()), (Some(id.as_str()), Some(0)), "placed, owned by player 0");
-    let t = scenery_types(&game).into_iter().find(|t| t.name == id).expect("the engine lists the placed type");
+    let t = scenery_types(&game).0.into_iter().find(|t| t.name == id).expect("the engine lists the placed type");
     assert_eq!((t.kind, t.takes_owner, t.armed), (SceneryKind::Asteroid, true, true));
     assert!(t.has_collision && t.has_origin, "the original's collision and scene origin, inherited: {:?}", t.tables);
     let class = read_merged(&game, &ship_rel(&id)).unwrap();
@@ -228,7 +228,9 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     speech::add_entry(&mut p, mid, MediaTable::Messages, "flagship_lost").unwrap();
     speech::set_field(&mut p, mid, MediaTable::Messages, "flagship_lost", None, Some(json!("The flagship is lost."))).unwrap();
     rules::add_item(&mut p, &t, r, false, sf::new_item(schema.find(false, "End Game").expect("a Type of the rule schema"))).unwrap();
-    p.apply_form(&rel, "Edit action", vec![Edit::set(field(false, "Loser - Custom Message String ID"), json!("flagship_lost"))], false).unwrap();
+    // the engine reads both messages (#103): the winner's is the same entry here
+    let message = |side: &str| Edit::set(field(false, &format!("{side} - Custom Message String ID")), json!("flagship_lost"));
+    p.apply_form(&rel, "Edit action", vec![message("Winner"), message("Loser")], false).unwrap();
 
     // 3. Save
     let report = p.save();
@@ -285,7 +287,7 @@ fn scenario_a_new_ship_used_in_a_new_mission_checks_and_loads_in_the_engine() {
     assert!(listed.iter().any(|c| c.id == mid), "{:?}", listed.iter().map(|c| &c.id).collect::<Vec<_>>());
     let mission = read("mission");
     let mut placed = mission["ships"].as_array().cloned().unwrap_or_default();
-    let flown = openprocyon::campaign::human_ship(&mut placed, &mission["player_start"], None);
+    let flown = openprocyon::authoring::human_ship(&mut placed, &mission["player_start"], None);
     let ship = placed.iter().find(|s| s["id"].as_i64() == Some(flown)).expect("a ship of the mission");
     assert_eq!((ship["type"].as_str(), ship["group"].as_str(), ship["name"].as_str()), (Some(id.as_str()), Some("Navy"), Some(ship_name.as_str())), "{mission}");
     let class = resolved_ship(&game, &id).unwrap();

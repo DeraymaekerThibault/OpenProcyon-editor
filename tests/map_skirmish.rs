@@ -1,7 +1,7 @@
 //! The skirmish section (T10) on synthetic data made here: what the lobby checklist says, the end rules, a script and media created
 //! on first use and saved as the project saves them, and the engine's own answer to "does a map built only in the editor list in the
-//! lobby": the engine's skirmish list (`menu::skirmish_maps`, read in a child process that has the mod's overlay as its assets) and its
-//! end-rule reader (`victory::Victory::from_map`), plus `--check-mod` as a library call.
+//! lobby": the engine's skirmish list (`menu::skirmish_maps`, read in a child process that has the mod's overlay as its assets), plus
+//! `--check-mod` as a library call.
 
 mod common;
 
@@ -82,16 +82,8 @@ fn the_victory_types_are_the_ones_the_engine_reads_and_the_rule_schema_has() {
     for t in VICTORY_TYPES {
         let def = types.iter().find(|d| d["name"] == t.name).unwrap_or_else(|| panic!("the rule schema has no '{}'", t.name));
         assert_eq!(def["role"], "condition", "{}", t.name);
-        // the engine's end-rule reader takes the condition the form makes
-        let rule = json!({"victory": [{"name": "r", "if": [sk::new_condition(t.name, &map)]}]});
-        assert!(openprocyon::victory::Victory::from_map(&rule, vec![]).is_some(), "the engine does not read a fresh '{}'", t.name);
-    }
-    // and refuses what the form does not offer
-    let other = json!({"victory": [{"name": "r", "if": [{"Type": "Timer Condition"}]}]});
-    assert!(openprocyon::victory::Victory::from_map(&other, vec![]).is_none());
-    // the five the schema itself marks as the victory reader's are all offered
-    for d in types.iter().filter(|d| d["handler"] == "victory") {
-        assert!(VICTORY_TYPES.iter().any(|t| d["name"] == t.name), "{} is a victory-handler Type the form does not offer", d["name"]);
+        // the form makes a condition of the Type (the engine reads end rules only from scripts now, #103)
+        assert_eq!(sk::new_condition(t.name, &map)["Type"], t.name);
     }
     for name in sk::STORED_ONLY {
         assert!(types.iter().any(|d| d["name"] == *name && d["role"] == "action"), "{name} is no action of the rule schema");
@@ -101,8 +93,8 @@ fn the_victory_types_are_the_ones_the_engine_reads_and_the_rule_schema_has() {
         assert!(openprocyon_editor::mission::rules_view::stored_only_note(false, name).is_none());
     }
     assert!(openprocyon_editor::mission::rules_view::stored_only_note(true, "Timer Condition").is_none());
-    let campaign = sk::campaign_only_types();
-    assert!(campaign.contains("Goto Next Level") || !campaign.is_empty(), "the schema marks campaign-only Types");
+    // every Type runs on every map: the schema marks none campaign-only (engine #948)
+    assert!(sk::campaign_only_types().is_empty());
 }
 
 // ---- the checklist ----
@@ -112,10 +104,9 @@ fn the_checklist_says_why_a_map_does_not_list() {
     let mut map = doc::new_map("m");
     let list = sk::checklist(&map);
     let failing = |m: &Value| sk::checklist(m).into_iter().filter(|c| !c.ok).map(|c| c.text).collect::<Vec<_>>();
-    assert!(list.iter().any(|c| !c.ok && c.text.contains("skirmish")));
+    // the lobby lists every map that is no campaign map (engine #967: `skirmish` is no longer read; the editor's toggle goes with #103)
+    assert!(list.iter().any(|c| c.ok && c.text.contains("skirmish")));
     assert!(!sk::lists_and_starts(&map));
-    assert!(failing(&map).iter().any(|t| t.contains("no players")), "said before the map is listed too: {:?}", failing(&map));
-    map["skirmish"] = json!(true);
     assert!(failing(&map).iter().any(|t| t.contains("no players")), "{:?}", failing(&map));
     map["players"] = json!([doc::new_player("A", 0, [0.0, 0.0, 0.0])]);
     map["players"][0]["playable"] = json!(true);
@@ -165,9 +156,6 @@ fn a_map_built_only_in_the_editor_passes_the_checklist_the_mod_check_and_the_eng
     let map = map_of(&p, "duel").clone();
     assert!(sk::lists_and_starts(&map), "{:?}", sk::checklist(&map));
     assert!(sk::checklist(&map).iter().all(|c| c.ok), "{:?}", sk::checklist(&map));
-    // the engine reads the end rule the form wrote
-    let teams = vec![("Team A".to_string(), vec![]), ("Team B".to_string(), vec![])];
-    assert!(openprocyon::victory::Victory::from_map(&map, teams).is_some());
     save(&mut p);
     // `--check-mod` as a library call: no errors in this mod
     let found = authoring::check_mod(&m, Some(&assets));
@@ -178,13 +166,6 @@ fn a_map_built_only_in_the_editor_passes_the_checklist_the_mod_check_and_the_eng
     let row = rows.iter().find(|r| r[0] == "duel").unwrap_or_else(|| panic!("the lobby does not list duel: {rows:?}"));
     assert_eq!((row[1].as_str(), row[2].as_bool(), row[3].as_u64()), (Some("duel"), Some(true), Some(2)), "id, name, open, playable players: {row}");
     assert!(rows.iter().any(|r| r[0] == "red"), "the retail one is listed too");
-    // a map without the flag is not
-    let mut q = open(&assets, &m);
-    open_map(&mut q, "duel").unwrap();
-    sk::set_skirmish(&mut q, "duel", false).unwrap();
-    save(&mut q);
-    let rows = engine_lobby_rows(&root, &assets, &m);
-    assert!(!rows.iter().any(|r| r[0] == "duel"), "{rows:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -238,9 +219,6 @@ fn end_rules_are_edited_through_the_project_and_undo_follows() {
     assert_eq!(rule["if"][2]["objects"], json!([12, 14, "Convoy"]));
     assert_eq!(rule["if"][1], json!({"Type": "Team has X points", "Team Name": "T1", "Points": 250}));
     assert_eq!((doc::victory_end(rule, true), doc::victory_end(rule, false)), (Some("IDGS_WIN"), Some("IDGS_LOSE")));
-    // the engine reads all of it, groups named by the script included
-    let groups = json!({"Convoy": [20, 21]});
-    assert!(openprocyon::victory::Victory::from_map_in(map_of(&p, "red"), vec![], &groups).is_some());
     // a condition's Type changed makes it new; an unknown Type is refused
     sk::set_condition_kind(&mut p, "red", 1, 2, "Enter Volume").unwrap();
     assert!(map_of(&p, "red")["victory"][1]["if"][2]["polygon"].as_array().unwrap().len() >= 3);
@@ -335,22 +313,6 @@ fn script_and_media_are_created_on_first_use_and_nothing_before() {
 
 fn media_entries(media: &Value, t: MediaTable) -> Vec<String> {
     sk::media_entries(media, t).into_iter().map(|(k, _)| k.to_string()).collect()
-}
-
-#[test]
-fn a_campaign_only_type_is_an_error_of_the_engines_skirmish_check() {
-    let (root, assets, m) = setup("campaign");
-    let mut p = open(&assets, &m);
-    open_map(&mut p, "red").unwrap();
-    let campaign = sk::campaign_only_types();
-    let name = campaign.iter().next().expect("the engine marks some Types campaign-only").clone();
-    let rule = sk::add_rule(&mut p, "red").unwrap();
-    let is_cond = rule_schema()["types"].as_array().unwrap().iter().find(|t| t["name"] == name.as_str()).unwrap()["role"] == "condition";
-    sk::add_item(&mut p, "red", rule, is_cond, json!({"Type": name})).unwrap();
-    let script = sk::script_of(&p, "red").unwrap();
-    let found = sk::check_script(&p, "red", script, map_of(&p, "red"), &Value::Null);
-    assert!(found.iter().any(|f| f.level == Level::Error && f.message.contains("campaign-only")), "{found:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -74,7 +74,7 @@ pub fn human_ship(mission: &Value) -> HumanShip {
         return HumanShip::StandIn;
     }
     let n = ships.len();
-    let id = openprocyon::campaign::human_ship(&mut ships, &mission[mdoc::KEY_PLAYER_START], None);
+    let id = openprocyon::authoring::human_ship(&mut ships, &mission[mdoc::KEY_PLAYER_START], None);
     if ships.len() > n {
         return HumanShip::StandIn; // the engine pushed its stand-in
     }

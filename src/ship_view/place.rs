@@ -7,7 +7,7 @@
 use super::coords::pos_value;
 use super::points::{CrewKind, Hardpoint, Kind, Source, hardpoints};
 use crate::edit::{Edit, escape};
-use openprocyon::data::derive::Facts;
+use openprocyon::authoring::Facts;
 use serde_json::{Value, json};
 
 /// The edits that put `hp` at `new_pos` (game axes). One drag is one call, so one undo step. `new_mount` is the gun and firing arc
@@ -232,7 +232,7 @@ pub fn free_name(ship: &Value, facts: Option<&Facts>, kind: Kind) -> String {
 const INHERITED_MOUNT: &str = "The ship this one is based on (your game's original, or the ship it extends) has this mount. A mod cannot take a mount away, so it can be changed here but not renamed or deleted.";
 
 /// The model's point of `kind` named `label` (the engine matches gun mounts with the case ignored), if any.
-fn model_node<'a>(facts: Option<&'a Facts>, kind: Kind, label: &str) -> Option<&'a openprocyon::data::derive::Point> {
+fn model_node<'a>(facts: Option<&'a Facts>, kind: Kind, label: &str) -> Option<&'a openprocyon::authoring::Point> {
     let model_kind = match kind {
         Kind::Gun => "GunPlacement",
         Kind::Engine => "EnginePortPlacement",

@@ -43,13 +43,9 @@ fn origin_and_campaign_flags_follow_the_schema() {
     for e in &cat.entries {
         assert_eq!(e.engine, e.name.starts_with("OP "), "{}", e.name);
     }
-    assert!(cat.entries.iter().any(|e| e.campaign_only));
+    // every Type runs on every map: the schema marks none campaign-only (engine #948; the editor's filter goes with #103)
+    assert!(cat.entries.iter().all(|e| !e.campaign_only));
     let mut q = Query::new(Role::Action);
-    let all = cat.search(&q).len();
-    q.campaign_only = false;
-    assert!(cat.search(&q).iter().all(|e| !e.campaign_only));
-    assert!(cat.search(&q).len() < all);
-    q.campaign_only = true;
     q.origin = OriginFilter::Engine;
     assert!(cat.search(&q).iter().all(|e| e.engine));
 }

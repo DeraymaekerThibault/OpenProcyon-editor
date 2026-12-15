@@ -1,7 +1,7 @@
 //! A plain binary-glTF reader for scenery (docs/phase4.md P7, work item T9): the triangles of a model, node transforms applied, in the
 //! glTF axes the engine's loader also keeps (Bevy's axes), with the material's base colour per vertex. Pure and tested headless.
 //!
-//! The engine's `data::derive::read` is for ships (it reads hardpoint nodes and hit layers); a map's scenery needs only the shape.
+//! The engine's `authoring::read_model` is for ships (it reads hardpoint nodes and hit layers); a map's scenery needs only the shape.
 //! PROVISIONAL: triangle lists only (strips, fans, lines and points are skipped and counted), float positions only (no quantised or
 //! Draco-compressed meshes), the first buffer is the file's own BIN chunk (no external or data-URI buffers), no textures, no skins.
 

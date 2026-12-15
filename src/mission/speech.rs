@@ -174,7 +174,7 @@ pub fn sound_seconds(path: &Path) -> Result<f64, String> {
     {
         return r.clone();
     }
-    let r = openprocyon::authoring::sound_duration(path);
+    let r = openprocyon::authoring::sound_duration(path).map_err(String::from);
     if let Ok(mut c) = cache.lock() {
         c.insert(path.to_path_buf(), (stamp.0, stamp.1, r.clone()));
     }

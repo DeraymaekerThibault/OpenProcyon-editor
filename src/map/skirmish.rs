@@ -20,7 +20,7 @@
 
 use bevy::prelude::Resource;
 use bevy_egui::egui;
-use openprocyon::rules::schema::Equivalence;
+use openprocyon::authoring::Equivalence;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 

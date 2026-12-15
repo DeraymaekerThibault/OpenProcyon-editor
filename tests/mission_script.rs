@@ -1,11 +1,9 @@
 //! A skirmish map's `script.json` edited in the Missions tab (docs/phase4.md P8, "Not done" closed): the tab picks the map's rules
 //! file as the engine does (`rules::cli::rules_file`), its groups, paths and rules land in `script.json`, the group members are the
-//! map's own ships and objects, campaign-only Types are left out of the Add menus, a mission cannot be made over a script, and a rule
+//! map's own ships and objects, a mission cannot be made over a script, and a rule
 //! add or delete on a script that extends another is held to the engine's keyed merge. Synthetic data made here, no game content.
 
-use openprocyon::authoring::rule_schema;
 use openprocyon_editor::map::skirmish as sk;
-use openprocyon_editor::mission::catalogue::{Catalogue, MenuState, Role};
 use openprocyon_editor::mission::geometry::{self, Kind};
 use openprocyon_editor::mission::{groups, project as mp};
 use openprocyon_editor::project::Project;
@@ -113,25 +111,6 @@ fn no_mission_is_made_over_a_script() {
     assert!(e.contains("skirmish script"), "{e}");
     assert!(p.dirty_rels().is_empty());
     let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_add_menus_of_a_script_leave_out_campaign_only_types() {
-    let cat = Catalogue::engine();
-    let campaign: Vec<String> = rule_schema()["types"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|t| t["campaign_only"] == true && t["role"] == "action")
-        .map(|t| t["name"].as_str().unwrap().to_string())
-        .collect();
-    assert!(!campaign.is_empty(), "the engine marks some actions campaign-only");
-    let listed = |st: MenuState| cat.search(&st.query).iter().map(|e| e.name.clone()).collect::<Vec<String>>();
-    let mission = listed(MenuState::new(Role::Action).without_campaign_only(false));
-    let script = listed(MenuState::new(Role::Action).without_campaign_only(true));
-    assert!(campaign.iter().all(|c| mission.contains(c)));
-    assert!(campaign.iter().all(|c| !script.contains(c)));
-    assert_eq!(mission.len() - script.len(), campaign.len());
 }
 
 #[test]

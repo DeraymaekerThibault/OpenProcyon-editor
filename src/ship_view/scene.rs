@@ -16,7 +16,7 @@ use bevy::camera::Viewport;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
-use openprocyon::data::derive::{Facts, Layer};
+use openprocyon::authoring::{Facts, Layer};
 
 /// Registers the resources and systems of the view. The `Camera3d` draws below egui's camera (lower `order`), so egui stays on top.
 pub fn plugin(app: &mut App) {
