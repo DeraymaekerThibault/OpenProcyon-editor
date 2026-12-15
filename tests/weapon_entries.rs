@@ -253,3 +253,28 @@ fn removing_an_inherited_key_saves_unset_and_the_check_stays_clean() {
     drop(p);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// How a bullet splits into another, in the Used by and Delete lists (the engine's `WeaponUseKind::Cluster`): its own cluster list,
+/// the list of the bullet it is based on, or a Nova mortar's split, which its `kind` implies with no list.
+#[test]
+fn a_cluster_child_says_which_list_or_kind_splits_into_it() {
+    let (root, base, m) = world("cluster");
+    let mut splitting = bullet();
+    splitting["cluster"] = json!([{"bullet": "B_Child"}]);
+    let mut nova = bullet();
+    nova["kind"] = json!("NovaMortar");
+    put(
+        &m,
+        "data/weapons/bullets.json",
+        &json!({"B_Child": {"extends": "B"}, "Bullet_NovaMortar_Secondary": {"extends": "B"}, "B_Split": splitting, "B_Split_Copy": {"extends": "B_Split"}, "B_Nova": nova}),
+    );
+    let mut p = Project::open(&m, Some(base.clone())).unwrap();
+    p.open_doc(Table::Bullets.rel()).unwrap();
+    assert_eq!(
+        w::users(&p, Table::Bullets, "B_Child"),
+        ["Bullet B_Split splits into it (its cluster list)", "Bullet B_Split_Copy splits into it (the cluster list of the bullet it is based on)"]
+    );
+    assert_eq!(w::users(&p, Table::Bullets, "Bullet_NovaMortar_Secondary"), ["Bullet B_Nova splits into it (its kind NovaMortar, which has no cluster list)"]);
+    drop(p);
+    let _ = std::fs::remove_dir_all(&root);
+}

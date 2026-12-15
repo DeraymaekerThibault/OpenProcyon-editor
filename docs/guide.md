@@ -312,14 +312,29 @@ base it on; it lists only entries that would not make a circle.
    mean where the game's description has it.
 5. Click "Save".
 
+Some fields are OpenProcyon's own, not the original game's (hover a field: it says so): a gun's "Icon", "Name", "Lob cursor" and
+"Lob marker", a beam; a bullet's "Cluster", "Detonate on click", "Gravity well" and "Repair". Left out, the game fills some in: a
+gun's icon and name come from its name, its lob cursor and marker from its bullet. The form shows the value the game will use, for
+example `WeaponBar_GunIcon_Cannon_Heavy (filled in from the gun name)`; "Set" writes it so you can change it. A gun based on another
+takes that gun's icon whatever its own name, and keeps its own name on the Arms screen.
+
+### A shell that splits (cluster)
+
+A bullet's "Cluster" list makes its shell split in flight, one item per split. In the bullet's form, click "Show all fields", open
+"Cluster" and click "Add item". In the new item set "Child bullet" (the bullet it splits into), then the others you need:
+"Children" (how many), "Spread shape" and "Spread angle", and "When": `apex` (the top of the arc), "Time" (seconds of flight) or
+"Distance" (from the aim point), picked in its list. The engine's `mods/canister-shot` is an example: a bullet based on the heavy
+cannonball that bursts after one second into a level fan of seven light ones, and a gun based on the heavy cannon that fires it.
+A bullet's "Used by" (under its name) lists the bullets that split into it, a Nova mortar's own split included.
+
 ### Delete a gun or bullet
 
 A gun or bullet only your mod has (tagged "[added]") has "Delete gun..." (or "Delete bullet...") at the top of its form, and in the
 list's right-click menu. While anything still uses it, the editor does not delete it and lists what does (the game's own list, with
 your unsaved changes, new ships and maps not saved yet included): the ships whose mounts fit the gun, the missions that offer it on the Arms screen, the computer captains' gun
 list (`data/ai/weapons.json`), the guns that fire the bullet (also through the gun they are based on), the maps that lay the bullet
-as a mine, the missions and skirmish scripts that lay it with a "Place Mines" action or whose dragons breathe it, and the entries
-based on it. Change those first. A
+as a mine, the missions and skirmish scripts that lay it with a "Place Mines" action or whose dragons breathe it, the bullets that
+split into it, and the entries based on it. The same list is under the entry's name ("Used by"). Change those first. A
 delete is one step: Undo brings the entry back. Original guns and bullets cannot be deleted; "Revert ... to original" takes your
 change of them back.
 

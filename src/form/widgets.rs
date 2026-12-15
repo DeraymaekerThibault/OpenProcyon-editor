@@ -41,6 +41,10 @@ pub struct FormCtx<'a> {
     /// The document can remove a key its `base` has (an `extends` file: the project writes the key in `unset`), so an inherited map
     /// entry has Remove too. `false`: an inherited entry can be neither renamed nor removed (a merged table's entry).
     pub removes_inherited: bool,
+    /// What the engine fills in for keys the document leaves out (the schema's `x-default-from`), as `(JSON pointer, value)`: the
+    /// caller asks the engine (a gun's icon from its name, its lob cursor from its bullet). An unset field listed here shows that value
+    /// and Set writes it; one not listed says only that the engine fills it in.
+    pub derived: &'a [(String, Value)],
 }
 
 /// A string field that is picked from `options`: `pattern` is a JSON pointer in which `*` stands for any one key or index
@@ -73,10 +77,14 @@ enum Slot<'a> {
     Entry(&'a str, &'a str),
     /// An element of a list (parent pointer, index): move and remove.
     Item(&'a str, usize),
+    /// An element of a list's fixed first part (`prefixItems`): it keeps its place, so it has no buttons of its own.
+    Fixed,
 }
 
 struct St<'a> {
     ctx: &'a FormCtx<'a>,
+    /// The document's resolved schema.
+    root: &'a Node,
     doc: &'a Value,
     /// Unknown keys as `(pointer, keys the schema lists there)`.
     unknown: Vec<(String, Vec<String>)>,
@@ -130,7 +138,7 @@ pub fn show_typed(ui: &mut egui::Ui, schema: &Value, doc: &Value, ctx: &FormCtx,
     let hides = !groups.is_empty() || !model::required_new(schema).is_empty();
     let mut show_all: bool = !hides || ui.data(|d| d.get_temp(all_key)).unwrap_or(false);
     let seen = ui.data(|d| d.get_temp(seen_key)).unwrap_or_default();
-    let mut st = St { ctx, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id, required, show_all, seen, groups };
+    let mut st = St { ctx, root: &root, doc, unknown, out: vec![], typed: 0, drawn: vec![false; ctx.findings.len()], fresh, id, required, show_all, seen, groups };
     // An explicit id (not `push_id`): egui derives the ids of the widgets inside from the parent's widget count, so a button that appears
     // above the form (the first edit makes "Revert file" show up) would give every box a new id and the box being typed in would
     // lose focus and its text state.
@@ -198,7 +206,7 @@ fn long(v: &Value) -> String {
 
 /// The part of an element that names it in a list's headings (`name`, `label`, ...: a generic guess at a readable name).
 fn item_name(item: &Value) -> Option<&str> {
-    ["name", "label", "id", "gun", "layer", "fx"].iter().find_map(|k| item.get(*k)?.as_str())
+    ["name", "label", "id", "gun", "bullet", "layer", "fx"].iter().find_map(|k| item.get(*k)?.as_str())
 }
 
 impl<'a> St<'a> {
@@ -223,6 +231,12 @@ impl<'a> St<'a> {
                 ui.scroll_to_rect(rect, Some(Align::Center));
             }
         }
+    }
+
+    /// What the engine fills in at `ptr` when the document leaves it out ([`FormCtx::derived`]).
+    fn derived_at(&self, ptr: &str) -> Option<&'a Value> {
+        let ctx: &'a FormCtx<'a> = self.ctx;
+        ctx.derived.iter().find(|(p, _)| p == ptr).map(|(_, v)| v)
     }
 
     /// What the base has at `ptr`.
@@ -337,7 +351,11 @@ impl<'a> St<'a> {
         let value = doc.pointer(ptr);
         match &node.kind {
             Kind::Object { props } => {
-                let shown: Vec<&(String, Node)> = props.iter().filter(|(name, _)| !self.managed(ptr, name) && self.visible(&model::child_pointer(ptr, name))).collect();
+                // inside an object the document has (a separation of a list, a gravity well), a property the schema does not let be left
+                // out is drawn too: the object is not complete without it
+                let needed = |n: &Node| !ptr.is_empty() && value.is_some() && !n.optional;
+                let shown: Vec<&(String, Node)> =
+                    props.iter().filter(|(name, n)| !self.managed(ptr, name) && (needed(n) || self.visible(&model::child_pointer(ptr, name)))).collect();
                 // A new document's required fields first, then the sections (at the document's top level). The order never depends on
                 // whether a field is set, so setting one does not move it from under the mouse.
                 let required = |(name, _): &&(String, Node)| self.is_required(&model::child_pointer(ptr, name));
@@ -401,20 +419,32 @@ impl<'a> St<'a> {
                     let inode = prefix.get(i).or(items.as_deref());
                     let Some(inode) = inode else { continue };
                     let p = model::child_pointer(ptr, &i.to_string());
-                    let slot = Slot::Item(ptr, i);
+                    // an element of the fixed first part (`prefixItems`: a sound's name, volume, range) is named by its schema title and
+                    // keeps its place: no move or remove
+                    let fixed = i < prefix.len();
+                    let slot = if fixed { Slot::Fixed } else { Slot::Item(ptr, i) };
                     let title = match item_name(item) {
+                        _ if fixed && !inode.title.is_empty() => inode.title.clone(),
                         Some(n) => format!("[{i}] {n}"),
                         None => format!("[{i}]"),
                     };
                     ui.scope_builder(egui::UiBuilder::new().id(self.id.with(("field", &p))), |ui| {
-                        if inode.is_compound() { self.section(ui, &title, inode, &p, slot) } else { self.row(ui, &format!("[{i}]"), inode, &p, slot) }
+                        if inode.is_compound() {
+                            self.section(ui, &title, inode, &p, slot)
+                        } else {
+                            let label = if fixed { title.clone() } else { format!("[{i}]") };
+                            self.row(ui, &label, inode, &p, slot)
+                        }
                     });
                 }
                 let len = arr.map_or(0, Vec::len);
                 let item_node = prefix.get(len).or(items.as_deref());
-                if !self.ctx.read_only && crate::layout::add_if(ui, max.is_none_or(|m| len < m), "The list is full: remove an item first.", egui::Button::new("Add item")).clicked()
+                // past the fixed first part of a list with no schema for more (`prefixItems` and no `items`) there is nothing to add
+                if !self.ctx.read_only
+                    && item_node.is_some()
+                    && crate::layout::add_if(ui, max.is_none_or(|m| len < m), "The list is full: remove an item first.", egui::Button::new("Add item")).clicked()
                 {
-                    let item = item_node.map_or(Value::Null, model::default_value);
+                    let item = item_node.map_or(Value::Null, model::new_value);
                     self.out.extend(model::array_add(ptr, value, item));
                 }
             }
@@ -434,7 +464,7 @@ impl<'a> St<'a> {
             let enter = crate::layout::entered(ui, &r);
             let why = if name.is_empty() { "Type the new entry's name in the box first." } else { "An entry of that name exists already: type another." };
             if crate::layout::add_if(ui, free, why, egui::Button::new("Add")).clicked() || (enter && free) {
-                self.out.extend(model::map_add(ptr, value, &name, model::default_value(vnode)));
+                self.out.extend(model::map_add(ptr, value, &name, model::new_value(vnode)));
                 ui.data_mut(|d| d.remove_temp::<String>(key));
             }
         });
@@ -473,15 +503,20 @@ impl<'a> St<'a> {
                         }
                     }
                     (None, None) => {
-                        if let Some(h) = unset_hover(node) {
-                            ui.weak(unset_text(node)).on_hover_text(h);
+                        let derived = self.derived_at(ptr);
+                        let filled = derived.is_some() || node.default_from.is_some();
+                        if filled {
+                            let r = ui.weak(derived_text(node, derived));
+                            if let Some(h) = unset_hover(node) {
+                                r.on_hover_text(h);
+                            }
                         }
                         if !matches!(node.kind, Kind::Object { .. }) {
-                            if node.default_from.is_none() {
+                            if !filled {
                                 ui.weak("not set");
                             }
-                            if ui.button("Set").clicked() {
-                                self.out.push(model::set_from(ptr, &model::default_value(node)));
+                            if ui.button("Set").on_hover_text(set_hover(derived)).clicked() {
+                                self.out.push(model::set_from(ptr, &derived.cloned().unwrap_or_else(|| model::default_value(node))));
                             }
                         }
                     }
@@ -490,6 +525,7 @@ impl<'a> St<'a> {
                 },
                 Slot::Entry(parent, key) => self.entry_controls(ui, parent, key),
                 Slot::Item(parent, i) => self.item_controls(ui, parent, i),
+                Slot::Fixed => {}
             }
         });
     }
@@ -536,13 +572,18 @@ impl<'a> St<'a> {
         let doc = self.doc;
         let Some(arr) = doc.pointer(parent) else { return };
         let len = arr.as_array().map_or(0, Vec::len);
-        if crate::layout::add_if(ui, i > 0, "Already first.", egui::Button::new("Up")).clicked() {
+        // the fixed first part (`prefixItems`) keeps its places: a free item moves only among the free ones
+        let (min, first) = match self.root.at(parent).map(|n| &n.kind) {
+            Some(Kind::Array { min, prefix, .. }) => (min.unwrap_or(0), prefix.len()),
+            _ => (0, 0),
+        };
+        if crate::layout::add_if(ui, i > first, "Already first.", egui::Button::new("Up")).clicked() {
             self.out.extend(model::array_move(parent, arr, i, -1));
         }
         if crate::layout::add_if(ui, i + 1 < len, "Already last.", egui::Button::new("Down")).clicked() {
             self.out.extend(model::array_move(parent, arr, i, 1));
         }
-        if ui.button("Remove").clicked() {
+        if crate::layout::add_if(ui, len > min, "The list cannot be shorter.", egui::Button::new("Remove")).clicked() {
             self.out.extend(model::array_remove(parent, arr, i));
         }
     }
@@ -581,13 +622,17 @@ impl<'a> St<'a> {
                         Slot::Item(parent, i) => {
                             self.item_controls(ui, parent, i);
                         }
+                        Slot::Fixed => {}
                     }
                 }
                 None => {
-                    let shown = match (inherited, &node.default) {
-                        (Some(v), _) => format!("{} (parent)", brief(v)),
-                        (None, Some(d)) => format!("{} (default)", brief(d)),
-                        (None, None) => unset_text(node),
+                    let derived = self.derived_at(ptr);
+                    // the value Set writes, in the same order: the parent's, the engine's fill-in, the schema's default
+                    let shown = match (inherited, derived, &node.default) {
+                        (Some(v), _, _) => format!("{} (parent)", brief(v)),
+                        (None, Some(_), _) => derived_text(node, derived),
+                        (None, None, Some(d)) => format!("{} (default)", brief(d)),
+                        (None, None, None) => unset_text(node),
                     };
                     if self.missing(ptr) {
                         let shown = match (inherited, &node.default) {
@@ -603,9 +648,9 @@ impl<'a> St<'a> {
                             r.on_hover_text(h);
                         }
                     }
-                    let hint = if inherited.is_some() { "Copy the parent's value here to change it" } else { "Write this key" };
+                    let hint = if inherited.is_some() { "Copy the parent's value here to change it" } else { set_hover(derived) };
                     if ui.small_button("Set").on_hover_text(hint).clicked() {
-                        let v = inherited.cloned().unwrap_or_else(|| model::default_value(node));
+                        let v = inherited.or(derived).cloned().unwrap_or_else(|| model::default_value(node));
                         self.out.push(model::set_from(ptr, &v));
                     }
                 }
@@ -670,6 +715,7 @@ impl<'a> St<'a> {
                     }
                 });
             }
+            Kind::OneOf(variants) => self.one_of(ui, node, variants, ptr, v),
             Kind::Array { items, min, max, .. } => {
                 // a short list of numbers: one row of boxes, with + / - when its length may change
                 let arr = v.as_array().cloned().unwrap_or_default();
@@ -692,6 +738,55 @@ impl<'a> St<'a> {
                     self.out.extend(model::array_remove(ptr, v, arr.len() - 1));
                 }
             }
+            _ => self.raw(ui, ptr, v),
+        }
+    }
+
+    /// A value of one of several shapes ([`Kind::OneOf`]): a drop-down of the shapes (picking another writes that shape's new value),
+    /// then the value in the shape it fits: nothing more for a constant, a box per property for an object (`{"time": 1.0}`), the
+    /// shape's own editor otherwise. A value that fits no shape is raw JSON.
+    fn one_of(&mut self, ui: &mut egui::Ui, node: &Node, variants: &[Node], ptr: &str, v: &Value) {
+        let at = node.fitting(v);
+        let text = at.map_or_else(|| "(other)".to_string(), |i| variant_label(&variants[i]));
+        egui::ComboBox::from_id_salt(self.id.with(("one of", ptr))).selected_text(text).show_ui(ui, |ui| {
+            for (i, n) in variants.iter().enumerate() {
+                let mut r = ui.selectable_label(at == Some(i), variant_label(n));
+                if !n.description.is_empty() {
+                    r = r.on_hover_text(&n.description);
+                }
+                if r.clicked() && at != Some(i) {
+                    self.out.push(Edit::set(ptr, model::new_value(n)));
+                }
+            }
+        });
+        let Some(i) = at else { return self.raw(ui, ptr, v) };
+        let n = &variants[i];
+        match &n.kind {
+            Kind::Enum(values) if values.len() == 1 => {}
+            Kind::Object { props } => {
+                for (k, p) in props {
+                    let cp = model::child_pointer(ptr, k);
+                    match v.get(k) {
+                        Some(x) if !p.is_compound() => {
+                            // a one-property shape is named by the drop-down already (`Time`)
+                            if props.len() > 1 {
+                                ui.label(shown(k, p, Slot::Field));
+                            }
+                            self.editor(ui, p, &cp, x);
+                        }
+                        Some(x) => {
+                            ui.label(shown(k, p, Slot::Field));
+                            self.raw(ui, &cp, x);
+                        }
+                        None => {
+                            if ui.small_button(format!("Set {}", shown(k, p, Slot::Field))).clicked() {
+                                self.out.push(Edit::set(cp, model::new_value(p)));
+                            }
+                        }
+                    }
+                }
+            }
+            _ if !n.is_compound() => self.editor(ui, n, ptr, v),
             _ => self.raw(ui, ptr, v),
         }
     }
@@ -855,7 +950,7 @@ mod tests {
         events: Vec<egui::Event>,
     ) -> (Vec<Edit>, Vec<(String, egui::Pos2, egui::Vec2)>) {
         let schema = crate::ships_panel::form_schema(schema("ship.schema.json"));
-        let ctx = FormCtx { base: Some(base), findings, focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx = FormCtx { base: Some(base), findings, focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let mut out = vec![];
         let mut full = egui_ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             for i in 0..above {
@@ -913,7 +1008,8 @@ mod tests {
             let egui_ctx = egui::Context::default();
             let frame = |findings: &[FieldNote], events: Vec<egui::Event>| {
                 // the focus opens the section of the map or list
-                let ctx = FormCtx { base: None, findings, focus: Some(open), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+                let ctx =
+                    FormCtx { base: None, findings, focus: Some(open), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
                 let mut texts = vec![];
                 let mut full = egui_ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                     let _ = show(ui, &schema, &doc, &ctx, egui::Id::new("form"));
@@ -984,12 +1080,23 @@ mod tests {
         ];
         for focus in [None, Some("/guns/Gun_B/arc_deg"), Some("/sections/Hull/destruct/fx"), Some("/sigth")] {
             for inherited in [None, Some(&parent)] {
-                let ctx = FormCtx { base: inherited, findings: &findings, focus, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+                let ctx = FormCtx {
+                    base: inherited,
+                    findings: &findings,
+                    focus,
+                    hidden: &[],
+                    choices: &[],
+                    add_elsewhere: &[],
+                    read_only: false,
+                    removes_inherited: false,
+                    derived: &[],
+                };
                 assert!(frame(&schema("ship.schema.json"), &ship, &ctx).is_empty(), "{focus:?}");
             }
         }
         // an empty document and a document of the wrong shape do not panic either
-        let ctx = FormCtx { base: Some(&parent), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx =
+            FormCtx { base: Some(&parent), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         for doc in [json!({}), json!(null), json!({"guns": [1], "engines": {"a": 1}, "points": "x", "physics": 5})] {
             assert!(frame(&schema("ship.schema.json"), &doc, &ctx).is_empty());
         }
@@ -997,7 +1104,7 @@ mod tests {
 
     #[test]
     fn the_other_schemas_draw_too() {
-        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let guns = json!({"$schema": "guns.schema.json", "Test Gun": {"Mount Type": "Medium Mount", "MuzzleSpeed": 10, "BulletsPerBurst": 3, "BulletAffectedByGravity": false, "visual": {"base": "b", "pivot": [0, 0, 0], "muzzles": [[0, 1, 0], [1, 1, 0]]}, "beam": {"charge": 1}, "typo_key": 1}});
         assert!(frame(&schema("guns.schema.json"), &guns, &ctx).is_empty());
         let bullets =
@@ -1007,8 +1114,17 @@ mod tests {
         assert!(frame(&schema("crew_nodes.schema.json"), &crew, &ctx).is_empty());
         let m = json!({"id": "m", "format": 1, "requires": ["a", "b"], "extra": true});
         let inh = json!({"id": "p", "name": "Parent"});
-        let ctx =
-            FormCtx { base: Some(&inh), findings: &[], focus: Some("/requires/1"), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx = FormCtx {
+            base: Some(&inh),
+            findings: &[],
+            focus: Some("/requires/1"),
+            hidden: &[],
+            choices: &[],
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            derived: &[],
+        };
         assert!(frame(&schema("mod.schema.json"), &m, &ctx).is_empty());
     }
 
@@ -1067,7 +1183,8 @@ mod tests {
         let base = json!({"race": "Navy", "points": 10, "extends": "x"});
         // the merged document: race inherited, points overridden, sight added; `extends` is the project's business
         let doc = json!({"race": "Navy", "points": 12, "sight": 300, "extends": "x"});
-        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx =
+            FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let t = painted(&ship, &doc, &ctx);
         assert!(has(&t, "unchanged") && has(&t, "changed") && has(&t, "added"), "{t:?}");
         assert_eq!(t.iter().filter(|x| *x == "Reset to parent").count(), 2, "points and sight, not race: {t:?}");
@@ -1082,7 +1199,7 @@ mod tests {
         let t = painted(&raw, &same, &ctx);
         assert!(!t.iter().any(|x| x == "extends" || x == "set"), "managed keys are skipped when there is a base: {t:?}");
         // without a base the old behaviour stays: Reset on a set key, no badges
-        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let t = painted(&ship, &same, &alone);
         assert!(has(&t, "Reset") && !has(&t, "unchanged"), "{t:?}");
     }
@@ -1092,7 +1209,8 @@ mod tests {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let base = json!({"race": "Navy", "entity": 7, "skipped_guns": ["a"]});
         let doc = json!({"race": "Navy", "entity": 7, "skipped_guns": ["a"], "sigth": 3});
-        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx =
+            FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let t = painted(&ship, &doc, &ctx);
         assert!(has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
         assert!(t.iter().any(|x| x.contains("Unknown field: sigth")), "{t:?}");
@@ -1110,7 +1228,17 @@ mod tests {
             painted(
                 &ship,
                 &doc,
-                &FormCtx { base: None, findings: &[], focus: Some("/guns/Front/gun"), hidden, choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false },
+                &FormCtx {
+                    base: None,
+                    findings: &[],
+                    focus: Some("/guns/Front/gun"),
+                    hidden,
+                    choices: &[],
+                    add_elsewhere: &[],
+                    read_only: false,
+                    removes_inherited: false,
+                    derived: &[],
+                },
             )
         };
         let t = shown(&hidden);
@@ -1126,7 +1254,7 @@ mod tests {
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: true, removes_inherited: false },
+            &FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: true, removes_inherited: false, derived: &[] },
         );
         assert!(has(&t, "unchanged") && has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
         assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Rename") || x.contains("Unknown field")), "{t:?}");
@@ -1135,7 +1263,7 @@ mod tests {
         let t = painted(
             &schema("guns.schema.json"),
             entry,
-            &FormCtx { base: Some(entry), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: true, removes_inherited: false },
+            &FormCtx { base: Some(entry), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: true, removes_inherited: false, derived: &[] },
         );
         assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Unknown field")), "{t:?}");
     }
@@ -1148,7 +1276,8 @@ mod tests {
         let run = |read_only: bool| {
             let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(800.0, 2000.0)).build_ui_state(
                 |ui, out: &mut Vec<Edit>| {
-                    let ctx = FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only, removes_inherited: false };
+                    let ctx =
+                        FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only, removes_inherited: false, derived: &[] };
                     out.extend(show(ui, &ship, &doc, &ctx, egui::Id::new("ro")));
                 },
                 Vec::new(),
@@ -1175,7 +1304,7 @@ mod tests {
         let schema = crate::project_panel::mod_schema();
         egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 900.0)).build_ui_state(
             move |ui, (doc, log): &mut (Value, EditLog)| {
-                let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only, removes_inherited: false };
+                let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only, removes_inherited: false, derived: &[] };
                 let (edits, typing) = show_typed(ui, &schema, doc, &ctx, egui::Id::new("mod"));
                 for e in &edits {
                     apply(doc, e).unwrap();
@@ -1254,21 +1383,51 @@ mod tests {
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: Some(&doc), findings: &[], focus: Some("/guns/M1"), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false },
+            &FormCtx {
+                base: Some(&doc),
+                findings: &[],
+                focus: Some("/guns/M1"),
+                hidden: &[],
+                choices: &[],
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                derived: &[],
+            },
         );
         assert!(!t.iter().any(|x| x.contains("Rename") || x == "Remove"), "{t:?}");
         // in an `extends` file the inherited entry can go (the save writes it in `unset`), but not be renamed
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: Some(&doc), findings: &[], focus: Some("/guns/M1"), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: true },
+            &FormCtx {
+                base: Some(&doc),
+                findings: &[],
+                focus: Some("/guns/M1"),
+                hidden: &[],
+                choices: &[],
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: true,
+                derived: &[],
+            },
         );
         assert!(has(&t, "Remove") && !t.iter().any(|x| x.contains("Rename")), "{t:?}");
         let base = json!({"points": 10, "guns": {}});
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: Some(&base), findings: &[], focus: Some("/guns/M1"), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false },
+            &FormCtx {
+                base: Some(&base),
+                findings: &[],
+                focus: Some("/guns/M1"),
+                hidden: &[],
+                choices: &[],
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                derived: &[],
+            },
         );
         assert!(has(&t, "Rename") && has(&t, "Remove"), "{t:?}");
     }
@@ -1277,14 +1436,102 @@ mod tests {
     fn the_ship_forms_guns_have_no_add_row_and_point_to_the_3d_view() {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let doc = json!({"points": 10, "guns": {"M1": {"gun": "G9", "arc_deg": 90}}});
-        let ctx =
-            |add_elsewhere| FormCtx { base: None, findings: &[], focus: Some("/guns/M1"), hidden: &[], choices: &[], add_elsewhere, read_only: false, removes_inherited: false };
+        let ctx = |add_elsewhere| FormCtx {
+            base: None,
+            findings: &[],
+            focus: Some("/guns/M1"),
+            hidden: &[],
+            choices: &[],
+            add_elsewhere,
+            read_only: false,
+            removes_inherited: false,
+            derived: &[],
+        };
         let adds = |t: &[String]| t.iter().filter(|x| *x == "Add").count();
         let plain = painted(&ship, &doc, &ctx(&[]));
         let t = painted(&ship, &doc, &ctx(crate::ships_panel::ADD_ELSEWHERE));
         assert_eq!(adds(&t) + 1, adds(&plain), "the guns map lost its Add: {t:?}");
         assert!(t.iter().any(|x| x.contains("3D ship view")), "{t:?}");
         assert!(!plain.iter().any(|x| x.contains("3D ship view")));
+    }
+
+    fn alone<'a>(focus: Option<&'a str>, derived: &'a [(String, Value)]) -> FormCtx<'a> {
+        FormCtx { base: None, findings: &[], focus, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived }
+    }
+
+    /// A harness drawing `doc` with `schema` (each frame's edits applied to it; the state keeps every edit), focused on `focus`, laid
+    /// over an empty parent (so no field is a new entry's required one).
+    fn form_harness(schema: Value, doc: Value, focus: &'static str, derived: Vec<(String, Value)>) -> egui_kittest::Harness<'static, (Value, Vec<Edit>)> {
+        let empty = json!({});
+        egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 1600.0)).build_ui_state(
+            move |ui, (doc, log): &mut (Value, Vec<Edit>)| {
+                let ctx = FormCtx { base: Some(&empty), ..alone(Some(focus), &derived) };
+                let edits = show(ui, &schema, doc, &ctx, egui::Id::new("weapon"));
+                for e in &edits {
+                    apply(doc, e).unwrap();
+                }
+                log.extend(edits);
+            },
+            (doc, Vec::new()),
+        )
+    }
+
+    #[test]
+    fn a_separations_moment_is_a_choice_of_shapes_and_each_shape_has_its_own_boxes() {
+        use egui_kittest::kittest::Queryable;
+        let bullets = crate::weapons_panel::entry_schema(&schema("bullets.schema.json"));
+        let mut h = form_harness(bullets.clone(), json!({"cluster": [{"bullet": "B_Light", "at": "apex"}]}), "/cluster/0/at", vec![]);
+        h.run();
+        h.get_by_value("apex").click(); // the drop-down: its value is the text it shows
+        h.run();
+        h.get_by_label("Time").click();
+        h.run();
+        h.run();
+        assert_eq!(h.state().0["cluster"][0]["at"], json!({"time": 0.0}), "the new shape, its number filled in");
+        let t = painted(&bullets, &h.state().0, &alone(Some("/cluster/0/at"), &[]));
+        assert!(has(&t, "Time") && has(&t, "[0] B_Light"), "the shape's box and the separation named by its bullet: {t:?}");
+        // a value of no listed shape is raw JSON, not lost
+        let t = painted(&bullets, &json!({"cluster": [{"bullet": "B", "at": "never"}]}), &alone(Some("/cluster/0/at"), &[]));
+        assert!(has(&t, "(other)") && has(&t, "\"never\""), "{t:?}");
+    }
+
+    #[test]
+    fn add_item_on_a_bullets_cluster_starts_a_separation_with_the_key_it_needs() {
+        use egui_kittest::kittest::Queryable;
+        let bullets = crate::weapons_panel::entry_schema(&schema("bullets.schema.json"));
+        let mut h = form_harness(bullets, json!({"cluster": []}), "/cluster", vec![]);
+        h.run();
+        h.get_by_label("Add item").click();
+        h.run();
+        assert_eq!(h.state().0["cluster"], json!([{"bullet": ""}]));
+    }
+
+    #[test]
+    fn a_separation_shows_the_bullet_it_needs_even_unset_and_a_fixed_list_names_its_parts() {
+        let bullets = crate::weapons_panel::entry_schema(&schema("bullets.schema.json"));
+        let t = painted(&bullets, &json!({"cluster": [{}]}), &alone(Some("/cluster/0"), &[]));
+        assert!(has(&t, "Child bullet") && !has(&t, "Spread shape"), "the needed key, not the optional ones: {t:?}");
+        let t = painted(&bullets, &json!({"travel_snd": ["whoosh", 1.0, 500.0]}), &alone(Some("/travel_snd"), &[]));
+        for part in ["Sound", "Volume", "Range"] {
+            assert!(has(&t, part), "{part}: {t:?}");
+        }
+        assert!(!has(&t, "Add item") && !has(&t, "Up") && !has(&t, "Remove"), "the parts keep their places: {t:?}");
+    }
+
+    #[test]
+    fn an_unset_key_the_engine_fills_in_shows_the_engines_value_and_set_writes_it() {
+        use egui_kittest::kittest::Queryable;
+        let guns = crate::weapons_panel::entry_schema(&schema("guns.schema.json"));
+        let derived = vec![("/icon".to_string(), json!("WeaponBar_GunIcon_Cannon_Heavy"))];
+        let t = painted(&guns, &json!({}), &alone(Some("/icon"), &derived));
+        assert!(has(&t, "WeaponBar_GunIcon_Cannon_Heavy (filled in from the gun name)"), "{t:?}");
+        let t = painted(&guns, &json!({}), &alone(Some("/icon"), &[]));
+        assert!(has(&t, "not set, the engine fills it in (gun name)"), "without the value, only where it comes from: {t:?}");
+        let mut h = form_harness(guns, json!({}), "/icon", derived);
+        h.run();
+        h.get_by_label("Set").click();
+        h.run();
+        assert_eq!(h.state().0, json!({"icon": "WeaponBar_GunIcon_Cannon_Heavy"}));
     }
 
     #[test]
@@ -1299,13 +1546,33 @@ mod tests {
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: None, findings: &[], focus: Some("/guns/M1"), hidden: &[], choices: &choices, add_elsewhere: &[], read_only: false, removes_inherited: false },
+            &FormCtx {
+                base: None,
+                findings: &[],
+                focus: Some("/guns/M1"),
+                hidden: &[],
+                choices: &choices,
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                derived: &[],
+            },
         );
         assert!(has(&t, "G9 (not in the list)"), "{t:?}");
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: None, findings: &[], focus: Some("/guns/M1"), hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false },
+            &FormCtx {
+                base: None,
+                findings: &[],
+                focus: Some("/guns/M1"),
+                hidden: &[],
+                choices: &[],
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                derived: &[],
+            },
         );
         assert!(!has(&t, "G9 (not in the list)"), "without choices it stays a text box");
     }
@@ -1313,7 +1580,7 @@ mod tests {
     #[test]
     fn a_new_gun_shows_its_required_fields_first_marked_and_open() {
         let guns = crate::weapons_panel::entry_schema(&schema("guns.schema.json"));
-        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let t = painted(&guns, &json!({}), &alone);
         let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
         assert!(at("Muzzle speed *") < at("Highest elevation *") && !has(&t, "Mount type"), "required only, an unset optional field is hidden: {t:?}");
@@ -1366,7 +1633,7 @@ mod tests {
     fn a_form_without_sections_or_required_marks_shows_every_field_and_no_show_all() {
         // mod.json's form: nothing is hidden, so there is nothing for the switch to show
         let plain = json!({"type": "object", "properties": {"id": {"type": "string"}, "description": {"type": "string"}}});
-        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let t = &frames(&plain, &[json!({"id": "m"})], &ctx, false)[0];
         assert!(t.iter().any(|x| x == "Description") && !t.iter().any(|x| x == SHOW_ALL), "{t:?}");
     }
@@ -1376,7 +1643,8 @@ mod tests {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let base = json!({"race": "Navy", "points": 10, "core_hp": 80, "physics": {"Mass": 4000}, "sight": 300});
         let doc = json!({"race": "Navy", "points": 12, "core_hp": 80, "physics": {"Mass": 4000}, "sight": 300});
-        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let ctx =
+            FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         let t = &frames(&ship, std::slice::from_ref(&doc), &ctx, false)[0];
         assert!(has(t, SHOW_ALL), "{t:?}");
         for shown in ["Race", "Victory point cost", "Core hit points", "Physics", "Sight range", "Basics", "Combat", "Movement"] {
@@ -1402,7 +1670,7 @@ mod tests {
     #[test]
     fn a_field_keeps_its_place_when_it_is_set_or_reset() {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
-        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
         // all fields shown: setting `scene` does not move anything
         let before = json!({"race": "Navy", "points": 1, "core_hp": 5, "physics": {}});
         let mut after = before.clone();
@@ -1428,13 +1696,17 @@ mod tests {
             "sight": {"type": "number"}
         }});
         let doc = json!({"core_hp": 1, "blurb": "a", "description": "b", "sight": 2});
-        let t = painted(&s, &doc, &FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false });
+        let t = painted(
+            &s,
+            &doc,
+            &FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] },
+        );
         assert!(has(&t, "Core hit points") && !has(&t, "Core HP") && has(&t, "Sight"), "the title, else the key made readable: {t:?}");
         // the box: a multi-line one is as wide as the form; counted through the rects egui paints
         let wide = |key: &str, prop: Value| {
             let s = json!({"type": "object", "properties": {key: prop}});
             let egui_ctx = egui::Context::default();
-            let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false };
+            let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
             let mut n = 0;
             for _ in 0..2 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))), ..Default::default() };
@@ -1460,7 +1732,7 @@ mod tests {
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: None, findings: &[], focus: None, hidden: &hidden, choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false },
+            &FormCtx { base: None, findings: &[], focus: None, hidden: &hidden, choices: &[], add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] },
         );
         assert!(!has(&t, "race") && !has(&t, "Race *") && has(&t, "Victory point cost *"), "{t:?}");
     }
@@ -1484,6 +1756,9 @@ fn label_hover(r: egui::Response, key: &str, shown: String, node: &Node, require
     }
     if !node.description.is_empty() {
         parts.push(node.description.clone());
+    }
+    if node.engine_key {
+        parts.push(ENGINE_KEY_HOVER.to_string());
     }
     if shown != key {
         parts.push(format!("Key: {key}"));
@@ -1514,6 +1789,40 @@ fn unset_text(node: &Node) -> String {
     }
 }
 
+/// [`unset_text`], with the value the engine fills in when the caller knows it ([`FormCtx::derived`]).
+fn derived_text(node: &Node, derived: Option<&Value>) -> String {
+    match (derived, &node.default_from) {
+        (Some(v), Some(from)) => format!("{} (filled in from the {})", brief(v), fill_words(from)),
+        (Some(v), None) => format!("{} (filled in)", brief(v)),
+        (None, _) => unset_text(node),
+    }
+}
+
+/// The hover text of Set on an unset field.
+fn set_hover(derived: Option<&Value>) -> &'static str {
+    if derived.is_some() { "Write the value the engine fills in, to change it" } else { "Write this key" }
+}
+
+/// The name of a variant of a [`Kind::OneOf`] in its drop-down: its title, its value for a constant, its properties for an object
+/// (`time`), else the kind of value.
+fn variant_label(n: &Node) -> String {
+    match &n.kind {
+        _ if !n.title.is_empty() => n.title.clone(),
+        Kind::Enum(values) if values.len() == 1 => brief(&values[0]),
+        Kind::Object { props } if !props.is_empty() => props.iter().map(|(k, p)| shown(k, p, Slot::Field)).collect::<Vec<_>>().join(", "),
+        Kind::Integer(_) => "whole number".into(),
+        Kind::Number(_) => "number".into(),
+        Kind::String => "text".into(),
+        Kind::Boolean => "yes / no".into(),
+        Kind::Array { .. } => "list".into(),
+        Kind::Object { .. } | Kind::Map { .. } => "table".into(),
+        _ => "value".into(),
+    }
+}
+
+/// The hover text's line for a key of the engine's own (`x-origin: engine`).
+const ENGINE_KEY_HOVER: &str = "OpenProcyon's own key: the original game has no such setting, so an original entry never sets it.";
+
 /// The engine's `x-default-from` word in plain words: `weapon_panel` (the slot nearest the gun on the weapon panel, the schema's
 /// description of `bank`) reads "nearest free slot"; the others are the engine's word with spaces (`race and size`).
 fn fill_words(from: &str) -> String {
@@ -1527,7 +1836,7 @@ fn fill_words(from: &str) -> String {
 fn unset_hover(node: &Node) -> Option<String> {
     node.default_from
         .as_ref()
-        .map(|from| format!("Left out, the engine derives this value when it loads the ship (x-default-from: {from}). Set writes the key, to use your own value instead."))
+        .map(|from| format!("Left out, the engine derives this value when it loads the file (x-default-from: {from}). Set writes the key, to use your own value instead."))
 }
 
 /// The hover text of a required field's label.
