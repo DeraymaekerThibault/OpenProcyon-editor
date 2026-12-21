@@ -274,6 +274,7 @@ fn mount_form(ui: &mut egui::Ui, view: &mut ShipView, h: &Hardpoint) {
         add_elsewhere: &[],
         read_only: false,
         removes_inherited: false,
+        import_model: None,
         derived: &[],
     };
     let (edits, typing) = crate::form::show_typed(ui, mount_schema(), &entry, &ctx, egui::Id::new(("ship3d mount form", &view.ship_id, &h.label)));

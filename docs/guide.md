@@ -330,6 +330,15 @@ gun's icon and name come from its name, its lob cursor and marker from its bulle
 example `WeaponBar_GunIcon_Cannon_Heavy (filled in from the gun name)`; "Set" writes it so you can change it. A gun based on another
 takes that gun's icon whatever its own name, and keeps its own name on the Arms screen.
 
+### A model of your own
+
+The model fields of a gun ("Base mesh" and "Barrel mesh" under "Turret model", and "Lob marker") and of a bullet ("Model") list
+every model of your game and your mod, under the folder each is in, with `weapons` first. Any model works, a whole island included.
+To use one you made, click "Import..." beside the field and pick a binary glTF (`.glb`): the editor copies it to your mod's
+`models/weapons/` and the field names it. The game finds a model by its file name, so the editor refuses a name your game or your
+mod already has in another folder; importing a file of the same name again replaces your earlier copy. A `.glb` you put under your
+mod's `models/` yourself is listed too.
+
 ### A shell that splits (cluster)
 
 A bullet's "Cluster" list makes its shell split in flight, one item per split. In the bullet's form, click "Show all fields", open
