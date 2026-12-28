@@ -46,16 +46,26 @@ pub struct FormCtx<'a> {
     /// caller asks the engine (a gun's icon from its name, its lob cursor from its bullet). An unset field listed here shows that value
     /// and Set writes it; one not listed says only that the engine fills it in.
     pub derived: &'a [(String, Value)],
+    /// Model fields name a `.glb` file here (the weapons tables' meshes, shells and lob markers): a pick writes the extension, and
+    /// "Import..." beside the picker stores the field's pointer in the cell for the caller, which asks for the file and copies it into
+    /// the mod ([`crate::weapons_panel::import_model`]). `None`: no button, and a picked model keeps the spelling the field had.
+    pub import_model: Option<&'a std::cell::Cell<Option<String>>>,
 }
 
 /// A field that names another thing: a picker of `ids` that takes a name it does not list too (the engine reads any name: one a
 /// later mod adds stays valid), with "(not in the list)" after a current name it does not list. A listed name is matched with case
 /// ignored (sounds are listed in lower case), and picking the current name again keeps its spelling. A value that ends in `.glb` (a
 /// model field that writes the extension) keeps the extension; an empty one gets the bare name (PROVISIONAL: the schema does not say
-/// which model fields write it). `none`: a first row "(none)" that empties the field (a pick of it is an empty string). Returns the
+/// which model fields write it; [`model_reference`] writes it for the fields known to). `none`: a first row "(none)" that empties the field (a pick of it is an empty string). Returns the
 /// name picked when it is not `current`.
 pub fn reference(ui: &mut egui::Ui, id: egui::Id, current: &str, ids: &[String], none: bool) -> Option<String> {
-    let glb = current.to_lowercase().ends_with(".glb");
+    model_reference(ui, id, current, ids, none, &[], false)
+}
+
+/// [`reference`] for a model field: `paths` (the models' paths under the folder, `models/weapons/X.glb`) list each name under a heading
+/// of its folder, and `glb` writes every pick with its `.glb` (a field that names the file). With `glb` the weapons folder comes first.
+pub fn model_reference(ui: &mut egui::Ui, id: egui::Id, current: &str, ids: &[String], none: bool, paths: &[String], glb: bool) -> Option<String> {
+    let glb = glb || current.to_lowercase().ends_with(".glb");
     let bare = if glb { &current[..current.len() - 4] } else { current };
     let listed = ids.iter().find(|i| i.eq_ignore_ascii_case(bare));
     let text = match (current.is_empty(), listed.is_some()) {
@@ -63,7 +73,7 @@ pub fn reference(ui: &mut egui::Ui, id: egui::Id, current: &str, ids: &[String],
         (false, true) => current.to_string(),
         (false, false) => format!("{current} (not in the list)"),
     };
-    let items = || ids.iter().map(crate::picker::Item::new).collect();
+    let items = || model_items(ids, paths, glb);
     let mut picker = crate::picker::Picker::new(id).typed("not in the list");
     if none && !current.is_empty() {
         picker = picker.none("(none)");
@@ -71,6 +81,19 @@ pub fn reference(ui: &mut egui::Ui, id: egui::Id, current: &str, ids: &[String],
     let (_, picked) = picker.show(ui, &text, listed.map_or(bare, String::as_str), items);
     let picked = picked.filter(|p| !p.eq_ignore_ascii_case(bare) || current.is_empty())?;
     Some(if glb && !picked.is_empty() && !picked.to_lowercase().ends_with(".glb") { format!("{picked}.glb") } else { picked })
+}
+
+/// The rows of a model picker: each of `ids` under the folder its path in `paths` is in (`models/weapons/X.glb` is under "weapons"),
+/// folders in name order with `weapons` first when `weapons_first`, names in list order within one. No `paths`: one plain list.
+fn model_items(ids: &[String], paths: &[String], weapons_first: bool) -> Vec<crate::picker::Item> {
+    let mut folder = std::collections::HashMap::new();
+    for path in paths {
+        let (dir, file) = path.strip_prefix("models/").unwrap_or(path).rsplit_once('/').unwrap_or(("models", path));
+        folder.entry(file.strip_suffix(".glb").unwrap_or(file).to_lowercase()).or_insert(dir);
+    }
+    let mut rows: Vec<(String, &String)> = ids.iter().map(|id| (folder.get(&id.to_lowercase()).map_or(String::new(), |d| d.to_string()), id)).collect();
+    rows.sort_by_key(|(f, _)| (!(weapons_first && f == "weapons"), f.clone()));
+    rows.into_iter().map(|(f, id)| crate::picker::Item::new(id).group(f)).collect()
 }
 
 const ERROR: Color32 = crate::theme::DANGER;
@@ -686,8 +709,20 @@ impl<'a> St<'a> {
                 }
             }
             Kind::String if let Some(ids) = node.reference.as_deref().and_then(|k| self.ctx.refs.and_then(|r| r(k))) => {
-                if let Some(o) = reference(ui, self.id.with(("ref", ptr)), v.as_str().unwrap_or_default(), &ids, false) {
+                let model = node.reference.as_deref() == Some("model");
+                let paths = if model { self.ctx.refs.and_then(|r| r(crate::refs::MODEL_PATHS)) } else { None };
+                let import = self.ctx.import_model.filter(|_| model);
+                let current = v.as_str().unwrap_or_default();
+                if let Some(o) = model_reference(ui, self.id.with(("ref", ptr)), current, &ids, false, paths.as_deref().unwrap_or_default(), import.is_some()) {
                     self.out.push(Edit::set(ptr, json!(o)));
+                }
+                if let Some(cell) = import
+                    && ui
+                        .add_enabled(!self.ctx.read_only, egui::Button::new("Import...").small())
+                        .on_hover_text("Pick a binary glTF (.glb) you made: it is copied into the mod's models/weapons/ and this field names it")
+                        .clicked()
+                {
+                    cell.set(Some(ptr.to_string()));
                 }
             }
             Kind::String if !node.examples.is_empty() => self.suggested(ui, node, ptr, v),
@@ -949,7 +984,18 @@ mod tests {
         events: Vec<egui::Event>,
     ) -> (Vec<Edit>, Vec<(String, egui::Pos2, egui::Vec2)>) {
         let schema = crate::ships_panel::form_schema(schema("ship.schema.json"));
-        let ctx = FormCtx { base: Some(base), findings, focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: Some(base),
+            findings,
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let mut out = vec![];
         let mut full = egui_ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
             for i in 0..above {
@@ -1007,8 +1053,18 @@ mod tests {
             let egui_ctx = egui::Context::default();
             let frame = |findings: &[FieldNote], events: Vec<egui::Event>| {
                 // the focus opens the section of the map or list
-                let ctx =
-                    FormCtx { base: None, findings, focus: Some(open), hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+                let ctx = FormCtx {
+                    base: None,
+                    findings,
+                    focus: Some(open),
+                    hidden: &[],
+                    refs: None,
+                    add_elsewhere: &[],
+                    read_only: false,
+                    removes_inherited: false,
+                    import_model: None,
+                    derived: &[],
+                };
                 let mut texts = vec![];
                 let mut full = egui_ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                     let _ = show(ui, &schema, &doc, &ctx, egui::Id::new("form"));
@@ -1079,14 +1135,34 @@ mod tests {
         ];
         for focus in [None, Some("/guns/Gun_B/arc_deg"), Some("/sections/Hull/destruct/fx"), Some("/sigth")] {
             for inherited in [None, Some(&parent)] {
-                let ctx =
-                    FormCtx { base: inherited, findings: &findings, focus, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+                let ctx = FormCtx {
+                    base: inherited,
+                    findings: &findings,
+                    focus,
+                    hidden: &[],
+                    refs: None,
+                    add_elsewhere: &[],
+                    read_only: false,
+                    removes_inherited: false,
+                    import_model: None,
+                    derived: &[],
+                };
                 assert!(frame(&schema("ship.schema.json"), &ship, &ctx).is_empty(), "{focus:?}");
             }
         }
         // an empty document and a document of the wrong shape do not panic either
-        let ctx =
-            FormCtx { base: Some(&parent), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: Some(&parent),
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         for doc in [json!({}), json!(null), json!({"guns": [1], "engines": {"a": 1}, "points": "x", "physics": 5})] {
             assert!(frame(&schema("ship.schema.json"), &doc, &ctx).is_empty());
         }
@@ -1094,7 +1170,18 @@ mod tests {
 
     #[test]
     fn the_other_schemas_draw_too() {
-        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: None,
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let guns = json!({"$schema": "guns.schema.json", "Test Gun": {"Mount Type": "Medium Mount", "MuzzleSpeed": 10, "BulletsPerBurst": 3, "BulletAffectedByGravity": false, "visual": {"base": "b", "pivot": [0, 0, 0], "muzzles": [[0, 1, 0], [1, 1, 0]]}, "beam": {"charge": 1}, "typo_key": 1}});
         assert!(frame(&schema("guns.schema.json"), &guns, &ctx).is_empty());
         let bullets =
@@ -1113,6 +1200,7 @@ mod tests {
             add_elsewhere: &[],
             read_only: false,
             removes_inherited: false,
+            import_model: None,
             derived: &[],
         };
         assert!(frame(&schema("mod.schema.json"), &m, &ctx).is_empty());
@@ -1173,7 +1261,18 @@ mod tests {
         let base = json!({"race": "Navy", "points": 10, "extends": "x"});
         // the merged document: race inherited, points overridden, sight added; `extends` is the project's business
         let doc = json!({"race": "Navy", "points": 12, "sight": 300, "extends": "x"});
-        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: Some(&base),
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = painted(&ship, &doc, &ctx);
         assert!(has(&t, "unchanged") && has(&t, "changed") && has(&t, "added"), "{t:?}");
         assert_eq!(t.iter().filter(|x| *x == "Reset to parent").count(), 2, "points and sight, not race: {t:?}");
@@ -1188,7 +1287,18 @@ mod tests {
         let t = painted(&raw, &same, &ctx);
         assert!(!t.iter().any(|x| x == "extends" || x == "set"), "managed keys are skipped when there is a base: {t:?}");
         // without a base the old behaviour stays: Reset on a set key, no badges
-        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let alone = FormCtx {
+            base: None,
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = painted(&ship, &same, &alone);
         assert!(has(&t, "Reset") && !has(&t, "unchanged"), "{t:?}");
     }
@@ -1198,7 +1308,18 @@ mod tests {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let base = json!({"race": "Navy", "entity": 7, "skipped_guns": ["a"]});
         let doc = json!({"race": "Navy", "entity": 7, "skipped_guns": ["a"], "sigth": 3});
-        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: Some(&base),
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = painted(&ship, &doc, &ctx);
         assert!(has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
         assert!(t.iter().any(|x| x.contains("Unknown field: sigth")), "{t:?}");
@@ -1225,6 +1346,7 @@ mod tests {
                     add_elsewhere: &[],
                     read_only: false,
                     removes_inherited: false,
+                    import_model: None,
                     derived: &[],
                 },
             )
@@ -1242,7 +1364,18 @@ mod tests {
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: true, removes_inherited: false, derived: &[] },
+            &FormCtx {
+                base: Some(&doc),
+                findings: &[],
+                focus: None,
+                hidden: &[],
+                refs: None,
+                add_elsewhere: &[],
+                read_only: true,
+                removes_inherited: false,
+                import_model: None,
+                derived: &[],
+            },
         );
         assert!(has(&t, "unchanged") && has(&t, "`entity`") && has(&t, "`skipped_guns`"), "{t:?}");
         assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Rename") || x.contains("Unknown field")), "{t:?}");
@@ -1251,7 +1384,18 @@ mod tests {
         let t = painted(
             &schema("guns.schema.json"),
             entry,
-            &FormCtx { base: Some(entry), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: true, removes_inherited: false, derived: &[] },
+            &FormCtx {
+                base: Some(entry),
+                findings: &[],
+                focus: None,
+                hidden: &[],
+                refs: None,
+                add_elsewhere: &[],
+                read_only: true,
+                removes_inherited: false,
+                import_model: None,
+                derived: &[],
+            },
         );
         assert!(!t.iter().any(|x| x.contains("Reset") || x.contains("Remove") || x.contains("Unknown field")), "{t:?}");
     }
@@ -1264,8 +1408,18 @@ mod tests {
         let run = |read_only: bool| {
             let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(800.0, 2000.0)).build_ui_state(
                 |ui, out: &mut Vec<Edit>| {
-                    let ctx =
-                        FormCtx { base: Some(&doc), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only, removes_inherited: false, derived: &[] };
+                    let ctx = FormCtx {
+                        base: Some(&doc),
+                        findings: &[],
+                        focus: None,
+                        hidden: &[],
+                        refs: None,
+                        add_elsewhere: &[],
+                        read_only,
+                        removes_inherited: false,
+                        import_model: None,
+                        derived: &[],
+                    };
                     out.extend(show(ui, &ship, &doc, &ctx, egui::Id::new("ro")));
                 },
                 Vec::new(),
@@ -1292,7 +1446,18 @@ mod tests {
         let schema = crate::project_panel::mod_schema();
         egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 900.0)).build_ui_state(
             move |ui, (doc, log): &mut (Value, EditLog)| {
-                let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only, removes_inherited: false, derived: &[] };
+                let ctx = FormCtx {
+                    base: None,
+                    findings: &[],
+                    focus: None,
+                    hidden: &[],
+                    refs: None,
+                    add_elsewhere: &[],
+                    read_only,
+                    removes_inherited: false,
+                    import_model: None,
+                    derived: &[],
+                };
                 let (edits, typing) = show_typed(ui, &schema, doc, &ctx, egui::Id::new("mod"));
                 for e in &edits {
                     apply(doc, e).unwrap();
@@ -1380,6 +1545,7 @@ mod tests {
                 add_elsewhere: &[],
                 read_only: false,
                 removes_inherited: false,
+                import_model: None,
                 derived: &[],
             },
         );
@@ -1397,6 +1563,7 @@ mod tests {
                 add_elsewhere: &[],
                 read_only: false,
                 removes_inherited: true,
+                import_model: None,
                 derived: &[],
             },
         );
@@ -1414,6 +1581,7 @@ mod tests {
                 add_elsewhere: &[],
                 read_only: false,
                 removes_inherited: false,
+                import_model: None,
                 derived: &[],
             },
         );
@@ -1433,6 +1601,7 @@ mod tests {
             add_elsewhere,
             read_only: false,
             removes_inherited: false,
+            import_model: None,
             derived: &[],
         };
         let adds = |t: &[String]| t.iter().filter(|x| *x == "Add").count();
@@ -1444,7 +1613,7 @@ mod tests {
     }
 
     fn alone<'a>(focus: Option<&'a str>, derived: &'a [(String, Value)]) -> FormCtx<'a> {
-        FormCtx { base: None, findings: &[], focus, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived }
+        FormCtx { base: None, findings: &[], focus, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, import_model: None, derived }
     }
 
     /// A harness drawing `doc` with `schema` (each frame's edits applied to it; the state keeps every edit), focused on `focus`, laid
@@ -1523,13 +1692,55 @@ mod tests {
     }
 
     #[test]
+    fn model_rows_are_listed_under_their_folder_with_weapons_first_for_a_weapon() {
+        let ids: Vec<String> = ["Isle", "Moon", "Shell", "Stray"].map(String::from).into();
+        let paths: Vec<String> = ["models/scenery/Isle.glb", "models/scenery/sky/Moon.glb", "models/weapons/Shell.glb"].map(String::from).into();
+        let rows = |first| model_items(&ids, &paths, first).into_iter().map(|i| (i.group, i.id)).collect::<Vec<_>>();
+        let g = |g: &str, id: &str| (g.to_string(), id.to_string());
+        assert_eq!(rows(true), [g("weapons", "Shell"), g("", "Stray"), g("scenery", "Isle"), g("scenery/sky", "Moon")]);
+        assert_eq!(rows(false), [g("", "Stray"), g("scenery", "Isle"), g("scenery/sky", "Moon"), g("weapons", "Shell")]);
+        assert!(model_items(&ids, &[], true).iter().all(|i| i.group.is_empty()), "no paths: one plain list");
+    }
+
+    #[test]
+    fn a_weapon_model_field_has_import_which_hands_its_pointer_to_the_caller() {
+        use egui_kittest::kittest::Queryable;
+        let bullets = crate::weapons_panel::entry_schema(&schema("bullets.schema.json"));
+        let ids: crate::refs::Ids = vec!["Shell".to_string()].into();
+        let lookup = |kind: &str| (kind == "model").then(|| ids.clone());
+        let doc = json!({"glb": "Shell.glb", "lifetime": 3});
+        let cell = std::cell::Cell::new(None);
+        let empty = json!({});
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 1600.0)).build_ui(|ui| {
+            let ctx = FormCtx { base: Some(&empty), refs: Some(&lookup), import_model: Some(&cell), ..alone(Some("/glb"), &[]) };
+            let _ = show(ui, &bullets, &doc, &ctx, egui::Id::new("bullet"));
+        });
+        h.run();
+        h.get_by_label("Import...").click();
+        h.run();
+        assert_eq!(cell.take().as_deref(), Some("/glb"));
+        let t = painted(&bullets, &doc, &FormCtx { base: Some(&empty), refs: Some(&lookup), ..alone(Some("/glb"), &[]) });
+        assert!(has(&t, "Shell.glb") && !has(&t, "Import..."), "without the cell no button: {t:?}");
+    }
+
+    #[test]
     fn a_field_that_names_another_thing_is_a_picker_of_its_kind() {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let doc = json!({"points": 10, "guns": {"M1": {"gun": "G9", "arc_deg": 90}}});
         let ids: crate::refs::Ids = vec!["G1".to_string(), "G2".to_string()].into();
         let lookup = |kind: &str| (kind == "gun").then(|| ids.clone());
-        let ctx =
-            |refs| FormCtx { base: None, findings: &[], focus: Some("/guns/M1"), hidden: &[], refs, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = |refs| FormCtx {
+            base: None,
+            findings: &[],
+            focus: Some("/guns/M1"),
+            hidden: &[],
+            refs,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = painted(&ship, &doc, &ctx(Some(&lookup)));
         assert!(has(&t, "G9 (not in the list)"), "{t:?}");
         let t = painted(&ship, &doc, &ctx(None));
@@ -1539,7 +1750,18 @@ mod tests {
     #[test]
     fn a_new_gun_shows_its_required_fields_first_marked_and_open() {
         let guns = crate::weapons_panel::entry_schema(&schema("guns.schema.json"));
-        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let alone = FormCtx {
+            base: None,
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = painted(&guns, &json!({}), &alone);
         let at = |s: &str| t.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} not in {t:?}"));
         assert!(at("Muzzle speed *") < at("Highest elevation *") && !has(&t, "Mount type"), "required only, an unset optional field is hidden: {t:?}");
@@ -1592,7 +1814,18 @@ mod tests {
     fn a_form_without_sections_or_required_marks_shows_every_field_and_no_show_all() {
         // mod.json's form: nothing is hidden, so there is nothing for the switch to show
         let plain = json!({"type": "object", "properties": {"id": {"type": "string"}, "description": {"type": "string"}}});
-        let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: None,
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = &frames(&plain, &[json!({"id": "m"})], &ctx, false)[0];
         assert!(t.iter().any(|x| x == "Description") && !t.iter().any(|x| x == SHOW_ALL), "{t:?}");
     }
@@ -1602,7 +1835,18 @@ mod tests {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
         let base = json!({"race": "Navy", "points": 10, "core_hp": 80, "physics": {"Mass": 4000}, "sight": 300});
         let doc = json!({"race": "Navy", "points": 12, "core_hp": 80, "physics": {"Mass": 4000}, "sight": 300});
-        let ctx = FormCtx { base: Some(&base), findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let ctx = FormCtx {
+            base: Some(&base),
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         let t = &frames(&ship, std::slice::from_ref(&doc), &ctx, false)[0];
         assert!(has(t, SHOW_ALL), "{t:?}");
         for shown in ["Race", "Victory point cost", "Core hit points", "Physics", "Sight range", "Basics", "Combat", "Movement"] {
@@ -1628,7 +1872,18 @@ mod tests {
     #[test]
     fn a_field_keeps_its_place_when_it_is_set_or_reset() {
         let ship = crate::ships_panel::form_schema(schema("ship.schema.json"));
-        let alone = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+        let alone = FormCtx {
+            base: None,
+            findings: &[],
+            focus: None,
+            hidden: &[],
+            refs: None,
+            add_elsewhere: &[],
+            read_only: false,
+            removes_inherited: false,
+            import_model: None,
+            derived: &[],
+        };
         // all fields shown: setting `scene` does not move anything
         let before = json!({"race": "Navy", "points": 1, "core_hp": 5, "physics": {}});
         let mut after = before.clone();
@@ -1657,14 +1912,36 @@ mod tests {
         let t = painted(
             &s,
             &doc,
-            &FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] },
+            &FormCtx {
+                base: None,
+                findings: &[],
+                focus: None,
+                hidden: &[],
+                refs: None,
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                import_model: None,
+                derived: &[],
+            },
         );
         assert!(has(&t, "Core hit points") && !has(&t, "Core HP") && has(&t, "Sight"), "the title, else the key made readable: {t:?}");
         // the box: a multi-line one is as wide as the form; counted through the rects egui paints
         let wide = |key: &str, prop: Value| {
             let s = json!({"type": "object", "properties": {key: prop}});
             let egui_ctx = egui::Context::default();
-            let ctx = FormCtx { base: None, findings: &[], focus: None, hidden: &[], refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] };
+            let ctx = FormCtx {
+                base: None,
+                findings: &[],
+                focus: None,
+                hidden: &[],
+                refs: None,
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                import_model: None,
+                derived: &[],
+            };
             let mut n = 0;
             for _ in 0..2 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))), ..Default::default() };
@@ -1690,7 +1967,18 @@ mod tests {
         let t = painted(
             &ship,
             &doc,
-            &FormCtx { base: None, findings: &[], focus: None, hidden: &hidden, refs: None, add_elsewhere: &[], read_only: false, removes_inherited: false, derived: &[] },
+            &FormCtx {
+                base: None,
+                findings: &[],
+                focus: None,
+                hidden: &hidden,
+                refs: None,
+                add_elsewhere: &[],
+                read_only: false,
+                removes_inherited: false,
+                import_model: None,
+                derived: &[],
+            },
         );
         assert!(!has(&t, "race") && !has(&t, "Race *") && has(&t, "Victory point cost *"), "{t:?}");
     }

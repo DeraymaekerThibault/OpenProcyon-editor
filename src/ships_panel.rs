@@ -1045,6 +1045,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
                         add_elsewhere: &[],
                         read_only: true,
                         removes_inherited: false,
+                        import_model: None,
                         derived: &[],
                     };
                     crate::form::show(ui, schema, v, &ctx, egui::Id::new(("ship form retail", &id)));
@@ -1123,6 +1124,7 @@ fn detail_column(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::Stat
             add_elsewhere: ADD_ELSEWHERE,
             read_only: false,
             removes_inherited: doc.kind == crate::project::DocKind::Extends,
+            import_model: None,
             derived: &[],
         };
         (edits, typing) = crate::form::show_typed(ui, schema, &doc.edited, &ctx, egui::Id::new(("ship form", &id)));

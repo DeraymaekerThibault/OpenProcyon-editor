@@ -37,6 +37,7 @@ pub fn ids(root: &Path, stamp: u64, kind: &str) -> Option<Ids> {
         return v;
     }
     let v: Option<Ids> = match kind {
+        MODEL_PATHS => Some(openprocyon::authoring::scene_models(root).into_iter().map(|(_, path)| path).collect()),
         "race" => Some(openprocyon::authoring::Race::PLAYABLE.iter().filter_map(|r| r.class_name()).map(String::from).collect()),
         _ => openprocyon::authoring::ref_ids(root, kind).map(|(ids, _)| ids.into()),
     };
@@ -50,6 +51,9 @@ pub fn ids(root: &Path, stamp: u64, kind: &str) -> Option<Ids> {
     });
     v
 }
+
+/// Not a kind of the engine's: the paths of the models (`models/weapons/X.glb`): a model picker lists each name under its folder.
+pub const MODEL_PATHS: &str = "model paths";
 
 /// How many lists the memo keeps before it starts again (every kind of the import and of one project fit).
 const MAX_LISTS: usize = 64;

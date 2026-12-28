@@ -1198,6 +1198,7 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State) {
                     add_elsewhere: &[],
                     read_only: false,
                     removes_inherited: false,
+                    import_model: None,
                     derived: &[],
                 },
                 egui::Id::new(("mod.json form", &p.dir)),

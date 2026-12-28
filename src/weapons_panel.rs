@@ -70,6 +70,42 @@ pub fn form_schema(table: Table) -> Value {
     entry_schema(&project_panel::schema_named(table.schema_name()))
 }
 
+/// "Import..." beside a weapon's model field: copies the model `file` into the mod as `models/weapons/<file name>` and returns that file
+/// name, for the field. The engine finds a model by its file name anywhere under `models/`, so a name your game's models have, or one
+/// the mod has in another folder, is refused; the mod's own `models/weapons/` file of that name is replaced (a model made again). Also
+/// refused: a name that is not a plain file name, a file that is no binary glTF, and a copy of one of your game's own models. The
+/// model is written straight to the disk through the write guard, as the scenery import is: not an undo step (Undo takes back the
+/// field only).
+pub fn import_model(project: &mut Project, file: &std::path::Path) -> Result<String, String> {
+    let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(format!("'{name}' cannot be a model name: use only letters, digits, '_' and '-'. Rename the file and pick it again."));
+    }
+    let glb = format!("{name}.glb");
+    let rel = format!("models/weapons/{glb}");
+    let taken = |root: &std::path::Path| openprocyon::authoring::scene_models(root).into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, p)| p);
+    if let Some(p) = project.import.as_deref().and_then(taken) {
+        return Err(format!("Your game already has a model named {glb} ({p}): rename your file and pick it again."));
+    }
+    if let Some(p) = taken(&project.root).filter(|p| !p.eq_ignore_ascii_case(&rel)) {
+        return Err(format!("The mod already has a model named {glb} ({p}): rename your file and pick it again."));
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: cannot be read: {e}", file.display()))?;
+    crate::map::glb::read(&bytes).map_err(|e| format!("{glb} cannot be read as a model ({e}): pick a binary glTF (.glb) file."))?;
+    if let Some(import) = project.import.as_deref() {
+        let mut files = std::collections::HashMap::new();
+        crate::map::view3d::walk_glb(&import.join("models"), 0, &mut files);
+        if let Some(p) = crate::ships_panel::identical_file(&bytes, files.values()) {
+            let other = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?");
+            return Err(format!("{glb} is identical to your game's own model {other}: pick it in the list instead."));
+        }
+    }
+    crate::project::guard::write(&project.dir.join(&rel), &bytes, project.import.as_deref())?;
+    // the editor's own write: into the overlay now, so the picker lists it at once
+    project.rebuild()?;
+    Ok(glb)
+}
+
 /// Edits relative to the entry `name` turned into edits of the table: every pointer gets `/<escaped name>` in front.
 pub fn prefix_edits(name: &str, edits: Vec<Edit>) -> Vec<Edit> {
     edits.iter().map(|e| crate::ships_panel::prefixed(name, e)).collect()
@@ -552,6 +588,9 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
     let mut label = String::new();
     let mut typing = false;
     let mut ask_delete: Option<String> = None;
+    // the entry and field pointer whose "Import..." was clicked: the file is copied once the form no longer reads the project
+    let import = std::cell::Cell::new(None);
+    let mut import_for = None;
     let height = (crate::ships_panel::remaining_height(ui) - 8.0).max(300.0);
     let list_width = 300.0f32.min(ui.available_width() * 0.4);
     let (parent_word, parent_hover) = parent_label(&schemas[table as usize]);
@@ -694,9 +733,11 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
                         read_only: false,
                         removes_inherited: view.parent.is_some(),
                         derived: &derived,
+                        import_model: Some(&import),
                     };
                     let schema = &schemas[table as usize];
                     let (shown, shown_typing) = crate::form::show_typed(ui, schema, entry, &ctx, egui::Id::new(("weapon form", rel, &name)));
+                    import_for = import.take().map(|ptr| (name.clone(), ptr));
                     if !shown.is_empty() {
                         typing = shown_typing;
                         label = format!("Edit {name}");
@@ -736,6 +777,14 @@ pub fn tab(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, foc
         && let Err(e) = project.apply_form(rel, &label, edits, typing)
     {
         st.status = e;
+    }
+    if let Some((name, ptr)) = import_for
+        && let Some(file) = rfd::FileDialog::new().add_filter("glTF binary", &["glb"]).pick_file()
+    {
+        let set = |file: String| prefix_edits(&name, vec![Edit::set(ptr, json!(file))]);
+        if let Err(e) = import_model(project, &file).and_then(|f| project.apply_form(rel, &format!("Edit {name}"), set(f), false)) {
+            st.status = e;
+        }
     }
     delete_window(ui.ctx(), st, project);
 }
@@ -848,6 +897,7 @@ fn retail(ui: &mut egui::Ui, st: &mut State, ps: &mut project_panel::State, impo
                     add_elsewhere: &[],
                     read_only: true,
                     removes_inherited: false,
+                    import_model: None,
                     derived: &derived,
                 };
                 crate::form::show(ui, &schemas[table as usize], &doc[&name], &ctx, egui::Id::new(("weapon form retail", rel, &name)));
@@ -1098,5 +1148,39 @@ mod tests {
             let (word, hover) = parent_label(&form_schema(t));
             assert!(word == "Based on" && !hover.is_empty(), "{t:?}: the engine's title and description: {word:?}");
         }
+    }
+
+    #[test]
+    fn an_imported_model_lands_in_models_weapons_and_the_field_names_its_file() {
+        use crate::map::glb::fixtures::cube;
+        let (root, assets, m) = setup("import-model");
+        let game = cube([0.0; 3], [1.0; 4]);
+        let mine = cube([3.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0]);
+        std::fs::create_dir_all(assets.join("models/weapons")).unwrap();
+        std::fs::write(assets.join("models/weapons/Shell_A.glb"), &game).unwrap();
+        let mut p = Project::open(&m, Some(assets)).unwrap();
+        let file = |n: &str, b: &[u8]| {
+            let f = root.join("src").join(n);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, b).unwrap();
+            f
+        };
+        let err = |p: &mut Project, f: PathBuf| import_model(p, &f).unwrap_err();
+        assert!(err(&mut p, file("my shell.glb", &mine)).contains("only letters, digits"));
+        assert!(err(&mut p, file("shell_a.glb", &mine)).contains("Your game already has a model named shell_a.glb"));
+        assert!(err(&mut p, file("Junk.glb", b"not a model")).contains("cannot be read as a model"));
+        assert!(err(&mut p, file("Copy.glb", &game)).contains("identical to your game's own model Shell_A"));
+        assert!(!m.join("models").exists(), "nothing written for a refusal");
+        // a good one is copied, listed at once (the overlay is rebuilt) under its folder, and can be imported again (a model made anew)
+        assert_eq!(import_model(&mut p, &file("Moon.glb", &mine)).unwrap(), "Moon.glb");
+        assert_eq!(std::fs::read(m.join("models/weapons/Moon.glb")).unwrap(), mine);
+        assert!(crate::refs::of_project(&p, "model").unwrap().contains(&"Moon".to_string()));
+        assert!(crate::refs::of_project(&p, crate::refs::MODEL_PATHS).unwrap().contains(&"models/weapons/Moon.glb".to_string()));
+        assert_eq!(import_model(&mut p, &file("Moon.glb", &mine)).unwrap(), "Moon.glb");
+        // the same name in another folder of the mod would leave the engine two models of one name
+        std::fs::create_dir_all(m.join("models/scenery")).unwrap();
+        std::fs::write(m.join("models/scenery/Rock.glb"), &mine).unwrap();
+        p.rebuild().unwrap();
+        assert!(err(&mut p, file("Rock.glb", &mine)).contains("The mod already has a model named Rock.glb (models/scenery/Rock.glb)"));
     }
 }
